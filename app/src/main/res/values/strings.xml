@@ -390,6 +390,7 @@
     <string name="settings_intelligence">Orqen Intelligence</string>
     <string name="settings_intelligence_summary">Condenses tool output before it reaches the model</string>
     <string name="intelligence_enabled">Native optimization</string>
+    <string name="intelligence_off">Off</string>
     <string name="intelligence_enabled_desc">Rewrite tool results into a denser form before they enter model context</string>
     <string name="intelligence_level">Detail level</string>
     <string name="intelligence_compact">Compact</string>

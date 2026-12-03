@@ -116,12 +116,23 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getBoolean("intelligence_deduplicate", true)
         set(value) { preferences.edit().putBoolean("intelligence_deduplicate", value).apply() }
 
-    /** Reads the stored engine configuration. */
-    fun loadIntelligenceConfig(): IntelligenceConfig = IntelligenceConfig(
-        enabled = intelligenceEnabled,
-        level = OutputLevel.fromStorage(intelligenceOutputLevel),
-        deduplicateIdenticalResults = intelligenceDeduplicate,
-    )
+    /**
+     * Reads the stored engine configuration and publishes it to the live engine.
+     *
+     * Publishing here matters: the engine reads [OrqenIntelligence.config] on the
+     * hot path, and without this an app restart would silently fall back to the
+     * defaults, so a user who selected Full (exact pass-through) would quietly get
+     * Balanced output instead.
+     */
+    fun loadIntelligenceConfig(): IntelligenceConfig {
+        val config = IntelligenceConfig(
+            enabled = intelligenceEnabled,
+            level = OutputLevel.fromStorage(intelligenceOutputLevel),
+            deduplicateIdenticalResults = intelligenceDeduplicate,
+        )
+        OrqenIntelligence.config = config
+        return config
+    }
 
     /** Persists the configuration and publishes it to the live engine immediately. */
     fun saveIntelligenceConfig(config: IntelligenceConfig) {

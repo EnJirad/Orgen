@@ -274,7 +274,7 @@ fun SettingsScreen(
                     subtitle = if (state.intelligenceConfig.enabled) {
                         stringResource(levelLabel(state.intelligenceConfig.level))
                     } else {
-                        stringResource(R.string.intelligence_enabled_desc)
+                        stringResource(R.string.intelligence_off)
                     },
                     icon = Icons.Default.AutoAwesome,
                     expanded = expanded == SettingsSection.INTELLIGENCE,

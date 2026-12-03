@@ -390,6 +390,7 @@
     <string name="settings_intelligence">ระบบอัจฉริยะ Orqen</string>
     <string name="settings_intelligence_summary">ย่อผลลัพธ์ของเครื่องมือก่อนส่งเข้าบริบทของโมเดล</string>
     <string name="intelligence_enabled">การปรับแต่งอัตโนมัติ</string>
+    <string name="intelligence_off">ปิดอยู่</string>
     <string name="intelligence_enabled_desc">เขียนผลลัพธ์เครื่องมือใหม่ให้กระชับขึ้นก่อนเข้าสู่บริบทของโมเดล</string>
     <string name="intelligence_level">ระดับรายละเอียด</string>
     <string name="intelligence_compact">กระชับ</string>
