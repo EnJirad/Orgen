@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mcp_settings_summary">เชื่อมต่อเครื่องมือเข้ากับเอเจนต์เขียนโค้ดของคุณ</string>
+    <string name="mcp_add_server">เพิ่มเซิร์ฟเวอร์</string>
+    <string name="mcp_import_json">นำเข้า MCP JSON</string>
+    <string name="mcp_edit_server">แก้ไขเซิร์ฟเวอร์</string>
+    <string name="mcp_remove_server">นำเซิร์ฟเวอร์ออก</string>
+    <string name="mcp_remove_confirm">นำ %1$s ออกจากเซิร์ฟเวอร์ MCP ของคุณหรือไม่</string>
+    <string name="mcp_empty_list">ยังไม่ได้เพิ่มเซิร์ฟเวอร์ MCP</string>
+    <string name="mcp_operation_failed">ไม่สามารถดำเนินการกับ MCP ได้สำเร็จ</string>
+    <string name="mcp_connection_test">ทดสอบการเชื่อมต่อ</string>
+    <string name="mcp_testing">กำลังทดสอบ…</string>
+    <string name="mcp_tools_found">เชื่อมต่อแล้ว · พบ %1$d เครื่องมือ</string>
+    <string name="mcp_server_options">ตัวเลือกสำหรับ %1$s</string>
+    <string name="mcp_remote_http">HTTP ระยะไกล</string>
+    <string name="mcp_local_stdio">คำสั่งภายในเครื่อง</string>
+    <string name="mcp_legacy_transport">การกำหนดค่า Claude Code</string>
+    <string name="mcp_server_name">ชื่อเซิร์ฟเวอร์</string>
+    <string name="mcp_endpoint">URL ปลายทาง MCP</string>
+    <string name="mcp_bearer">โทเคน Bearer (ไม่บังคับ)</string>
+    <string name="mcp_command">ไฟล์เรียกทำงานหรือคำสั่ง</string>
+    <string name="mcp_args">อาร์กิวเมนต์ (บรรทัดละหนึ่งรายการ)</string>
+    <string name="mcp_enable_for">เปิดใช้งานสำหรับ</string>
+    <string name="mcp_advanced">การตั้งค่าขั้นสูง</string>
+    <string name="mcp_headers">ส่วนหัว HTTP (JSON)</string>
+    <string name="mcp_environment">ตัวแปรสภาพแวดล้อม (JSON)</string>
+    <string name="mcp_json_label">JSON การกำหนดค่า MCP</string>
+</resources>

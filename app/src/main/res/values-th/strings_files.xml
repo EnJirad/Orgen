@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fm_new">ใหม่</string>
+    <string name="fm_new_file">ไฟล์ใหม่</string>
+    <string name="fm_new_folder">โฟลเดอร์ใหม่</string>
+    <string name="fm_upload_here">อัปโหลดที่นี่</string>
+    <string name="fm_rename">เปลี่ยนชื่อ</string>
+    <string name="fm_delete">ลบ</string>
+    <string name="fm_share">แชร์</string>
+    <string name="fm_save_copy">บันทึกสำเนา</string>
+    <string name="fm_more_actions">การดำเนินการเพิ่มเติมสำหรับ %1$s</string>
+    <string name="fm_name">ชื่อ</string>
+    <string name="fm_create">สร้าง</string>
+    <string name="fm_delete_title">ลบ %1$s หรือไม่</string>
+    <string name="fm_delete_file_desc">ไฟล์นี้จะถูกลบอย่างถาวร</string>
+    <string name="fm_delete_folder_desc">โฟลเดอร์นี้และทุกอย่างภายในจะถูกลบอย่างถาวร</string>
+    <string name="fm_created">สร้าง %1$s แล้ว</string>
+    <string name="fm_renamed">เปลี่ยนชื่อเป็น %1$s แล้ว</string>
+    <string name="fm_deleted">ลบ %1$s แล้ว</string>
+    <string name="fm_saved_copy">บันทึกสำเนาของ %1$s แล้ว</string>
+    <string name="fm_invalid_name">ป้อนชื่อที่ถูกต้อง (ห้ามมีเครื่องหมายทับ และต้องไม่ใช่ . หรือ ..)</string>
+    <string name="fm_exists">%1$s มีอยู่แล้ว</string>
+    <string name="fm_failed">ดำเนินการไม่สำเร็จ: %1$s</string>
+    <string name="fm_busy">หยุดงาน คำสั่งเทอร์มินัล การบิลด์ หรือการส่งออกที่กำลังทำงานอยู่ก่อน</string>
+    <string name="fm_share_title">แชร์ %1$s</string>
+    <string name="fm_too_large">%1$s มีขนาดใหญ่กว่าพื้นที่ %2$s ที่ใช้สำหรับการอัปโหลด</string>
+    <string name="fm_protected">รายการนี้ได้รับการป้องกันและไม่สามารถเปลี่ยนแปลงได้</string>
+    <plurals name="fm_uploaded">
+        <item quantity="one">อัปโหลดแล้ว %1$d ไฟล์</item>
+        <item quantity="other">อัปโหลดแล้ว %1$d ไฟล์</item>
+    </plurals>
+</resources>

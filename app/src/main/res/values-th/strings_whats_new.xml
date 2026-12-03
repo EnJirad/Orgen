@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="whats_new_title">มีอะไรใหม่</string>
+    <string name="whats_new_version">เวอร์ชัน %1$s</string>
+    <string name="whats_new_open_backup">เปิดการสำรองข้อมูลและการกู้คืน</string>
+    <string name="whats_new_got_it">เข้าใจแล้ว</string>
+    <!-- อัปเดตทุกครั้งที่ออกเวอร์ชันใหม่ แสดงเพียงครั้งเดียวหลังแอปได้รับการอัปเดต -->
+    <string-array name="whats_new_items">
+        <item>วิเคราะห์ไฟล์ด้วย REA ได้โดยตรงบนโทรศัพท์ของคุณจากแท็บไฟล์ การตั้งค่าจะดาวน์โหลดเครื่องมือให้ครั้งเดียว</item>
+        <item>Antigravity จะติดตั้งหรืออัปเกรดเป็น CLI 1.5.20 และรีเฟรชโมเดลที่พร้อมใช้งานสำหรับบัญชี Google ของคุณ</item>
+        <item>Claude Code รองรับส่วนหัว HTTP ที่กำหนดเองและ WebSearch การอ่านไฟล์ล็อกจะไม่ทำให้เกิดข้อผิดพลาดเกี่ยวกับคีย์ API ที่ไม่เป็นจริงอีกต่อไป</item>
+        <item>การอัปเดตนี้ยังปรับปรุงการกู้คืนเซสชันของ DeepSeek การดาวน์โหลดรันไทม์ และการลงนาม APK</item>
+    </string-array>
+</resources>

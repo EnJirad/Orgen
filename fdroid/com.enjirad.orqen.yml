@@ -1,0 +1,31 @@
+Categories:
+  - Development
+  - System
+License: MIT
+AuthorName: TechJarves
+SourceCode: https://github.com/EnJirad/Orgen
+IssueTracker: https://github.com/EnJirad/Orgen/issues
+Changelog: https://github.com/EnJirad/Orgen/releases
+
+AutoName: Mobile Harness
+
+RepoType: git
+Repo: https://github.com/EnJirad/Orgen.git
+
+AntiFeatures:
+  - NonFreeNet
+
+Builds:
+  - versionName: 1.0.2
+    versionCode: 3
+    commit: v1.0.2
+    subdir: app
+    ndk: r26b
+    submodules: true
+    gradle:
+      - yes
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags
+CurrentVersion: 1.0.2
+CurrentVersionCode: 3

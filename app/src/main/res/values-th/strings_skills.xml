@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="skills_title">สกิล</string>
+    <string name="skills_settings_summary">ค้นพบและจัดการสกิลสำหรับเอเจนต์เขียนโค้ดของคุณ</string>
+    <string name="skills_add">เพิ่มสกิล</string>
+    <string name="skills_search">ค้นหาสกิล</string>
+    <string name="skills_chat_tip">พิมพ์ / ในแชทเพื่อเลือกสกิลที่ติดตั้งแล้ว</string>
+    <string name="skills_search_online">ค้นหาออนไลน์บน skills.sh</string>
+    <string name="skills_online_results">ผลลัพธ์ออนไลน์</string>
+    <string name="skills_online_failed">ไม่สามารถเชื่อมต่อ skills.sh ได้ ลองอีกครั้ง</string>
+    <string name="skills_clear_search">ล้างการค้นหา</string>
+    <string name="skills_no_matches">ไม่พบสกิลที่ตรงกัน</string>
+    <string name="skills_discover">ค้นพบ</string>
+    <string name="skills_installed">ติดตั้งแล้ว</string>
+    <string name="skills_github">ติดตั้งจาก GitHub</string>
+    <string name="skills_import_zip">นำเข้า ZIP</string>
+    <string name="skills_github_address">URL ของรีโพซิทอรี GitHub หรือโฟลเดอร์สกิล</string>
+    <string name="skills_find">ค้นหาสกิล</string>
+    <string name="skills_install">ติดตั้ง</string>
+    <string name="skills_choose">เลือกสกิล</string>
+    <string name="skills_empty">ยังไม่ได้ติดตั้งสกิล</string>
+    <string name="skills_all_projects">โปรเจกต์ทั้งหมด</string>
+    <string name="skills_this_project">โปรเจกต์นี้</string>
+    <string name="skills_other_project">โปรเจกต์อื่น</string>
+    <string name="skills_enable">เปิดใช้งาน</string>
+    <string name="skills_disable">ปิดใช้งาน</string>
+    <string name="skills_actions">ตัวเลือกสำหรับ %1$s</string>
+    <string name="skills_view_details">ดูรายละเอียด</string>
+    <string name="skills_hide_details">ซ่อนรายละเอียด</string>
+    <string name="skills_uninstall">ถอนการติดตั้ง</string>
+    <string name="skills_uninstall_confirm">นำ %1$s ออกจากคลังสกิลของคุณหรือไม่</string>
+    <string name="skills_remove_draft">นำสกิลที่เลือกออก</string>
+    <string name="skills_publisher_requirement">%1$s · ต้องใช้ %2$s</string>
+    <string name="skills_setup_required">จำเป็นต้องตั้งค่า</string>
+    <string name="skills_available">พร้อมใช้งาน</string>
+    <string name="skills_agent_required">จำเป็นต้องติดตั้งเอเจนต์</string>
+    <string name="skills_source">แหล่งที่มา: %1$s</string>
+    <string name="skills_failed">ไม่สามารถดำเนินการกับสกิลได้สำเร็จ</string>
+    <string name="skills_disabled">ปิดใช้งานอยู่</string>
+    <string name="skills_agent_test_pending">จะตรวจสอบการเชื่อมต่อเมื่อเอเจนต์เริ่มทำงาน</string>
+    <string name="skills_catalog_link">เรียกดูเพิ่มเติมบน skills.sh</string>
+    <string name="skills_catalog_failed">ไม่สามารถโหลดสกิลเพิ่มเติมได้</string>
+</resources>

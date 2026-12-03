@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Display labels for model enums and related UI (ui/ModelLabels.kt). -->
+<resources>
+    <string name="md_stack_web_label">เว็บ (JavaScript / TypeScript)</string>
+    <string name="md_stack_python_label">Python</string>
+    <string name="md_stack_android_label">Android (Java / Kotlin)</string>
+    <string name="md_stack_cpp_label">C / C++</string>
+    <string name="md_stack_php_label">PHP</string>
+    <string name="md_stack_web_description">เว็บไซต์และเว็บแอปด้วย HTML, CSS และเฟรมเวิร์ก JS</string>
+    <string name="md_stack_python_description">สคริปต์ ระบบอัตโนมัติ งานข้อมูล และแบ็กเอนด์ Python</string>
+    <string name="md_stack_android_description">สร้างโปรเจกต์แอป Android และติดตั้งลงบนโทรศัพท์เครื่องนี้ได้โดยตรง</string>
+    <string name="md_stack_cpp_description">โปรแกรมคอมไพล์ที่รวดเร็ว อัลกอริทึม และโค้ดระบบ</string>
+    <string name="md_stack_php_description">เว็บไซต์และแอปด้วย PHP — ไซต์ทั่วไปและโปรเจกต์ Laravel</string>
+    <string name="md_stack_web_installs">Node.js และ npm (มีให้แล้ว)</string>
+    <string name="md_stack_python_installs">python3, pip, venv และเครื่องมือสำหรับบิลด์</string>
+    <string name="md_stack_android_installs">JDK 17, ARM64 Android SDK 36, Build Tools 35, Gradle 8.14.3 และแคช Maven แบบออฟไลน์</string>
+    <string name="md_stack_cpp_installs">gcc, g++, make, cmake, gdb</string>
+    <string name="md_stack_php_installs">php-cli, ส่วนขยายที่ใช้บ่อย และ Composer</string>
+    <string name="md_time_just_now">เมื่อสักครู่</string>
+    <string name="md_time_minutes_ago">%1$d นาทีที่แล้ว</string>
+    <string name="md_time_hours_ago">%1$d ชั่วโมงที่แล้ว</string>
+    <string name="md_time_yesterday">เมื่อวาน</string>
+    <string name="md_time_days_ago">%1$d วันที่แล้ว</string>
+    <string name="md_model_default">%1$s ค่าเริ่มต้น (%2$s)</string>
+    <string name="md_model_opencode_default">ค่าเริ่มต้นของ OpenCode Zen</string>
+    <string name="md_activity_permission_denied">ไม่ได้รับอนุญาต</string>
+    <string name="md_reason_stopped_by_user">ผู้ใช้หยุดเอง</string>
+    <string name="md_reason_no_api_key">ยังไม่ได้บันทึกคีย์ API สำหรับ %1$s</string>
+    <string name="md_reason_no_claude_token">ยังไม่ได้บันทึกโทเค็นแพ็กเกจสมาชิก Claude เพิ่มโทเค็นได้จาก เอเจนต์ → ผู้ให้บริการ AI</string>
+    <string name="md_reason_dsh_not_installed">ยังไม่ได้ติดตั้ง DeepSeek Harness เปิด ตั้งค่า → เอเจนต์เขียนโค้ด เพื่อติดตั้ง</string>
+    <string name="md_reason_antigravity_not_installed">ยังไม่ได้ติดตั้ง Antigravity CLI เปิด ตั้งค่า → เอเจนต์เขียนโค้ด เพื่อติดตั้ง</string>
+    <string name="md_chat_title_attachments">ตรวจสอบไฟล์ที่แนบมา</string>
+    <string name="md_reason_user_not_found">ไม่พบผู้ใช้ ตรวจสอบคีย์ API และบัญชีผู้ให้บริการ</string>
+    <string name="md_reason_key_rejected">ผู้ให้บริการปฏิเสธคีย์ API ที่บันทึกไว้</string>
+    <string name="md_reason_verification_failed">การตรวจสอบรันไทม์ล้มเหลว ไม่มีการเรียกใช้สิ่งใดที่ยังไม่ผ่านการยืนยัน</string>
+    <string name="md_reason_claude_could_not_start">ไม่สามารถเริ่มรันไทม์ Claude Code ตัวจริงได้</string>
+    <string name="md_reason_claude_reported_error">Claude Code รายงานข้อผิดพลาด</string>
+    <string name="md_reason_agent_exit_code">%1$s หยุดทำงานด้วยรหัสออก %2$d</string>
+    <string name="md_reason_antigravity_exit_code">Antigravity ออกด้วยรหัส %1$d</string>
+    <string name="md_reason_antigravity_signin">Antigravity ต้องลงชื่อเข้าใช้ด้วย Google เปิด ตั้งค่า → เอเจนต์เขียนโค้ด</string>
+    <string name="md_reason_antigravity_no_credits">บัญชี Antigravity ของคุณเครดิตหมด ตรวจสอบแพ็กเกจของบัญชีหรือรอให้เครดิตกลับมาใหม่</string>
+    <string name="md_reason_antigravity_time_limit">Antigravity ถึงขีดจำกัดเวลา 60 นาทีของการทำงานแล้ว ไฟล์ของคุณยังคงอยู่</string>
+    <string name="md_reason_antigravity_model_unavailable">โมเดล Antigravity ที่เลือกไม่พร้อมใช้งาน รีเฟรชโมเดลในหน้าตั้งค่า</string>
+    <string name="md_reason_antigravity_failed">Antigravity ไม่สามารถทำงานให้เสร็จสมบูรณ์ได้</string>
+    <string name="md_reason_antigravity_cli_missing_short">ยังไม่ได้ติดตั้ง Antigravity CLI</string>
+    <string name="md_reason_dsh_stopped_before_prompt">DeepSeek Harness หยุดก่อนประมวลผลพรอมต์</string>
+    <string name="md_reason_dsh_no_key">ไม่มีคีย์ API ที่ส่งถึง DeepSeek Harness บันทึกคีย์ผู้ให้บริการใหม่ในหน้าตั้งค่า</string>
+    <string name="md_reason_dsh_could_not_start">DeepSeek Harness เริ่มทำงานไม่ได้</string>
+    <string name="md_reason_dsh_unspecified">DeepSeek Harness รายงานข้อผิดพลาดที่ไม่ระบุสาเหตุ</string>
+    <string name="md_reason_dsh_turn_failed">เทิร์นของ DeepSeek Harness ล้มเหลว</string>
+    <string name="md_reason_dsh_blocked">DeepSeek Harness ถูกบล็อกไม่ให้ทำงานจนเสร็จ</string>
+    <string name="md_tool_failed">เครื่องมือล้มเหลว</string>
+    <string name="md_tool_completed_successfully">เสร็จสมบูรณ์</string>
+</resources>

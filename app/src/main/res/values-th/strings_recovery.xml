@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recovery_title">Orqen เริ่มทำงานไม่ถูกต้อง</string>
+    <string name="recovery_body">แอปปิดตัวหรือค้างหลายครั้งระหว่างเริ่มทำงาน โปรเจกต์ ไฟล์ คีย์ API และรันไทม์ลินุกซ์ของคุณยังอยู่ในโทรศัพท์เครื่องนี้</string>
+    <string name="recovery_try_again">ลองอีกครั้ง</string>
+    <string name="recovery_hide_chats">เริ่มโดยไม่มีประวัติแชท</string>
+    <string name="recovery_hide_chats_help">ย้ายบันทึกการสนทนาที่บันทึกไว้ไปยังโฟลเดอร์กู้คืนภายในแอป (ไม่มีข้อมูลใดถูกลบ) ใช้ตัวเลือกนี้หากแอปยังล้มเหลวซ้ำ ๆ หลังกดลองอีกครั้ง</string>
+    <string name="recovery_chats_moved">ย้ายประวัติแชทไปยัง %1$s แล้ว</string>
+    <string name="recovery_chats_nothing">ไม่มีประวัติแชทให้ย้าย</string>
+    <string name="recovery_copy_details">คัดลอกรายละเอียดข้อผิดพลาด</string>
+    <string name="recovery_copied">คัดลอกรายละเอียดข้อผิดพลาดแล้ว โปรดวางลงใน GitHub issue</string>
+</resources>

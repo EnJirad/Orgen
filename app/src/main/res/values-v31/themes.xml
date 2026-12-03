@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ system splash screen.
+  The platform draws this before the first Compose frame, so Orqen's mark is the
+  first thing a user sees without pulling in an extra splash-screen dependency.
+  Attribute set is repeated from values/themes.xml because a resource overlay
+  replaces the whole style rather than merging it.
+-->
+<resources>
+    <style name="Theme.Orqen" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@color/orqen_dark</item>
+        <item name="android:navigationBarColor">@color/orqen_dark</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:windowSplashScreenBackground">@color/orqen_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+</resources>

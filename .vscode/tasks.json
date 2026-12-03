@@ -4,7 +4,7 @@
     {
       "label": "Run Mobile Harness on Device",
       "type": "shell",
-      "command": "./gradlew installDebug && adb shell am start -n com.jarves.mh/.MainActivity",
+      "command": "./gradlew installDebug && adb shell am start -n com.enjirad.orqen/.MainActivity",
       "group": {
         "kind": "build",
         "isDefault": true

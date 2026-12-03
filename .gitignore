@@ -77,3 +77,6 @@ dist/update-test/
 # Documentation about the CI build pipeline is tracked; only real build output
 # directories are ignored.
 !docs/build/
+
+# Local scratch space for build/authorization experiments.
+.tmp/

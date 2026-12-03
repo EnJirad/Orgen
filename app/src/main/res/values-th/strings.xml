@@ -1,0 +1,426 @@
+<resources>
+    <string name="app_name">Orqen</string>
+
+    <!-- Navigation / Bottom Tabs -->
+    <string name="tab_projects">โปรเจกต์</string>
+    <string name="tab_agent">เอเจนต์</string>
+    <string name="tab_settings">ตั้งค่า</string>
+
+    <!-- Workspace Tabs -->
+    <string name="tab_chat">แชท</string>
+    <string name="tab_files">ไฟล์</string>
+    <string name="tab_terminal">เทอร์มินัล</string>
+    <string name="tab_changes">การเปลี่ยนแปลง</string>
+    <string name="tab_preview">ตัวอย่าง</string>
+
+    <!-- Common Actions -->
+    <string name="action_ok">ตกลง</string>
+    <string name="action_cancel">ยกเลิก</string>
+    <string name="action_save">บันทึก</string>
+    <string name="action_delete">ลบ</string>
+    <string name="action_remove">นำออก</string>
+    <string name="action_add">เพิ่ม</string>
+    <string name="action_edit">แก้ไข</string>
+    <string name="action_close">ปิด</string>
+    <string name="action_back">ย้อนกลับ</string>
+    <string name="action_next">ถัดไป</string>
+    <string name="action_continue">ดำเนินการต่อ</string>
+    <string name="action_retry">ลองใหม่</string>
+    <string name="action_clear">ล้าง</string>
+    <string name="action_refresh">รีเฟรช</string>
+    <string name="action_test">ทดสอบ</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">ตั้งค่า</string>
+    <string name="settings_subtitle">การปรับแต่งและการกำหนดค่า</string>
+    <string name="settings_appearance">ธีมและการแสดงผล</string>
+    <string name="settings_language">ภาษา</string>
+    <string name="settings_tools">เครื่องมือสำหรับนักพัฒนา</string>
+    <string name="settings_runtime">รันไทม์ลินุกซ์</string>
+    <string name="settings_privacy">นโยบายความเป็นส่วนตัว</string>
+    <string name="settings_privacy_desc">วิธีจัดการข้อมูลภายในเครื่องและการส่งคำขอไปยังผู้ให้บริการ AI</string>
+    <string name="settings_app_desc">พื้นที่ทำงานเขียนโค้ด AI ภายในเครื่อง</string>
+
+    <!-- Theme Modes -->
+    <string name="theme_dark">มืด</string>
+    <string name="theme_light">สว่าง</string>
+    <string name="theme_system">ระบบ</string>
+    <string name="theme_dark_subtitle">ธีมมืด</string>
+    <string name="theme_light_subtitle">ธีมสว่าง</string>
+    <string name="theme_system_subtitle">ตามการตั้งค่าของระบบ</string>
+
+    <!-- Language Selector -->
+    <string name="language_choose_title">เลือกภาษา</string>
+    <string name="language_welcome_title">เลือกภาษาของคุณ</string>
+    <string name="language_welcome_subtitle">เลือกภาษาที่คุณต้องการใช้ คุณสามารถเปลี่ยนได้ทุกเมื่อในหน้าตั้งค่า</string>
+    <string name="language_system_default">ค่าเริ่มต้นของระบบ</string>
+
+    <!-- Developer Tools -->
+    <string name="tools_subtitle">เครื่องมือหลัก + ชุดเครื่องมือเสริม %1$d ชุด</string>
+    <string name="tools_included">มีแล้ว</string>
+    <string name="tools_installing">กำลังติดตั้ง…</string>
+    <string name="tools_removing">กำลังนำออก…</string>
+    <string name="tools_remove_dialog_title">นำ %1$s ออกหรือไม่</string>
+    <string name="tools_remove_dialog_desc">การดำเนินการนี้จะนำชุดเครื่องมือและแคชรันไทม์ออกเพื่อเพิ่มพื้นที่ว่าง โปรเจกต์และไฟล์ซอร์สของคุณจะไม่ถูกลบ</string>
+
+    <!-- Linux Runtime -->
+    <string name="runtime_architecture">สถาปัตยกรรม</string>
+    <string name="runtime_environment">สภาพแวดล้อม</string>
+    <string name="runtime_active_agent">เอเจนต์ที่ใช้งานอยู่</string>
+    <string name="runtime_installed_agents">เอเจนต์ที่ติดตั้งแล้ว</string>
+    <string name="runtime_clear_history">ล้างประวัติเทอร์มินัล</string>
+    <string name="runtime_history_cleared">ล้างประวัติเทอร์มินัลแล้ว</string>
+    <string name="runtime_advanced_reliability">ความเสถียรของรันไทม์ขั้นสูง</string>
+
+    <!-- Provider & Connection -->
+    <string name="provider_active_connection">การเชื่อมต่อที่ใช้งานอยู่</string>
+    <string name="provider_label">ผู้ให้บริการ</string>
+    <string name="provider_base_url">Base URL</string>
+    <string name="provider_model_id">Model ID</string>
+    <string name="provider_api_keys">คีย์ API</string>
+    <string name="provider_add_key">เพิ่มคีย์</string>
+    <string name="provider_key_name">ชื่อคีย์</string>
+    <string name="provider_api_key">คีย์ API</string>
+    <string name="provider_testing">กำลังทดสอบ…</string>
+
+    <!-- Projects -->
+    <string name="projects_title">โปรเจกต์</string>
+    <string name="projects_new">โปรเจกต์ใหม่</string>
+    <string name="projects_quick_chat">แชทด่วน</string>
+    <string name="projects_clone">โคลนรีโพซิทอรี</string>
+    <string name="projects_search">ค้นหาโปรเจกต์</string>
+
+    <!-- Chat / Workspace -->
+    <string name="chat_placeholder">ถามอะไรก็ได้ หรืออธิบายงานที่ต้องการ…</string>
+    <string name="chat_send">ส่ง</string>
+    <string name="chat_stop">หยุด</string>
+    <string name="chat_keep_changes">เก็บการเปลี่ยนแปลง</string>
+    <string name="chat_undo_changes">เลิกทำการเปลี่ยนแปลง</string>
+    <string name="chat_review_changes">ตรวจสอบการเปลี่ยนแปลง</string>
+    <string name="chat_no_changes">ไม่มีการเปลี่ยนแปลง</string>
+    <string name="chat_export_project">ส่งออกโปรเจกต์</string>
+
+    <!-- Agent -->
+    <string name="agent_title">เอเจนต์</string>
+    <string name="agent_choose">เลือกเอเจนต์เขียนโค้ด</string>
+    <string name="agent_google_signin">ลงชื่อเข้าใช้ด้วย Google</string>
+
+    <!-- Background & Runtime Onboarding -->
+    <string name="bg_setup_title">เตรียมพร้อมสำหรับการติดตั้งที่เสถียร</string>
+    <string name="bg_setup_subtitle">เวลาในการติดตั้งขึ้นอยู่กับชุดเครื่องมือที่คุณเลือกในขั้นถัดไป คุณสามารถพักแอปไว้เบื้องหลังได้ระหว่างดำเนินการ</string>
+    <string name="bg_step_notifications">การแจ้งเตือน</string>
+    <string name="bg_step_background">การทำงานเบื้องหลัง</string>
+    <string name="bg_step_task_protection">การปกป้องงาน</string>
+    <string name="bg_status_required">จำเป็น</string>
+    <string name="bg_status_next">ถัดไป</string>
+    <string name="bg_status_granted">อนุญาตแล้ว</string>
+    <string name="bg_step_indicator">ขั้นที่ %1$d จาก %2$d</string>
+    <string name="bg_notifications_title">การแจ้งเตือนงาน</string>
+    <string name="bg_notifications_desc">ดูความคืบหน้าแบบเรียลไทม์ และรับการแจ้งเตือนเมื่อ Claude ทำงานเสร็จหรือต้องการความสนใจจากคุณ</string>
+    <string name="bg_notifications_privacy">ระบบจะส่งเฉพาะการแจ้งเตือนความคืบหน้า การทำงานเสร็จสิ้น และข้อผิดพลาดของงานเท่านั้น</string>
+    <string name="bg_notifications_allow">อนุญาตการแจ้งเตือน</string>
+    <string name="bg_notifications_settings">เปิดการตั้งค่าการแจ้งเตือน</string>
+    <string name="bg_notifications_skip">ดำเนินการต่อโดยไม่เปิดการแจ้งเตือน</string>
+    <string name="bg_reliability_title">ความเสถียรเบื้องหลัง</string>
+    <string name="bg_reliability_desc">อนุญาตให้ Orqen ทำงานต่อได้เมื่อคุณล็อกหน้าจอหรือสลับไปใช้แอปอื่น</string>
+    <string name="bg_reliability_privacy">คุณยังควบคุมได้เสมอ และสามารถหยุดทุกงานได้จากการแจ้งเตือนของงานนั้น</string>
+    <string name="bg_reliability_settings">เปิดการตั้งค่าแบตเตอรี่</string>
+    <string name="bg_reliability_skip">ดำเนินการต่อโดยไม่ยกเว้นการใช้แบตเตอรี่</string>
+    <string name="bg_protection_title">การปกป้องงาน</string>
+    <string name="bg_protection_desc">ให้ CPU ทำงานอยู่เฉพาะระหว่างที่มีงานเขียนโค้ดทำงานอยู่บนหน้าจอ แล้วปล่อยคืนโดยอัตโนมัติ</string>
+    <string name="bg_protection_privacy">หน้าจอจะปิดอยู่ การปกป้องจำกัดไว้ที่ 90 นาที และจะหยุดพร้อมกับงาน</string>
+    <string name="bg_protection_enable">เปิดใช้งานและเสร็จสิ้น</string>
+    <string name="bg_setup_footer">คุณสามารถเปลี่ยนการตั้งค่าเหล่านี้ได้ภายหลัง Android อาจหยุดงานที่หนักมากเป็นพิเศษเมื่ออุปกรณ์มีหน่วยความจำเหลือน้อย</string>
+
+    <string name="runtime_setup_device_check_badge">ตรวจสอบอุปกรณ์</string>
+    <string name="runtime_setup_device_ready_title">พร้อมสร้างบนโทรศัพท์เครื่องนี้</string>
+    <string name="runtime_setup_device_ready_desc">โทรศัพท์ของคุณผ่านข้อกำหนดแล้ว เลือกเครื่องมือเขียนโค้ดในขั้นถัดไป แล้ว Orqen จะจัดการติดตั้งให้</string>
+    <string name="runtime_setup_sys_compat">ความเข้ากันได้ของระบบ</string>
+    <string name="runtime_setup_device_ready">อุปกรณ์ของคุณพร้อมใช้งาน</string>
+    <string name="runtime_setup_device_unsupported">อุปกรณ์นี้ไม่ได้รับการสนับสนุน</string>
+    <string name="runtime_setup_status_ready">พร้อม</string>
+    <string name="runtime_setup_status_unsupported">ไม่รองรับ</string>
+    <string name="runtime_setup_memory_ram">หน่วยความจำ (RAM)</string>
+    <string name="runtime_setup_ram_usable">ใช้ได้ %1$s GB</string>
+    <string name="runtime_setup_processor">โปรเซสเซอร์</string>
+    <string name="runtime_setup_download_req">ดาวน์โหลดที่ต้องใช้</string>
+    <string name="runtime_setup_download_range">149–774 MB</string>
+    <string name="runtime_setup_download_based_on_tools">ขึ้นอยู่กับเครื่องมือที่คุณเลือก</string>
+    <string name="runtime_setup_continue_to_tools">ไปต่อที่การติดตั้งเครื่องมือ</string>
+    <string name="runtime_setup_device_not_supported">อุปกรณ์ไม่รองรับ</string>
+    <string name="runtime_setup_change_tools_later">คุณเปลี่ยนเครื่องมือได้ภายหลัง</string>
+    <string name="runtime_setup_toolchain_badge">การติดตั้งชุดเครื่องมือ</string>
+    <string name="runtime_setup_choose_tools_title">เลือกเครื่องมือของคุณ</string>
+    <string name="runtime_setup_choose_tools_desc">เริ่มจากชุดเล็กก่อน แล้วค่อยติดตั้งชุดเครื่องมือเพิ่มเติมได้ภายหลังในหน้าตั้งค่า</string>
+    <string name="runtime_setup_core_runtime">รันไทม์หลัก · 68.8 MB</string>
+    <string name="runtime_setup_core_runtime_download">รันไทม์หลัก · ดาวน์โหลด 68.8 MB</string>
+    <string name="runtime_setup_coding_agent_badge">เอเจนต์เขียนโค้ด</string>
+    <string name="runtime_setup_coding_agent_note">ระบบจะดาวน์โหลดเฉพาะเอเจนต์เสริมที่คุณเลือกไว้ คุณสามารถติดตั้งหรือสลับเอเจนต์ได้ภายหลังในหน้าตั้งค่า</string>
+    <string name="runtime_setup_optional_toolchains_badge">ชุดเครื่องมือเสริม</string>
+    <string name="runtime_setup_install_btn">ติดตั้ง Orqen</string>
+
+    <!-- Setup and Runtime Installation Screens -->
+    <string name="setup_mobile_harness">ตั้งค่า Orqen</string>
+    <string name="setup_local_badge">การติดตั้งภายในเครื่อง</string>
+    <string name="setup_build_workspace">สร้างพื้นที่ทำงานของคุณ</string>
+    <string name="setup_installation_progress">ความคืบหน้าการติดตั้ง</string>
+    <string name="setup_estimated_time">ประมาณ %1$s</string>
+    <string name="setup_time_minutes">%1$d–%2$d นาที</string>
+    <string name="setup_live_terminal">เทอร์มินัลการติดตั้งแบบเรียลไทม์</string>
+    <string name="setup_background_note">คุณสามารถพัก Orqen ไว้เบื้องหลังและติดตามการติดตั้งได้จากการแจ้งเตือน</string>
+    <string name="startup_msg_setting_up">กำลังตั้งค่าพื้นที่ทำงานของคุณ</string>
+    <string name="startup_msg_preparing_tools">กำลังเตรียมเครื่องมือเขียนโค้ดของคุณ</string>
+    <string name="startup_msg_almost_ready">ใกล้เสร็จแล้ว</string>
+    <string name="workspace_launch_badge">พื้นที่ทำงานมือถือส่วนตัว</string>
+    <string name="workspace_launch_title">กำลังเตรียมทุกอย่างให้พร้อม</string>
+    <string name="workspace_launch_desc">กำลังกู้คืนโปรเจกต์ของคุณและเชื่อมต่อเอเจนต์เขียนโค้ดในเครื่องอีกครั้ง</string>
+    <string name="workspace_launch_footer">ทำงานภายในอุปกรณ์นี้ · ไฟล์โปรเจกต์ของคุณยังคงเป็นส่วนตัว</string>
+
+    <!-- Runtime Installer Dynamic Progress Messages -->
+    <string name="runtime_msg_downloading_bundle">กำลังดาวน์โหลดชุด %1$s</string>
+    <string name="runtime_msg_loading_bundle">กำลังโหลดชุด %1$s</string>
+    <string name="runtime_msg_preparing_runtime">กำลังเตรียมรันไทม์สำหรับการพัฒนาส่วนตัว</string>
+    <string name="runtime_msg_verifying_unpacking">กำลังตรวจสอบและแตกไฟล์รันไทม์ %1$s</string>
+    <string name="runtime_msg_tools_installed">ติดตั้งเครื่องมือ %1$s แล้ว</string>
+    <string name="runtime_msg_checking_files">กำลังตรวจสอบไฟล์รันไทม์ส่วนตัว</string>
+    <string name="runtime_msg_preparing_bridge">กำลังเตรียมบริดจ์รันไทม์ของ Android</string>
+    <string name="runtime_msg_runtime_ready">รันไทม์ส่วนตัวพร้อมใช้งาน</string>
+    <string name="runtime_msg_setup_complete">ติดตั้งเสร็จสมบูรณ์</string>
+    <string name="runtime_msg_resuming_setup">กำลังติดตั้ง Orqen ต่อจากเดิม</string>
+    <string name="runtime_msg_downloading_generic">กำลังดาวน์โหลด %1$s</string>
+    <string name="runtime_msg_installing_generic">กำลังติดตั้ง %1$s</string>
+    <!-- Provider onboarding -->
+    <string name="theme_toggle">สลับธีม</string>
+    <string name="provider_setup_settings_title">ผู้ให้บริการ AI และการตั้งค่า</string>
+    <string name="provider_device_title">โทรศัพท์ของคุณคือพื้นที่ทำงาน</string>
+    <string name="provider_device_desc">Orqen จะตรวจสอบความเข้ากันได้ก่อนดาวน์โหลดรันไทม์ลินุกซ์ส่วนตัว</string>
+    <string name="provider_memory">หน่วยความจำ</string>
+    <string name="provider_memory_mode">ใช้ได้ %1$s GB · %2$s</string>
+    <string name="provider_full_mode">โหมดเต็ม</string>
+    <string name="provider_lite_mode">โหมดเบา</string>
+    <string name="provider_unknown">ไม่ทราบ</string>
+    <string name="provider_android_version">Android %1$s</string>
+    <string name="provider_security_warning">เปิดเฉพาะโปรเจกต์ที่คุณเชื่อถือ สภาพแวดล้อมลินุกซ์ภายในเครื่องนี้เป็นเพียงชั้นความเข้ากันได้ ไม่ใช่แซนด์บ็อกซ์ความปลอดภัยที่แข็งแกร่ง</string>
+    <string name="provider_step_of">ขั้นที่ %1$d จาก %2$d</string>
+    <string name="provider_secure_setup">การติดตั้งที่ปลอดภัย</string>
+    <string name="provider_connect_ai">เชื่อมต่อ AI ของคุณ</string>
+    <string name="provider_connect_ai_desc">เลือกวิธีที่ Orqen ใช้เข้าถึงโมเดลเขียนโค้ดของคุณ</string>
+    <string name="provider_keys_secure">คีย์ API ถูกเข้ารหัสไว้ในพื้นที่จัดเก็บที่ปลอดภัยของ Android</string>
+    <string name="provider_continue">ดำเนินการต่อ</string>
+    <string name="provider_use_another_agent">ใช้เอเจนต์เขียนโค้ดตัวอื่น</string>
+    <string name="provider_skip_setup_later">ข้ามไปก่อน แล้วค่อยตั้งค่าภายหลังในหน้าตั้งค่า</string>
+    <string name="provider_beta">เบต้า</string>
+    <string name="provider_title_claude">แพ็กเกจสมาชิก Claude</string>
+    <string name="provider_title_anthropic">Anthropic API</string>
+    <string name="provider_title_openrouter">OpenRouter</string>
+    <string name="provider_title_deepseek">DeepSeek</string>
+    <string name="provider_title_kimi">Kimi</string>
+    <string name="provider_title_opencode">OpenCode Zen</string>
+    <string name="provider_title_opencode_go">OpenCode Go</string>
+    <string name="provider_title_nvidia">NVIDIA NIM</string>
+    <string name="provider_title_custom">API กำหนดเอง</string>
+    <string name="provider_subtitle_claude">Pro, Max, Team หรือ Enterprise</string>
+    <string name="provider_subtitle_anthropic">คิดค่าการใช้งานผ่าน Console</string>
+    <string name="provider_subtitle_openrouter">ใช้คีย์ API ของ OpenRouter</string>
+    <string name="provider_subtitle_deepseek">ใช้คีย์ API ของ DeepSeek</string>
+    <string name="provider_subtitle_anthropic_compatible">เอนด์พอยต์ที่เข้ากันได้กับ Anthropic</string>
+    <string name="provider_subtitle_opencode">โมเดลผ่านเกตเวย์ OpenCode Zen</string>
+    <string name="provider_subtitle_opencode_go">โมเดลผ่านแพ็กเกจสมาชิก OpenCode Go</string>
+    <string name="provider_subtitle_nvidia">โมเดลที่เข้ากันได้กับ OpenAI ซึ่งโฮสต์โดย NVIDIA</string>
+    <string name="provider_gateway_protocol">โปรโตคอลเกตเวย์</string>
+    <string name="provider_gateway_protocol_help">เลือกโปรโตคอลที่เกตเวย์ของคุณรองรับ แล้ว DeepSeek Harness จะส่งต่อไปยังผู้ให้บริการโดยตรง</string>
+    <string name="provider_models_found">พบโมเดลที่ใช้งานได้ %1$d รายการ</string>
+    <string name="provider_available_models">โมเดลที่ใช้งานได้</string>
+    <string name="provider_models_count">%1$d จาก %2$d โมเดล</string>
+    <string name="provider_refresh_models">รีเฟรชโมเดล</string>
+    <string name="provider_search_models">ค้นหาชื่อหรือ ID ของโมเดล</string>
+    <string name="provider_no_matching_models">ไม่พบโมเดลที่ตรงกัน</string>
+    <string name="provider_free"> ฟรี</string>
+    <string name="provider_encrypted_locally">เข้ารหัสไว้ในเครื่อง</string>
+    <string name="provider_endpoint_deepseek">DeepSeek Harness จะเชื่อมต่อผ่านเอนด์พอยต์ API นี้</string>
+    <string name="provider_endpoint_translate">Orqen จะแปลงคำขอของ Claude Code ให้เข้ากับผู้ให้บริการรายนี้</string>
+    <string name="provider_endpoint_claude">Claude Code จะเชื่อมต่อผ่านเอนด์พอยต์ API นี้</string>
+    <string name="provider_fixed_by">กำหนดโดย %1$s</string>
+    <string name="provider_saved_key_placeholder">บันทึกไว้อย่างปลอดภัยแล้ว — เว้นว่างเพื่อใช้คีย์เดิม</string>
+    <string name="provider_enter_key">ใส่คีย์ API ของคุณ</string>
+    <string name="provider_saved_key_ready">คีย์ที่บันทึกไว้พร้อมใช้งาน</string>
+    <string name="provider_model_name">ชื่อโมเดล</string>
+    <string name="provider_model_help">เลือกโมเดลที่ใช้งานได้ หรือใส่ ID ของโมเดลให้ตรงตัว</string>
+    <string name="provider_find_models">ค้นหาโมเดลที่ใช้งานได้</string>
+    <string name="provider_available_models_count">โมเดลที่ใช้งานได้ (%1$d)</string>
+    <string name="provider_checking_settings">กำลังตรวจสอบคีย์ API โมเดล และการตั้งค่า Claude Code…</string>
+    <string name="provider_checking">กำลังตรวจสอบ</string>
+    <string name="provider_claude_connect_desc">เชื่อมต่อแพ็กเกจสมาชิก Claude Pro, Max, Team หรือ Enterprise เข้ากับ Claude Code</string>
+    <string name="provider_claude_step_one">1. บนคอมพิวเตอร์ที่ติดตั้ง Claude Code แล้ว ให้รันคำสั่งนี้:</string>
+    <string name="provider_claude_step_two">2. ลงชื่อเข้าใช้ Claude แล้ววางโทเคนที่สร้างขึ้นตรงนี้</string>
+    <string name="provider_claude_token">โทเคนตั้งค่า Claude</string>
+    <string name="provider_paste_token">วางโทเคน</string>
+    <string name="provider_saved_token_ready">โทเคนแพ็กเกจสมาชิกที่บันทึกไว้พร้อมใช้งาน</string>
+    <string name="provider_toggle_token_visibility">สลับการแสดงโทเคน</string>
+    <string name="provider_save_continue">บันทึกและดำเนินการต่อ</string>
+    <string name="agent_choose_title">เลือกเอเจนต์เขียนโค้ด</string>
+    <string name="agent_choose_desc">สลับได้หากบริการปัจจุบันใช้งานไม่ได้ การลงชื่อเข้าใช้และข้อมูลรับรองเดิมของคุณจะยังถูกบันทึกไว้</string>
+    <string name="agent_recommended">แนะนำ</string>
+    <string name="agent_title_claude">Claude Code</string>
+    <string name="agent_title_deepseek">DeepSeek Harness</string>
+    <string name="agent_title_antigravity">Antigravity CLI</string>
+    <string name="agent_subtitle_claude">เอเจนต์เขียนโค้ดของ Anthropic · รองรับผู้ให้บริการหลากหลาย</string>
+    <string name="agent_subtitle_deepseek">เอเจนต์เขียนโค้ดอย่างเป็นทางการของ DeepSeek · ผู้ให้บริการแบบคีย์ API</string>
+    <string name="agent_subtitle_antigravity">เอเจนต์เขียนโค้ดอย่างเป็นทางการของ Google · ใช้บัญชี Google</string>
+    <string name="projects_hero_title">สร้างงานจากโทรศัพท์ของคุณ</string><string name="projects_hero_desc">แชท ตรวจสอบการเปลี่ยนแปลง และดูตัวอย่างโปรเจกต์ของคุณ</string><string name="projects_quick_project">โปรเจกต์ด่วน</string><string name="projects_new_project">โปรเจกต์ใหม่</string><string name="projects_bring_existing">นำโปรเจกต์ที่มีอยู่เข้ามา</string><string name="projects_import_expanded">นำเข้าไฟล์หรือโคลนประวัติ Git ทั้งหมด</string><string name="projects_import_sources">ไฟล์ ZIP, รีโพซิทอรี Git หรือ GitHub</string><string name="projects_your_projects">โปรเจกต์ของคุณ</string><string name="projects_empty_title">ยังไม่มีโปรเจกต์</string><string name="projects_empty_desc">สร้างโปรเจกต์ที่มีชื่อ หรือเริ่มทันทีด้วยโปรเจกต์ด่วน</string><string name="projects_terminal">เทอร์มินัล</string>
+    <string name="agent_screen_title">เอเจนต์ AI</string><string name="agent_status_testing">กำลังทดสอบ…</string><string name="agent_status_attention">ต้องตรวจสอบ</string><string name="agent_status_online">ออนไลน์</string><string name="agent_status_not_tested">ยังไม่ได้ทดสอบ</string><string name="agent_provider_title">ผู้ให้บริการ AI</string><string name="agent_custom_api_settings">การตั้งค่า API กำหนดเอง</string><string name="agent_endpoint_protocol">เอนด์พอยต์และโปรโตคอล</string><string name="agent_model_access">โมเดลและการเข้าถึง</string><string name="agent_discovering">กำลังค้นหา…</string><string name="agent_discover_models">ค้นหาโมเดล</string><string name="agent_models_count">%1$d โมเดล</string><string name="agent_ai_model">โมเดล AI</string><string name="agent_select_model">เลือกหรือพิมพ์ ID ของโมเดล</string><string name="agent_subscription_token">โทเคนแพ็กเกจสมาชิก</string><string name="agent_credentials">ข้อมูลรับรอง</string><string name="agent_test_connection">ทดสอบการเชื่อมต่อ</string><string name="agent_runtime_updates">อัปเดตรันไทม์</string><string name="agent_updates_current">เอเจนต์ที่ติดตั้งไว้จะเป็นเวอร์ชันล่าสุดเสมอ</string><string name="agent_check_updates">ตรวจหาการอัปเดต</string><string name="agent_security_footer">คีย์ API เข้ารหัสไว้ในพื้นที่จัดเก็บที่ปลอดภัยของ Android · เข้าใช้เทอร์มินัลได้จากทุกโปรเจกต์</string><string name="agent_approval_footer">อนุมัติการใช้เครื่องมืออัตโนมัติ · ทำงานภายในพื้นที่ทำงานลินุกซ์ส่วนตัว</string>
+    <string name="projects_importing">กำลังนำเข้า…</string><string name="projects_zip_file">ไฟล์ ZIP</string><string name="projects_cloning">กำลังโคลน…</string><string name="projects_git_url">Git URL</string><string name="projects_github_account">GitHub · @%1$s</string><string name="projects_connect_github">เชื่อมต่อ GitHub</string><string name="projects_browse_repositories">เรียกดูรีโพซิทอรีสาธารณะและส่วนตัว</string><string name="projects_sign_in_repositories">ลงชื่อเข้าใช้เพื่อเข้าถึงรีโพซิทอรีของคุณ</string>
+    <string name="agent_not_installed">ยังไม่ได้ติดตั้ง %1$s</string><string name="agent_install_description">ติดตั้งแพ็กเกจเอเจนต์ %1$s เพื่อใช้กับโปรเจกต์ที่มีอยู่ของคุณ</string><string name="agent_install_action">ติดตั้ง %1$s</string>
+    <string name="agent_installing_binary">กำลังติดตั้งไบนารีของเอเจนต์…</string><string name="chat_welcome">สวัสดี! บอกได้เลยว่าคุณต้องการสร้างหรือแก้ไขอะไร</string><string name="chat_message_agent">ส่งข้อความถึง %1$s…</string><string name="workspace_files">ไฟล์</string><string name="workspace_no_files">ยังไม่มีไฟล์</string><string name="workspace_no_files_description">ลองขอให้เอเจนต์เขียนโค้ดของคุณสร้างบางอย่างในโปรเจกต์นี้</string><string name="workspace_project_terminal">เทอร์มินัลของโปรเจกต์</string><string name="workspace_terminal_ready">เทอร์มินัล Orqen พร้อมใช้งาน\nพิมพ์คำสั่ง bash ด้านล่าง หรือแตะปุ่มคำสั่งด่วนด้านบน</string><string name="workspace_preview_url">URL พรีวิว</string><string name="workspace_preview_not_running">ตัวอย่างไม่ได้ทำงานอยู่</string><string name="workspace_preview_not_running_description">ใส่ URL ของ localhost ด้านบน หรือเริ่มเว็บเซิร์ฟเวอร์ภายในโปรเจกต์ในเทอร์มินัล</string>
+    <string name="agent_connection_verified">ยืนยันการเชื่อมต่อ %1$s แล้ว</string><string name="agent_status_verified">ยืนยันแล้ว</string>
+    <string name="chat_attach_files">แนบไฟล์</string><string name="chat_take_photo">ถ่ายรูป</string><string name="chat_choose_files">เลือกไฟล์</string><string name="chat_camera_unavailable">ไม่มีแอปกล้องให้ใช้งาน</string>
+    <string name="export_busy">หยุดงาน คำสั่งเทอร์มินัล การบิลด์ หรือการบันทึกไฟล์ที่กำลังทำงานอยู่ก่อนส่งออก</string>
+    <string name="export_success">ส่งออก %1$s แล้ว</string>
+    <string name="export_failed">ส่งออกไม่สำเร็จ: %1$s</string>
+    <string name="unknown_error">ข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
+    <string name="file_saved">บันทึกไฟล์แล้ว</string>
+    <string name="file_save_failed">ไม่สามารถบันทึกไฟล์ได้</string>
+    <string name="select_files">เลือกไฟล์</string>
+    <string name="select_all">เลือกทั้งหมด</string>
+    <string name="collapse_all">ย่อทั้งหมด</string>
+    <string name="export_project_zip">ส่งออกโปรเจกต์เป็น ZIP</string>
+    <string name="collapse_folder">ย่อโฟลเดอร์</string>
+    <string name="expand_folder">ขยายโฟลเดอร์</string>
+    <string name="creating_zip">กำลังสร้าง ZIP…</string>
+    <string name="download_zip">ดาวน์โหลด ZIP</string>
+    <string name="unsaved_changes">การเปลี่ยนแปลงที่ยังไม่บันทึก</string>
+    <string name="unsaved_changes_description">บันทึกการเปลี่ยนแปลงก่อนออกจากไฟล์นี้หรือไม่</string>
+    <string name="save">บันทึก</string>
+    <string name="discard">ไม่บันทึก</string>
+    <string name="keep_editing">แก้ไขต่อ</string>
+    <string name="file_changed_title">ไฟล์ถูกเปลี่ยนแปลง</string>
+    <string name="file_changed_description">ไฟล์นี้ถูกแก้ไขจากภายนอกตัวแก้ไข โหลดใหม่เพื่อหลีกเลี่ยงการเขียนทับการเปลี่ยนแปลงที่ใหม่กว่า</string>
+    <string name="reload">โหลดใหม่</string>
+    <string name="cancel">ยกเลิก</string>
+    <string name="close_file">ปิดไฟล์</string>
+    <string name="save_file">บันทึกไฟล์</string>
+    <string name="copy_file_contents">คัดลอกเนื้อหาไฟล์</string>
+    <string name="edit_file">แก้ไขไฟล์</string>
+    <string name="no_content">ไม่มีเนื้อหา</string>
+    <string name="file_could_not_read">ไม่สามารถอ่านไฟล์ได้</string>
+    <string name="file_binary_description">ไฟล์ไบนารีไม่สามารถแสดงหรือแก้ไขได้</string>
+    <string name="file_invalid_utf8_description">แก้ไขได้เฉพาะไฟล์ข้อความ UTF-8 ที่ถูกต้องเท่านั้น</string>
+    <string name="file_unsafe_description">ไม่สามารถเปิดเส้นทางที่ได้รับการป้องกันหรือไม่ปลอดภัยนี้ได้</string>
+    <string name="file_too_large_description">ไฟล์ที่ใหญ่กว่า 512 KB จะแสดงเป็นตัวอย่างและเป็นแบบอ่านอย่างเดียว</string>
+    <string name="undo">เลิกทำ</string>
+    <string name="redo">ทำใหม่</string>
+    <string name="find_in_file">ค้นหาในไฟล์</string>
+    <string name="find">ค้นหา</string>
+    <string name="previous_match">ผลลัพธ์ก่อนหน้า</string>
+    <string name="next_match">ผลลัพธ์ถัดไป</string>
+    <string name="unsaved">ยังไม่บันทึก</string>
+    <string name="saved">บันทึกแล้ว</string>
+    <string name="android_dashboard">แดชบอร์ด Android</string>
+    <string name="android_build_tab">บิลด์</string><string name="android_logcat_tab">Logcat</string><string name="android_health_tab">สุขภาพ</string>
+    <string name="android_ready">พร้อมสำหรับการพัฒนา Android</string><string name="close">ปิด</string><string name="refresh">รีเฟรช</string><string name="more_options">ตัวเลือกเพิ่มเติม</string>
+    <string name="force_rebuild">บังคับบิลด์ใหม่</string><string name="clean_project">ล้างโปรเจกต์</string><string name="build_progress">ความคืบหน้าการบิลด์</string>
+    <string name="android_stage_idle">พร้อม</string><string name="android_stage_preparing">กำลังเตรียม</string><string name="android_stage_resolving">กำลังจัดการไลบรารี</string><string name="android_stage_compiling">กำลังคอมไพล์</string><string name="android_stage_resources">ทรัพยากร</string><string name="android_stage_packaging">กำลังแพ็กเกจ</string><string name="android_stage_finding_apk">กำลังค้นหา APK</string><string name="android_stage_installing">กำลังติดตั้ง</string><string name="android_stage_launching">กำลังเปิดแอป</string><string name="android_stage_complete">เสร็จสมบูรณ์</string><string name="android_stage_failed">ล้มเหลว</string><string name="android_stage_cancelling">กำลังยกเลิก</string><string name="android_stage_cancelled">ยกเลิกแล้ว</string>
+    <string name="android_tools_required">ต้องติดตั้งเครื่องมือสำหรับพัฒนา Android ก่อนทำการบิลด์</string><string name="install_android_tools">ติดตั้งเครื่องมือ Android</string>
+    <string name="build">บิลด์</string><string name="install">ติดตั้ง</string><string name="run">รัน</string><string name="build_and_run">บิลด์และรัน</string><string name="cancel_operation">ยกเลิกการทำงาน</string>
+    <string name="build_issues">ปัญหาการบิลด์</string><string name="unknown_package">แพ็กเกจที่ไม่รู้จัก</string><string name="installed">ติดตั้งแล้ว</string><string name="not_installed">ยังไม่ได้ติดตั้ง</string><string name="stale_apk_warning">ไฟล์ซอร์สถูกแก้ไขหลังจากสร้าง APK นี้แล้ว คุณยังใช้ไฟล์นี้ได้ หรือจะบิลด์ APK ใหม่ก็ได้</string>
+    <string name="apk_version_info">เวอร์ชัน %1$s (%2$s) · min SDK %3$s · target SDK %4$s</string><string name="share">แชร์</string><string name="save_copy">บันทึกสำเนา</string><string name="copy_path">คัดลอกเส้นทาง</string><string name="app_info">ข้อมูลแอป</string><string name="uninstall">ถอนการติดตั้ง</string>
+    <string name="show_build_details">แสดงรายละเอียดการบิลด์</string><string name="hide_build_details">ซ่อนรายละเอียดการบิลด์</string><string name="copy_log">คัดลอกบันทึก</string>
+    <string name="logcat_access_required">ต้องเข้าถึง Logcat</string><string name="logcat_access_description">ให้สิทธิ์เข้าถึงบันทึกสำหรับการพัฒนาหนึ่งครั้งผ่าน ADB แล้วรีเฟรชหน้านี้</string><string name="copy_command">คัดลอกคำสั่ง</string><string name="search_logs">ค้นหาบันทึก</string><string name="pause">หยุดชั่วคราว</string><string name="resume">ทำต่อ</string><string name="clear">ล้าง</string>
+    <string name="project_health">สุขภาพโปรเจกต์</string><string name="fix">แก้ไข</string>
+    <string name="android_screen_title">Android</string>
+    <string name="android_ready_to_build">พร้อมบิลด์</string>
+    <string name="android_ready_to_rebuild">พร้อมบิลด์ใหม่</string>
+    <string name="android_ready_to_run">พร้อมรัน</string>
+    <string name="android_ready_to_install">พร้อมติดตั้ง</string>
+    <string name="android_build_failed_title">บิลด์ล้มเหลว</string>
+    <string name="android_no_apk_description">สร้าง APK แบบดีบักเพื่อรันโปรเจกต์นี้</string>
+    <string name="android_source_changed_short">ไฟล์ซอร์สเปลี่ยนไปตั้งแต่การบิลด์ครั้งล่าสุด</string>
+    <string name="android_build_current_installed">บิลด์เป็นเวอร์ชันล่าสุด · ติดตั้งบนอุปกรณ์นี้แล้ว</string>
+    <string name="android_build_current_not_installed">บิลด์เป็นเวอร์ชันล่าสุด · พร้อมติดตั้ง</string>
+    <string name="run_app">รันแอป</string>
+    <string name="android_build_again">บิลด์อีกครั้ง</string>
+    <string name="android_build_output">ผลลัพธ์การบิลด์</string>
+    <string name="android_view">ดู</string>
+    <string name="android_completed_in">เสร็จใน %1$s</string>
+    <string name="android_build_in_progress">กำลังรันมาแล้ว %1$s</string>
+    <string name="android_no_build_yet">ยังไม่มีการบิลด์</string>
+    <string name="android_no_build_output">ยังไม่มีผลลัพธ์การบิลด์</string>
+    <string name="android_checking_health">กำลังตรวจสอบโปรเจกต์…</string>
+    <string name="android_health_needs_attention">มี %1$d รายการที่ต้องตรวจสอบ</string>
+    <string name="android_health_not_checked">แตะเพื่อตรวจสอบโปรเจกต์</string>
+    <string name="android_health_checks_passed">ผ่าน %1$d รายการตรวจสอบ</string>
+    <string name="project_type">ประเภทโปรเจกต์</string>
+    <string name="project_type_general">ทั่วไป</string>
+    <string name="project_type_general_desc">โปรเจกต์เขียนโค้ดประเภทใดก็ได้</string>
+    <string name="project_type_compose">Compose</string>
+    <string name="project_type_compose_desc">UI ของ Android แบบใหม่</string>
+    <string name="project_type_xml">XML</string>
+    <string name="project_type_xml_desc">UI ของ Android แบบคลาสสิก</string>
+    <string name="android_estimated_remaining">เหลืออีกประมาณ %1$s</string>
+    <string name="android_finishing_build">กำลังทำบิลด์ให้เสร็จ…</string>
+    <string name="android_estimating_build">กำลังเรียนรู้เวลาในการบิลด์…</string>
+    <string name="android_usually_takes">ปกติใช้เวลาประมาณ %1$s</string>
+    <string name="diagnostics_title">การวินิจฉัยสำหรับนักพัฒนา</string>
+    <string name="diagnostics_subtitle">ประสิทธิภาพ โปรเซส และพื้นที่จัดเก็บของรันไทม์</string>
+    <string name="diagnostics_refresh">รีเฟรชการวินิจฉัย</string>
+    <string name="diagnostics_memory">หน่วยความจำ</string>
+    <string name="diagnostics_app_memory">หน่วยความจำของแอป</string>
+    <string name="diagnostics_java_heap">ฮีป Java</string>
+    <string name="diagnostics_processes">โปรเซสที่ทำงานอยู่</string>
+    <string name="diagnostics_no_processes">ไม่มีโปรเซสการพัฒนาที่ทำงานอยู่</string>
+    <string name="diagnostics_stop_inactive">หยุดโปรเซสที่ไม่ได้ใช้งาน</string>
+    <string name="diagnostics_buffers">บัฟเฟอร์ในแอป</string>
+    <string name="diagnostics_messages">ข้อความแชท</string>
+    <string name="diagnostics_live_activity">แถวกิจกรรมสด</string>
+    <string name="diagnostics_terminal_buffer">ข้อความในเทอร์มินัล</string>
+    <string name="diagnostics_build_log">บันทึกการบิลด์</string>
+    <string name="diagnostics_logcat_lines">บรรทัดบันทึก</string>
+    <string name="diagnostics_file_entries">รายการไฟล์ที่โหลดไว้</string>
+    <string name="diagnostics_runtime_cache">แคชผลลัพธ์ของรันไทม์</string>
+    <string name="diagnostics_cached_output">ผลลัพธ์ที่แคชไว้</string>
+    <string name="diagnostics_clear_cache">ล้างผลลัพธ์ที่ลบได้</string>
+    <string name="diagnostics_cache_disabled">ใช้งานได้เมื่องานที่ทำงานอยู่เสร็จสิ้น</string>
+    <string name="diagnostics_recent_exit">ปัญหาแอปล่าสุด</string>
+    <string name="diagnostics_no_recent_exit">ไม่มีการบันทึกการแครชหรือ ANR ล่าสุด</string>
+    <string name="diagnostics_inactive_stopped">หยุดโปรเซสที่ไม่ได้ใช้งานแล้ว</string>
+    <string name="diagnostics_cache_busy">รอให้งานที่ทำงานอยู่เสร็จก่อนล้างผลลัพธ์</string>
+    <string name="diagnostics_cache_cleared">ล้างผลลัพธ์รันไทม์ที่ลบได้แล้ว</string>
+
+    <!-- Orqen Intelligence Engine -->
+    <string name="settings_intelligence">ระบบอัจฉริยะ Orqen</string>
+    <string name="settings_intelligence_summary">ย่อผลลัพธ์ของเครื่องมือก่อนส่งเข้าบริบทของโมเดล</string>
+    <string name="intelligence_enabled">การปรับแต่งอัตโนมัติ</string>
+    <string name="intelligence_enabled_desc">เขียนผลลัพธ์เครื่องมือใหม่ให้กระชับขึ้นก่อนเข้าสู่บริบทของโมเดล</string>
+    <string name="intelligence_level">ระดับรายละเอียด</string>
+    <string name="intelligence_compact">กระชับ</string>
+    <string name="intelligence_compact_desc">เก็บเฉพาะข้อมูลที่ขั้นตอนปัจจุบันต้องใช้</string>
+    <string name="intelligence_balanced">สมดุล</string>
+    <string name="intelligence_balanced_desc">เก็บรายละเอียดที่เกี่ยวข้องพร้อมบริบทที่เพียงพอ</string>
+    <string name="intelligence_full">เต็ม</string>
+    <string name="intelligence_full_desc">ส่งผลลัพธ์เดิมแบบไม่ตัดทอน</string>
+    <string name="intelligence_dedupe">ข้ามผลลัพธ์ที่ซ้ำ</string>
+    <string name="intelligence_dedupe_desc">ถ้าผลลัพธ์เหมือนเดิมอยู่แล้วในบทสนทนา จะอ้างอิงแทนการส่งซ้ำ</string>
+    <string name="intelligence_open">สถิติการประหยัดและวินิจฉัย</string>
+    <string name="intelligence_open_desc">ผลวัดจากเครื่องนี้ในเซสชันปัจจุบัน</string>
+    <string name="intelligence_screen_title">Orqen Intelligence</string>
+    <string name="intelligence_intro">Orqen เขียนผลลัพธ์เครื่องมือใหม่ภายในคำขอที่ส่งออกจากเครื่องนี้ ตัวเลขทั้งหมดวัดในเครื่อง และตัวเลขจากผู้ให้บริการจะแสดงแยกกันเมื่อผู้ให้บริการรายงานมาเท่านั้น</string>
+    <string name="intelligence_measured_estimate">ค่าประมาณในเครื่อง</string>
+    <string name="intelligence_measured_provider">ผู้ให้บริการรายงาน</string>
+    <string name="intelligence_metric_original">ขนาดต้นฉบับ</string>
+    <string name="intelligence_metric_optimized">ขนาดหลังปรับ</string>
+    <string name="intelligence_metric_reduction">ลดลง</string>
+    <string name="intelligence_metric_saved_tokens">โทเคนที่ประหยัดได้ (ประมาณ)</string>
+    <string name="intelligence_metric_requests">จำนวนคำขอที่ประมวลผล</string>
+    <string name="intelligence_metric_cache_hits">แคชบริบทที่ตรง</string>
+    <string name="intelligence_metric_cache_misses">แคชบริบทที่ไม่ตรง</string>
+    <string name="intelligence_metric_deduped">ผลลัพธ์ซ้ำที่ถูกข้าม</string>
+    <string name="intelligence_metric_fallbacks">กรณีใช้ผลลัพธ์เดิม</string>
+    <string name="intelligence_metric_failures">กรณีประมวลผลล้มเหลว</string>
+    <string name="intelligence_metric_provider_input">โทเคนขาเข้าจากผู้ให้บริการ</string>
+    <string name="intelligence_metric_provider_output">โทเคนขาออกจากผู้ให้บริการ</string>
+    <string name="intelligence_provider_none">ยังไม่มีข้อมูลการใช้งานจากผู้ให้บริการ</string>
+    <string name="intelligence_reset">ล้างค่าที่วัดไว้</string>
+    <string name="intelligence_empty">ยังไม่มีข้อมูล เริ่มใช้งานเอเจนต์แล้วระบบจะบันทึกสิ่งที่ปรับให้</string>
+    <string name="intelligence_estimator_note">วิธีประมาณ: %1$s</string>
+    <string name="intelligence_bytes">%1$s ไบต์</string>
+</resources>
