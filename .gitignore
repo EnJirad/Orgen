@@ -64,3 +64,16 @@ dist/runtime-bundles/sources/
 
 # Generated local in-app update test artifacts.
 dist/update-test/
+
+# The CI-published installer is committed on purpose so it can be downloaded
+# from the repository root without signing in to GitHub.
+!debug.apk
+!debug.apk.sha256
+
+# Local copies of the release signing material (the canonical copy lives in
+# GitHub Actions secrets). Never commit these.
+.signing/
+
+# Documentation about the CI build pipeline is tracked; only real build output
+# directories are ignored.
+!docs/build/
