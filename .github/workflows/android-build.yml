@@ -54,14 +54,40 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android platform and build tools
+      # The ubuntu-latest image already ships a complete Android SDK. The
+      # android-actions/setup-android action is deliberately not used: it runs
+      # `sdkmanager tools`, and that package is no longer published, which fails
+      # the job before any Gradle work happens.
+      - name: Locate the preinstalled Android SDK
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install \
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "${sdk}" ]; then
+            echo "::error::No Android SDK found at ${sdk}."
+            exit 1
+          fi
+
+          sdkmanager_bin="$(command -v sdkmanager || true)"
+          if [ -z "${sdkmanager_bin}" ]; then
+            sdkmanager_bin="$(ls -1 "${sdk}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [ -z "${sdkmanager_bin}" ]; then
+            echo "::error::sdkmanager was not found in the Android SDK."
+            exit 1
+          fi
+
+          {
+            echo "ANDROID_HOME=${sdk}"
+            echo "ANDROID_SDK_ROOT=${sdk}"
+            echo "SDKMANAGER=${sdkmanager_bin}"
+          } >> "$GITHUB_ENV"
+          echo "Using Android SDK ${sdk} with ${sdkmanager_bin}"
+
+      - name: Accept SDK licenses and install platform and build tools
+        run: |
+          set -euo pipefail
+          yes | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+          "${SDKMANAGER}" --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;${ORQEN_BUILD_TOOLS}"
@@ -69,18 +95,18 @@ jobs:
       - name: Install CMake
         run: |
           set -euo pipefail
-          sdkmanager --install "cmake;${ORQEN_CMAKE_VERSION}"
+          "${SDKMANAGER}" --install "cmake;${ORQEN_CMAKE_VERSION}"
 
       - name: Install NDK
         id: ndk
         run: |
           set -euo pipefail
-          if sdkmanager --install "ndk;${ORQEN_NDK_VERSION}" > /dev/null 2>&1; then
+          if "${SDKMANAGER}" --install "ndk;${ORQEN_NDK_VERSION}" > /dev/null 2>&1; then
             version="${ORQEN_NDK_VERSION}"
             echo "Installed NDK ${version}"
           else
             echo "::warning::NDK ${ORQEN_NDK_VERSION} is not offered by the SDK repository; falling back to the newest 28.x build."
-            version="$(sdkmanager --list 2>/dev/null \
+            version="$("${SDKMANAGER}" --list 2>/dev/null \
               | grep -oE 'ndk;28\.[0-9.]+' \
               | sort -V \
               | tail -n 1 \
@@ -89,7 +115,7 @@ jobs:
               echo "::error::No NDK 28.x build is available."
               exit 1
             fi
-            sdkmanager --install "ndk;${version}"
+            "${SDKMANAGER}" --install "ndk;${version}"
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
@@ -152,8 +178,7 @@ jobs:
           ORQEN_KEY_PASSWORD: ${{ secrets.ORQEN_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
-          build_tools="${sdk}/build-tools/${ORQEN_BUILD_TOOLS}"
+          build_tools="${ANDROID_HOME}/build-tools/${ORQEN_BUILD_TOOLS}"
 
           output_dir="app/build/outputs/apk/online/release"
           unsigned="$(find "${output_dir}" -maxdepth 1 -type f -name '*unsigned.apk' | head -n 1)"
@@ -198,7 +223,6 @@ jobs:
       - name: Record build metadata
         run: |
           set -euo pipefail
-          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
           apk_size="$(stat -c %s debug.apk)"
           mkdir -p docs/build
           cat > docs/build/build-info.json <<EOF
@@ -218,8 +242,6 @@ jobs:
           }
           EOF
           cat docs/build/build-info.json
-          # Keep the tested toolchain on the record without altering the build scripts.
-          echo "androidSdk=${sdk}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
