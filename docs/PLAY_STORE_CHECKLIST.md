@@ -42,16 +42,16 @@ This checklist covers the Play-facing work for package `com.enjirad.orqen`. It d
 - [ ] Complete Anthropic branding, authentication, licensing, and redistribution review
 - [ ] Resolve or obtain approval for the local executable-runtime architecture
 
-Account-deletion and Play Billing requirements apply only if Mobile Harness later introduces first-party accounts or sells digital subscriptions in the app.
+Account-deletion and Play Billing requirements apply only if Orqen later introduces first-party accounts or sells digital subscriptions in the app.
 
 ## Build configuration
 
 Set upload-signing values outside the repository:
 
 ```bash
-export MH_UPLOAD_STORE_FILE="/absolute/path/mobile-harness-upload.jks"
+export MH_UPLOAD_STORE_FILE="/absolute/path/orqen-upload.jks"
 export MH_UPLOAD_STORE_PASSWORD="..."
-export MH_UPLOAD_KEY_ALIAS="mobile-harness-upload"
+export MH_UPLOAD_KEY_ALIAS="orqen-upload"
 export MH_UPLOAD_KEY_PASSWORD="..."
 ```
 
@@ -62,7 +62,7 @@ Create and validate the Play bundle:
   -PplayBuild=true \
   -PappVersionCode=1 \
   -PappVersionName=1.0.0 \
-  -PprivacyPolicyUrl=https://github.com/techjarves/Mobile-Harness/blob/main/PRIVACY.md \
+  -PprivacyPolicyUrl=https://github.com/EnJirad/Orgen/blob/main/PRIVACY.md \
   playReadinessCheck bundleRelease
 ```
 

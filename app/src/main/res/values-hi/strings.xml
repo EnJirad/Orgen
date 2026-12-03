@@ -107,7 +107,7 @@
 
     <!-- Background & Runtime Onboarding -->
     <string name="bg_setup_title">विश्वसनीय सेटअप की तैयारी करें</string>
-    <string name="bg_setup_subtitle">सेटअप का समय आपके द्वारा चुने गए टूलचेन पर निर्भर करता है। काम जारी रहने के दौरान आप मोबाइल हार्नेस को बैकग्राउंड में रख सकते हैं।</string>
+    <string name="bg_setup_subtitle">सेटअप का समय आपके द्वारा चुने गए टूलचेन पर निर्भर करता है। काम जारी रहने के दौरान आप Orqen को बैकग्राउंड में रख सकते हैं।</string>
     <string name="bg_step_notifications">सूचनाएं</string>
     <string name="bg_step_background">बैकग्राउंड</string>
     <string name="bg_step_task_protection">कार्य सुरक्षा</string>
@@ -122,7 +122,7 @@
     <string name="bg_notifications_settings">सूचना सेटिंग्स खोलें</string>
     <string name="bg_notifications_skip">सूचनाओं के बिना जारी रखें</string>
     <string name="bg_reliability_title">बैकग्राउंड विश्वसनीयता</string>
-    <string name="bg_reliability_desc">जब आप फोन लॉक करें या किसी अन्य ऐप पर जाएं, तब भी मोबाइल हार्नेस को कार्य जारी रखने की अनुमति दें।</string>
+    <string name="bg_reliability_desc">जब आप फोन लॉक करें या किसी अन्य ऐप पर जाएं, तब भी Orqen को कार्य जारी रखने की अनुमति दें।</string>
     <string name="bg_reliability_privacy">आप हमेशा नियंत्रण में रहते हैं और प्रत्येक कार्य को उसकी सूचना से रोक सकते हैं।</string>
     <string name="bg_reliability_settings">बैटरी सेटिंग्स खोलें</string>
     <string name="bg_reliability_skip">बैटरी छूट के बिना जारी रखें</string>
@@ -134,7 +134,7 @@
 
     <string name="runtime_setup_device_check_badge">डिवाइस जांच</string>
     <string name="runtime_setup_device_ready_title">इस फोन पर निर्माण के लिए तैयार</string>
-    <string name="runtime_setup_device_ready_desc">आपका फोन आवश्यकताओं को पूरा करता है। आगे अपने कोडिंग उपकरण चुनें और मोबाइल हार्नेस सेटअप संभालेगा।</string>
+    <string name="runtime_setup_device_ready_desc">आपका फोन आवश्यकताओं को पूरा करता है। आगे अपने कोडिंग उपकरण चुनें और Orqen सेटअप संभालेगा।</string>
     <string name="runtime_setup_sys_compat">सिस्टम अनुकूलता</string>
     <string name="runtime_setup_device_ready">आपका डिवाइस तैयार है</string>
     <string name="runtime_setup_device_unsupported">यह डिवाइस असमर्थित है</string>
@@ -157,17 +157,17 @@
     <string name="runtime_setup_coding_agent_badge">कोडिंग एजेंट</string>
     <string name="runtime_setup_coding_agent_note">केवल चयनित वैकल्पिक एजेंट डाउनलोड किया जाएगा। आप बाद में सेटिंग्स से एजेंट इंस्टॉल या स्विच कर सकते हैं।</string>
     <string name="runtime_setup_optional_toolchains_badge">वैकल्पिक टूलचेन</string>
-    <string name="runtime_setup_install_btn">मोबाइल हार्नेस इंस्टॉल करें</string>
+    <string name="runtime_setup_install_btn">Orqen इंस्टॉल करें</string>
 
     <!-- Setup and Runtime Installation Screens -->
-    <string name="setup_mobile_harness">मोबाइल हार्नेस सेटअप करें</string>
+    <string name="setup_mobile_harness">Orqen सेटअप करें</string>
     <string name="setup_local_badge">लोकल सेटअप</string>
     <string name="setup_build_workspace">अपना कार्यक्षेत्र बनाएं</string>
     <string name="setup_installation_progress">इंस्टॉलेशन प्रगति</string>
     <string name="setup_estimated_time">अनुमानित समय %1$s</string>
     <string name="setup_time_minutes">%1$d–%2$d मिनट</string>
     <string name="setup_live_terminal">लाइव सेटअप टर्मिनल</string>
-    <string name="setup_background_note">आप मोबाइल हार्नेस को बैकग्राउंड में रख सकते हैं और सूचना से सेटअप देख सकते हैं।</string>
+    <string name="setup_background_note">आप Orqen को बैकग्राउंड में रख सकते हैं और सूचना से सेटअप देख सकते हैं।</string>
     <string name="startup_msg_setting_up">कार्यक्षेत्र सेटअप किया जा रहा है</string>
     <string name="startup_msg_preparing_tools">आपके कोडिंग उपकरण तैयार किए जा रहे हैं</string>
     <string name="startup_msg_almost_ready">लगभग तैयार</string>
@@ -186,7 +186,7 @@
     <string name="runtime_msg_preparing_bridge">एंड्रॉइड रनटाइम ब्रिज तैयार किया जा रहा है</string>
     <string name="runtime_msg_runtime_ready">निजी रनटाइम तैयार है</string>
     <string name="runtime_msg_setup_complete">सेटअप पूरा हुआ</string>
-    <string name="runtime_msg_resuming_setup">मोबाइल हार्नेस सेटअप फिर से शुरू किया जा रहा है</string>
+    <string name="runtime_msg_resuming_setup">Orqen सेटअप फिर से शुरू किया जा रहा है</string>
     <string name="runtime_msg_downloading_generic">%1$s डाउनलोड हो रहा है</string>
     <string name="runtime_msg_installing_generic">%1$s इंस्टॉल हो रहा है</string>
     <string name="theme_toggle">थीम बदलें</string><string name="provider_setup_settings_title">AI प्रदाता और सेटिंग्स</string><string name="provider_device_title">आपका फ़ोन ही कार्यक्षेत्र है</string><string name="provider_device_desc">निजी Linux रनटाइम डाउनलोड करने से पहले Orqen संगतता जाँचता है।</string><string name="provider_memory">मेमोरी</string><string name="provider_memory_mode">%1$s GB उपयोग योग्य · %2$s</string><string name="provider_full_mode">पूर्ण मोड</string><string name="provider_lite_mode">लाइट मोड</string><string name="provider_unknown">अज्ञात</string><string name="provider_android_version">Android %1$s</string><string name="provider_security_warning">केवल विश्वसनीय प्रोजेक्ट खोलें। स्थानीय Linux वातावरण एक संगतता परत है, सुदृढ़ सुरक्षा सैंडबॉक्स नहीं।</string>

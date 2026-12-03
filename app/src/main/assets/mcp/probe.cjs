@@ -154,7 +154,7 @@ async function probe() {
   const init = await call('initialize', {
     protocolVersion: INITIAL_PROTOCOL,
     capabilities: {},
-    clientInfo: { name: 'Mobile Harness', version: '1' },
+    clientInfo: { name: 'Orqen', version: '1' },
   });
   await send({ jsonrpc: '2.0', method: 'notifications/initialized' });
   const tools = [];

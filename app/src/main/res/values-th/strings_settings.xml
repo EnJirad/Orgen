@@ -108,7 +108,7 @@
     <string name="st_update_badge">อัปเดต</string>
     <string name="st_update_channel">ช่องทางการอัปเดต</string>
     <string name="st_update_channel_default">รีลีสค่าเริ่มต้นจาก GitHub</string>
-    <string name="st_update_channel_help">ใช้ได้เฉพาะบิลด์ดีบัก วาง URL ของ Manifest ชั่วคราวจาก Cloudflare Tunnel, ngrok หรือเซิร์ฟเวอร์ HTTPS ใดก็ตามที่โฮสต์ mobile-harness-update.json และ APK เวอร์ชันใหม่กว่า</string>
+    <string name="st_update_channel_help">ใช้ได้เฉพาะบิลด์ดีบัก วาง URL ของ Manifest ชั่วคราวจาก Cloudflare Tunnel, ngrok หรือเซิร์ฟเวอร์ HTTPS ใดก็ตามที่โฮสต์ orqen-update.json และ APK เวอร์ชันใหม่กว่า</string>
     <string name="st_update_channel_overridden">ถูกแทนที่ · เฉพาะดีบัก</string>
     <string name="st_use_and_check">ใช้ &amp; ตรวจสอบ</string>
     <string name="st_use_custom_model_id">ใช้ Model ID กำหนดเอง:</string>

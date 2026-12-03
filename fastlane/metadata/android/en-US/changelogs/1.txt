@@ -1,6 +1,9 @@
-Initial Mobile Harness alpha:
+Initial Orqen alpha:
+- Orqen identity, launcher icon, and adaptive icon set
 - Persistent projects and Quick Projects
-- Streaming AI coding chat and tool activity
+- AI Team roles with streaming chat and tool activity
 - Ubuntu 20.04 ARM64 local runtime
 - Project and global terminals
 - File browser, diffs, checkpoints, and local preview
+- Built-in tool-output and context optimization
+- Full Thai and English interface

@@ -888,7 +888,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val project = _state.value.activeProject ?: return
         if (_state.value.projectTerminalRunning || _state.value.androidBuildRunning || _state.value.isRunning) return
         val commitMessage = message.trim().ifBlank { str(R.string.git_default_commit_message) }
-        val scriptPath = "/tmp/mobile-harness-git-push.sh"
+        val scriptPath = "/tmp/orqen-git-push.sh"
         val written = runCatching {
             val hostScript = File(installer.installedRuntime().rootfs, scriptPath.removePrefix("/"))
             hostScript.parentFile?.mkdirs()
@@ -5748,7 +5748,7 @@ internal fun gitCommitAndPushScript(message: String, ghPath: String): String {
           login=${'$'}("${'$'}gh" api user --jq .login 2>/dev/null || true)
         fi
         git config user.name >/dev/null 2>&1 || git config user.name "${'$'}{login:-Orqen}"
-        git config user.email >/dev/null 2>&1 || git config user.email "${'$'}{login:-mobile-harness}@users.noreply.github.com"
+        git config user.email >/dev/null 2>&1 || git config user.email "${'$'}{login:-orqen}@users.noreply.github.com"
         git add -A || exit 1
         if git diff --cached --quiet; then
           echo "Nothing new to commit."

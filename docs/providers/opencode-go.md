@@ -10,7 +10,7 @@ OpenCode Go is a subscription product separate from OpenCode Zen. It has its own
 endpoint, model catalog, and entitlement, and it permits third-party coding agents.
 A Zen key does not grant Go access, and a Go key does not grant Zen access.
 
-Mobile Harness adds Go as its own provider kind instead of reusing
+Orqen adds Go as its own provider kind instead of reusing
 `OPENCODE_ZEN`. Zen remains in the enum so previously saved profiles still load,
 but it is hidden from the provider picker.
 
@@ -24,7 +24,7 @@ but it is hidden from the provider picker.
 | Protocol | Anthropic Messages |
 | Auth | `Authorization: Bearer oc_sk_...` or `x-api-key: oc_sk_...` |
 | Session header | `x-opencode-session: ses_<alphanumerics>` on every inference call |
-| User agent | `MobileHarness/<versionName>` |
+| User agent | `Orqen/<versionName>` |
 | Default model | `deepseek-v4.1-flash` (1M context, 384K output, tools and reasoning) |
 
 The base URL and protocol are fixed in `ProviderKind`. Stored profiles cannot
@@ -33,7 +33,7 @@ override them: `ProviderProfile.resolvedBaseUrl` always returns the constant.
 The model catalog is public. **Refresh models** works before a key is saved.
 Inference and **Test connection** still require a valid Go credential.
 
-## How Mobile Harness wires it
+## How Orqen wires it
 
 ```text
 ProviderKind.OPENCODE_GO
@@ -54,15 +54,15 @@ ProviderKind.OPENCODE_GO
 
 OpenCode Go asks each client to send a **stable** `x-opencode-session` per
 conversation for routing and prompt caching. DeepSeek Harness starts a fresh
-process per turn, so Mobile Harness seeds that header from the project id rather
+process per turn, so Orqen seeds that header from the project id rather
 than from the per-turn process id. The value is not a secret.
 
 Claude Code already sends `x-claude-code-session-id`, which Go recognizes as a
-native session header. Mobile Harness does not override it.
+native session header. Orqen does not override it.
 
 ### settings.yaml
 
-For DeepSeek Harness, Mobile Harness writes the header through the
+For DeepSeek Harness, Orqen writes the header through the
 `llm-pi-ai` provider profile:
 
 ```yaml
