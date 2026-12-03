@@ -98,7 +98,3 @@ fun OrqenTheme(themeMode: AppThemeMode = AppThemeMode.SYSTEM, content: @Composab
     )
 }
 
-/** Legacy entry point retained for existing call sites. */
-@Composable
-fun OrqenTheme(themeMode: AppThemeMode = AppThemeMode.SYSTEM, content: @Composable () -> Unit) =
-    OrqenTheme(themeMode, content)

@@ -1114,13 +1114,13 @@ private fun SelectionDot(selected: Boolean) {
     }
 }
 
-@Composable
 private fun levelLabel(level: com.enjirad.orqen.intelligence.OutputLevel): Int = when (level) {
     com.enjirad.orqen.intelligence.OutputLevel.COMPACT -> R.string.intelligence_compact
     com.enjirad.orqen.intelligence.OutputLevel.BALANCED -> R.string.intelligence_balanced
     com.enjirad.orqen.intelligence.OutputLevel.FULL -> R.string.intelligence_full
 }
 
+@Composable
 private fun ModernThemeChoice(title: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.clickable(onClick = onClick),

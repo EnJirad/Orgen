@@ -250,7 +250,7 @@ internal object GitLogProcessor : OutputProcessor {
         val body = if (alreadyShort) {
             if (raw.size <= MAX_COMMITS) raw else Out.cap(raw, MAX_COMMITS)
         } else {
-            buildList {
+            val commits = buildList {
                 var sha: String? = null
                 var subject: String? = null
                 var author: String? = null
@@ -276,8 +276,8 @@ internal object GitLogProcessor : OutputProcessor {
                     }
                 }
                 flush()
-                if (size > MAX_COMMITS) return Out.cap(toList(), MAX_COMMITS)
             }
+            if (commits.size > MAX_COMMITS) Out.cap(commits, MAX_COMMITS) else commits
         }
         if (body.isEmpty()) return null
         val originalLines = output.count { it == '\n' } + 1
@@ -449,7 +449,9 @@ internal object GradleProcessor : OutputProcessor {
         val traces = lines.filter { stackLine.containsMatchIn(it) }
         val wrongStart = lines.indexOfFirst { it.contains("* What went wrong:") }
         val wrongBlock = if (wrongStart >= 0) {
-            val end = lines.indexOfFirst { wrongStart in 0..it && it.contains("* Try:") }
+            val end = lines.withIndex().firstOrNull { (index, line) ->
+                index > wrongStart && line.contains("* Try:")
+            }?.index ?: -1
             val stop = if (end > wrongStart) end else minOf(lines.size, wrongStart + 30)
             lines.subList(wrongStart, stop).filter { it.isNotBlank() }
         } else {
