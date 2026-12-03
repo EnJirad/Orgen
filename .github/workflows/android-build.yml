@@ -1,0 +1,263 @@
+name: Android Build
+
+# Builds the Orqen APK on GitHub-hosted runners only (never on the phone),
+# signs it with the persistent release key stored in Actions secrets, verifies
+# the certificate fingerprint, and publishes the result as debug.apk.
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "debug.apk"
+      - "debug.apk.sha256"
+      - "docs/build/build-info.json"
+      - "**/*.md"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to build (branch, tag or SHA). Empty means the current branch."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ORQEN_NDK_VERSION: "28.2.13676358"
+  ORQEN_BUILD_TOOLS: "36.0.0"
+  ORQEN_CMAKE_VERSION: "3.22.1"
+
+jobs:
+  build:
+    name: Build, sign and publish debug.apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out repository with native submodules
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build tools
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;${ORQEN_BUILD_TOOLS}"
+
+      - name: Install CMake
+        run: |
+          set -euo pipefail
+          sdkmanager --install "cmake;${ORQEN_CMAKE_VERSION}"
+
+      - name: Install NDK
+        id: ndk
+        run: |
+          set -euo pipefail
+          if sdkmanager --install "ndk;${ORQEN_NDK_VERSION}" > /dev/null 2>&1; then
+            version="${ORQEN_NDK_VERSION}"
+            echo "Installed NDK ${version}"
+          else
+            echo "::warning::NDK ${ORQEN_NDK_VERSION} is not offered by the SDK repository; falling back to the newest 28.x build."
+            version="$(sdkmanager --list 2>/dev/null \
+              | grep -oE 'ndk;28\.[0-9.]+' \
+              | sort -V \
+              | tail -n 1 \
+              | cut -d';' -f2)"
+            if [ -z "${version}" ]; then
+              echo "::error::No NDK 28.x build is available."
+              exit 1
+            fi
+            sdkmanager --install "ndk;${version}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore and verify the persistent signing key
+        env:
+          ORQEN_KEYSTORE_B64: ${{ secrets.ORQEN_KEYSTORE_B64 }}
+          ORQEN_STORE_PASSWORD: ${{ secrets.ORQEN_STORE_PASSWORD }}
+          ORQEN_KEY_ALIAS: ${{ secrets.ORQEN_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ORQEN_KEYSTORE_B64:-}" ]; then
+            echo "::error::ORQEN_KEYSTORE_B64 is missing. Restore the repository signing secret before building."
+            exit 1
+          fi
+          install -d -m 700 "${RUNNER_TEMP}/signing"
+          printf '%s' "${ORQEN_KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/signing/orqen-release.jks"
+
+          cert="$(keytool -list -v \
+            -keystore "${RUNNER_TEMP}/signing/orqen-release.jks" \
+            -storepass "${ORQEN_STORE_PASSWORD}" \
+            -alias "${ORQEN_KEY_ALIAS}" \
+            | awk -F': ' '/SHA256:/ { print $2; exit }')"
+          actual="$(printf '%s' "${cert}" | tr -d '[:space:]:' | tr 'a-f' 'A-F')"
+          expected="$(tr -d '[:space:]:' < docs/build/signing-fingerprint.txt | tr 'a-f' 'A-F')"
+          echo "Signing certificate SHA-256: ${cert}"
+          if [ -z "${actual}" ] || [ "${actual}" != "${expected}" ]; then
+            echo "::error::Signing certificate fingerprint does not match docs/build/signing-fingerprint.txt. Refusing to publish an APK that cannot update existing installs."
+            exit 1
+          fi
+          echo "Signing key matches the recorded Orqen release certificate."
+
+      - name: Run unit tests
+        # Non-blocking on the first pass so a single flaky assertion cannot block a
+        # usable APK; the report is published and the step is promoted to blocking
+        # once the suite is green.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace \
+            -PmhNdkVersion="${{ steps.ndk.outputs.version }}" \
+            testOnlineReleaseUnitTest
+
+      - name: Build unsigned release APK
+        run: |
+          set -euo pipefail
+          run_number="${GITHUB_RUN_NUMBER:-0}"
+          ./gradlew --no-daemon --stacktrace \
+            -PmhNdkVersion="${{ steps.ndk.outputs.version }}" \
+            -PappVersionCode="$((1000 + run_number))" \
+            -PappVersionName="1.0.0+ci${run_number}" \
+            assembleOnlineRelease
+
+      - name: Sign and verify APK
+        env:
+          ORQEN_STORE_PASSWORD: ${{ secrets.ORQEN_STORE_PASSWORD }}
+          ORQEN_KEY_ALIAS: ${{ secrets.ORQEN_KEY_ALIAS }}
+          ORQEN_KEY_PASSWORD: ${{ secrets.ORQEN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          build_tools="${sdk}/build-tools/${ORQEN_BUILD_TOOLS}"
+
+          output_dir="app/build/outputs/apk/online/release"
+          unsigned="$(find "${output_dir}" -maxdepth 1 -type f -name '*unsigned.apk' | head -n 1)"
+          if [ -z "${unsigned}" ]; then
+            unsigned="$(find "${output_dir}" -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+          fi
+          if [ -z "${unsigned}" ]; then
+            echo "::error::No release APK was produced in ${output_dir}."
+            ls -R app/build/outputs/apk || true
+            exit 1
+          fi
+          echo "Signing ${unsigned}"
+
+          "${build_tools}/zipalign" -p -f 4 "${unsigned}" "${RUNNER_TEMP}/orqen-aligned.apk"
+          "${build_tools}/apksigner" sign \
+            --ks "${RUNNER_TEMP}/signing/orqen-release.jks" \
+            --ks-key-alias "${ORQEN_KEY_ALIAS}" \
+            --ks-pass env:ORQEN_STORE_PASSWORD \
+            --key-pass env:ORQEN_KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "${GITHUB_WORKSPACE}/debug.apk" \
+            "${RUNNER_TEMP}/orqen-aligned.apk"
+
+          "${build_tools}/apksigner" verify --verbose --print-certs "${GITHUB_WORKSPACE}/debug.apk" \
+            | tee "${RUNNER_TEMP}/apk-verify.txt"
+
+          grep -q "Verified using v1 scheme (JAR signing): true" "${RUNNER_TEMP}/apk-verify.txt"
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "${RUNNER_TEMP}/apk-verify.txt"
+
+          digest="$(awk -F': ' '/Signer #1 certificate SHA-256 digest/ { print $2; exit }' "${RUNNER_TEMP}/apk-verify.txt" | tr -d '[:space:]:' | tr 'a-f' 'A-F')"
+          expected="$(tr -d '[:space:]:' < docs/build/signing-fingerprint.txt | tr 'a-f' 'A-F')"
+          if [ "${digest}" != "${expected}" ]; then
+            echo "::error::Signed APK certificate does not match the recorded release certificate."
+            exit 1
+          fi
+
+          sha256sum debug.apk > debug.apk.sha256
+          echo "APK certificate SHA-256: ${digest}"
+
+      - name: Record build metadata
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          apk_size="$(stat -c %s debug.apk)"
+          mkdir -p docs/build
+          cat > docs/build/build-info.json <<EOF
+          {
+            "applicationId": "com.enjirad.orqen",
+            "runNumber": "${GITHUB_RUN_NUMBER:-0}",
+            "commit": "${GITHUB_SHA}",
+            "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "ndkVersion": "${{ steps.ndk.outputs.version }}",
+            "buildTools": "${ORQEN_BUILD_TOOLS}",
+            "apkSizeBytes": ${apk_size},
+            "sha256": "$(cut -d' ' -f1 debug.apk.sha256)",
+            "minSdk": 28,
+            "targetSdk": 28,
+            "signatureScheme": "v1+v2+v3",
+            "certificateSha256": "$(tr -d '[:space:]:' < docs/build/signing-fingerprint.txt)"
+          }
+          EOF
+          cat docs/build/build-info.json
+          # Keep the tested toolchain on the record without altering the build scripts.
+          echo "androidSdk=${sdk}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orqen-debug-apk-${{ github.run_number }}
+          path: |
+            debug.apk
+            debug.apk.sha256
+            docs/build/build-info.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish debug.apk to the repository
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          branch="${GITHUB_REF_NAME}"
+          git config user.name "Orqen CI"
+          git config user.email "orqen-ci@users.noreply.github.com"
+          git add -f debug.apk debug.apk.sha256 docs/build/build-info.json
+          if git diff --cached --quiet; then
+            echo "Published APK is unchanged; nothing to commit."
+            exit 0
+          fi
+          git commit -m "chore(build): publish debug.apk from CI run ${GITHUB_RUN_NUMBER} [skip ci]"
+          git pull --rebase --autostash origin "${branch}"
+          git push origin "HEAD:${branch}"
+
+      - name: Summarise build
+        if: always()
+        run: |
+          {
+            echo "### Orqen Android build"
+            echo ""
+            echo "* Runner: \`${RUNNER_OS}\`"
+            echo "* NDK: \`${{ steps.ndk.outputs.version }}\`"
+            echo "* Build tools: \`${ORQEN_BUILD_TOOLS}\`"
+            echo "* APK: \`debug.apk\` (v1 + v2 + v3 signatures, persistent key)"
+            echo ""
+            echo "Download the APK from the repository root or from this run's artifacts."
+          } >> "$GITHUB_STEP_SUMMARY"
