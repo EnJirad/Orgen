@@ -166,7 +166,7 @@ only reads bodies.
 
 ## Tests
 
-`app/src/test/java/com/enjirad/orqen/intelligence/OrqenIntelligenceEngineTest.kt`
+`app/src/test/java/com/orqen/harness/intelligence/OrqenIntelligenceEngineTest.kt`
 covers:
 
 - `FULL` is byte-identical pass-through; disabled is pass-through; empty input;

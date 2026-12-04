@@ -4,4 +4,4 @@
 set -e
 cd "$(dirname "$0")/.."
 ./gradlew :app:installOnlineDebug -x lint
-adb shell am start -n com.enjirad.orqen/.MainActivity --activity-single-top
+adb shell am start -n com.orqen.harness/.MainActivity --activity-single-top

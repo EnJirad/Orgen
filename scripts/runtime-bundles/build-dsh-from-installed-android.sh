@@ -5,7 +5,7 @@ set -euo pipefail
 # Ubuntu runtime. Only the npm payload, launcher symlink, and version marker are
 # exported; provider settings, API keys, sessions, chats, and workspaces are not.
 ADB_SERIAL="${ADB_SERIAL:-}"
-PACKAGE="${ORQEN_PACKAGE:-com.enjirad.orqen}"
+PACKAGE="${ORQEN_PACKAGE:-com.orqen.harness}"
 VERSION="${ORQEN_DSH_BUNDLE_VERSION:-2026.09.1}"
 DSH_VERSION="${ORQEN_DSH_VERSION:-0.1.2-rc.1}"
 ARCHIVE="pocketdev-dsh-arm64-${VERSION}.tar.zst"

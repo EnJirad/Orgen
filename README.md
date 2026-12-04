@@ -87,7 +87,7 @@ Local builds are possible for development if you have the same toolchain:
 ## Project layout
 
 ```
-app/src/main/java/com/enjirad/orqen/
+app/src/main/java/com/orqen/harness/
 ├── data/          preferences and the Keystore-backed credential vault
 ├── model/         providers, agents, projects, sessions, messages
 ├── network/       provider API client and helpers

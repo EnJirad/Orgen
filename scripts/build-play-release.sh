@@ -4,7 +4,7 @@ set -euo pipefail
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
 keystore_path="${ORQEN_UPLOAD_STORE_FILE:-$HOME/.orqen/orqen-upload.jks}"
 key_alias="${ORQEN_UPLOAD_KEY_ALIAS:-orqen-upload}"
-keychain_account="com.enjirad.orqen"
+keychain_account="com.orqen.harness"
 keychain_service="Orqen Upload Key"
 version_code="${1:-1}"
 version_name="${2:-1.0.0}"

@@ -1,6 +1,6 @@
 # Dependency map
 
-Measured from the actual `import com.enjirad.orqen.*` statements in each package.
+Measured from the actual `import com.orqen.harness.*` statements in each package.
 
 ## Package-level edges
 
@@ -84,7 +84,7 @@ Kotlin  NativeSpawnProcess  ──JNI──▶  pocket_spawn.c  ──fork/exec�
 ```
 
 The JNI symbol names are derived from the Kotlin package
-(`Java_com_enjirad_orqen_runtime_NativeSpawn_*`). Renaming the package without updating
+(`Java_com_orqen_harness_runtime_NativeSpawn_*`). Renaming the package without updating
 `pocket_spawn.c` would break native lookup at runtime, not at compile time, so the
 three symbols were migrated together and are listed in the cleanup report.
 

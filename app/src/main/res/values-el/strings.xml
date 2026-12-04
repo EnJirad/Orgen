@@ -3,7 +3,7 @@
 
     <!-- Navigation / Bottom Tabs -->
     <string name="tab_projects">Έργα</string>
-    <string name="tab_agent">Agent</string>
+    <string name="tab_agent">Πάροχοι</string>
     <string name="tab_settings">Ρυθμίσεις</string>
 
     <!-- Workspace Tabs -->
@@ -284,7 +284,7 @@
     <string name="projects_empty_title">Δεν υπάρχουν έργα ακόμα</string>
     <string name="projects_empty_desc">Δημιουργήστε ένα έργο με όνομα ή ξεκινήστε αμέσως με ένα Γρήγορο έργο.</string>
     <string name="projects_terminal">Τερματικό</string>
-    <string name="agent_screen_title">AI Agent</string>
+    <string name="agent_screen_title">Πάροχοι</string>
     <string name="agent_status_testing">Δοκιμή…</string>
     <string name="agent_status_attention">Προσοχή</string>
     <string name="agent_status_online">Σε σύνδεση</string>

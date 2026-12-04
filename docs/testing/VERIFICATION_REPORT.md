@@ -47,7 +47,7 @@ These are **not** claimed as passing anywhere in this repository.
 
 ## New tests written but not yet run
 
-`app/src/test/java/com/enjirad/orqen/intelligence/OrqenIntelligenceEngineTest.kt`
+`app/src/test/java/com/orqen/harness/intelligence/OrqenIntelligenceEngineTest.kt`
 (516 lines) covers level semantics, git status/diff retention, Gradle and test failure
 retention, Unicode, fallbacks, deduplication, cache invalidation, request rewriting and
 metric separation. It is included in the CI unit-test step.
@@ -72,7 +72,7 @@ already stored as encrypted Actions secrets.
 
 | Item | Verified |
 | --- | --- |
-| `applicationId` / namespace `com.enjirad.orqen` | Yes (build script) |
+| `applicationId` / namespace `com.orqen.harness` | Yes (build script) |
 | JNI symbols migrated with the package | Yes (C sources + `NativeSpawnProcess`) |
 | `_PATH_TMP` repointed to the new package | Yes (`CMakeLists.txt`) |
 | Launcher icons from the supplied pack, all densities | Yes (files present) |

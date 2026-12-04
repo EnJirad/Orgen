@@ -8,10 +8,10 @@ rewritten, and no file was removed purely because it looked unused.
 
 | Before | After |
 | --- | --- |
-| `applicationId` / namespace `com.jarves.mh` | `com.enjirad.orqen` |
-| Package path `app/src/main/java/com/jarves/mh` | `app/src/main/java/com/enjirad/orqen` |
-| JNI symbols `Java_com_jarves_mh_runtime_NativeSpawn_*` | `Java_com_enjirad_orqen_runtime_NativeSpawn_*` |
-| Hardcoded `/data/data/com.jarves.mh/cache/` in `CMakeLists.txt` | `/data/data/com.enjirad.orqen/cache/` |
+| `applicationId` / namespace `com.jarves.mh` | `com.orqen.harness` |
+| Package path `app/src/main/java/com/jarves/mh` | `app/src/main/java/com/orqen/harness` |
+| JNI symbols `Java_com_jarves_mh_runtime_NativeSpawn_*` | `Java_com_orqen_harness_runtime_NativeSpawn_*` |
+| Hardcoded `/data/data/com.jarves.mh/cache/` in `CMakeLists.txt` | `/data/data/com.orqen.harness/cache/` |
 | `PocketDevApp.kt` | `OrqenApp.kt` |
 | `PocketDevApp` composable | `OrqenApp` |
 | `PocketTheme*`, `PocketOrange`, `PocketBlue`, `PocketGreen`, `PocketBackground`, `PocketSurface`, `PocketSurfaceVariant`, `PocketOutline` | `OrqenTheme*`, `OrqenEmerald`, `OrqenMint`, `OrqenTeal`, `OrqenBackground`, `OrqenSurface`, `OrqenSurfaceVariant`, `OrqenOutline` |
@@ -19,7 +19,7 @@ rewritten, and no file was removed purely because it looked unused.
 | SharedPreferences `pocket_preferences` / `pocket_secrets` | `orqen_preferences` / `orqen_secrets` |
 | Keystore alias `pocket-provider-key` | `orqen-provider-key` |
 | `mobile-harness-update.json` | `orqen-update.json` |
-| `fdroid/com.jarves.mh.yml` | `fdroid/com.enjirad.orqen.yml` |
+| `fdroid/com.jarves.mh.yml` | `fdroid/com.orqen.harness.yml` |
 | `versionCode 12` / `versionName 1.0.11` | `versionCode 1` / `versionName 1.0.0` |
 
 The preference and Keystore renames are safe because Orqen ships under a new

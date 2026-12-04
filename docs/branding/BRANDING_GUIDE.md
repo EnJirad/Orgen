@@ -99,7 +99,7 @@ The following were renamed or removed:
 | --- | --- |
 | `Mobile Harness` (user-facing strings) | `Orqen` |
 | `PocketDev*` composables, theme names, preference files, Keystore alias | `Orqen*` |
-| `com.jarves.mh` | `com.enjirad.orqen` |
+| `com.jarves.mh` | `com.orqen.harness` |
 | `mobile-harness-update.json` | `orqen-update.json` |
 | Upstream screenshots in `assets/readme/` | Removed; README uses the brand lockup |
 

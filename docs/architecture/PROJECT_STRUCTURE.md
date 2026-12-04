@@ -4,12 +4,12 @@ Package responsibilities inside the single `app` module.
 
 ```
 app/
-├── build.gradle.kts          namespace com.enjirad.orqen, compileSdk 36, minSdk 28
+├── build.gradle.kts          namespace com.orqen.harness, compileSdk 36, minSdk 28
 ├── src/main/
 │   ├── AndroidManifest.xml
 │   ├── cpp/                  native bridge
 │   ├── res/                  resources, 14 string files, th + en complete
-│   └── java/com/enjirad/orqen/
+│   └── java/com/orqen/harness/
 │       ├── MainActivity.kt
 │       ├── CrashGuard.kt
 │       ├── data/
@@ -20,7 +20,7 @@ app/
 │       ├── backup/
 │       ├── update/
 │       └── ui/
-└── src/test/java/com/enjirad/orqen/   31 test classes
+└── src/test/java/com/orqen/harness/   31 test classes
 ```
 
 ## `data/`
@@ -135,7 +135,7 @@ manifest; it does not invent a release that does not exist.
 | `GenerateLoaderInfo.cmake` | Embeds loader metadata |
 
 Native symbols derive from the Kotlin package after the migration:
-`Java_com_enjirad_orqen_runtime_NativeSpawn_*`.
+`Java_com_orqen_harness_runtime_NativeSpawn_*`.
 
 ## Resource layout
 

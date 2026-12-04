@@ -10,7 +10,7 @@ was compared with the current file after stripping `package` and `import` lines.
 
 - `runtime/NativeSpawnProcess.kt` — **byte-identical** body. The JNI bridge is untouched.
 - `runtime/ClaudeRuntimeBridge.kt` — changes are fully-qualified
-  `com.jarves.mh.model.*` → `com.enjirad.orqen.model.*` references and rebranded
+  `com.jarves.mh.model.*` → `com.orqen.harness.model.*` references and rebranded
   prompt text only.
 - `runtime/DshRuntimeBridge.kt` — same, package references plus two branding
   mentions in comments and the embedded system prompt.
@@ -46,7 +46,7 @@ the native layer is the application-identity path in `CMakeLists.txt`.
 
 `pocket_spawn.c`, `pocket_launcher.c`, `executable_carrier.c` logic is unchanged; only
 the JNI symbol names moved with the package (`Java_com_jarves_mh_*` →
-`Java_com_enjirad_orqen_*`) and the `_PATH_TMP` definition was repointed.
+`Java_com_orqen_harness_*`) and the `_PATH_TMP` definition was repointed.
 
 ## 6. Foreground runtime services — preserved
 
@@ -88,7 +88,7 @@ next to the existing optimisations.
 
 **What the engine adds:**
 - Rewriting of `tool_result` text inside an outgoing request (see
-  [`ToolContextOptimizer.kt`](../../app/src/main/java/com/enjirad/orqen/intelligence/ToolContextOptimizer.kt)).
+  [`ToolContextOptimizer.kt`](../../app/src/main/java/com/orqen/harness/intelligence/ToolContextOptimizer.kt)).
 - Deduplication of byte-identical tool outputs within one session.
 - Local estimates of tokens avoided, labelled as estimates.
 
