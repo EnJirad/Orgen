@@ -54,6 +54,10 @@
     <string name="language_welcome_title">เลือกภาษาของคุณ</string>
     <string name="language_welcome_subtitle">เลือกภาษาที่คุณต้องการใช้ คุณสามารถเปลี่ยนได้ทุกเมื่อในหน้าตั้งค่า</string>
     <string name="language_system_default">ค่าเริ่มต้นของระบบ</string>
+    <string name="settings_ai_language">ภาษาที่ AI ใช้ตอบ</string>
+    <string name="settings_ai_language_description">เลือกภาษาที่ AI จะใช้ตอบทุกข้อความ แยกจากภาษาของแอป</string>
+    <string name="ai_language_automatic">อัตโนมัติ</string>
+    <string name="ai_language_automatic_description">ให้ AI เลือกภาษาเอง</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">เครื่องมือหลัก + ชุดเครื่องมือเสริม %1$d ชุด</string>

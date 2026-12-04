@@ -95,6 +95,7 @@
     <string name="cloud_msg_preparing">正在准备 Git 仓库</string>
     <string name="cloud_msg_pushing">正在将项目推送到 %1$s</string>
     <string name="cloud_msg_waiting">正在等待 GitHub Actions 启动</string>
+    <string name="cloud_msg_dispatching">正在启动 GitHub Actions 工作流</string>
     <string name="cloud_msg_no_changes">没有需要发布的更改；正在等待现有构建的结果</string>
     <string name="cloud_msg_building_run">GitHub Actions 运行 #%1$s 正在构建</string>
     <string name="cloud_msg_downloading">正在下载并校验 APK</string>

@@ -15,6 +15,7 @@ enum class CloudMessageKey(@StringRes val stringRes: Int) {
     PREPARING_REPOSITORY(R.string.cloud_msg_preparing),
     PUSHING_TO_REPOSITORY(R.string.cloud_msg_pushing),
     WAITING_FOR_ACTIONS(R.string.cloud_msg_waiting),
+    DISPATCHING_WORKFLOW(R.string.cloud_msg_dispatching),
     NO_CHANGES_TO_PUBLISH(R.string.cloud_msg_no_changes),
     BUILDING_RUN(R.string.cloud_msg_building_run),
     DOWNLOADING_APK(R.string.cloud_msg_downloading),

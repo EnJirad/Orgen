@@ -172,6 +172,7 @@ fun SettingsScreen(
     onDownloadCloudApk: () -> Unit = {},
     onPushCloudRepository: () -> Unit = {},
     onOpenCloudRepository: () -> Unit = {},
+    onSetAiReplyLanguage: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
@@ -510,6 +511,43 @@ fun SettingsScreen(
                                 SelectionDot(isSelected)
                             }
                             if (index != AppLanguage.entries.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            }
+                        }
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_ai_language),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_ai_language_description),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        // Automatic keeps the historical behaviour: the model chooses.
+                        val aiAutomatic = state.aiReplyLanguage.isBlank()
+                        AiReplyLanguageRow(
+                            title = stringResource(R.string.ai_language_automatic),
+                            subtitle = stringResource(R.string.ai_language_automatic_description),
+                            selected = aiAutomatic,
+                            onClick = { onSetAiReplyLanguage("") },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        com.enjirad.orqen.runtime.AiReplyLanguage.choices.forEachIndexed { index, code ->
+                            val selected = !aiAutomatic && state.aiReplyLanguage.equals(code, ignoreCase = true)
+                            AiReplyLanguageRow(
+                                title = com.enjirad.orqen.runtime.AiReplyLanguage.nativeName(code) ?: code,
+                                subtitle = com.enjirad.orqen.runtime.AiReplyLanguage.languageName(code) ?: code,
+                                selected = selected,
+                                onClick = { onSetAiReplyLanguage(code) },
+                            )
+                            if (index != com.enjirad.orqen.runtime.AiReplyLanguage.choices.lastIndex) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                             }
                         }
@@ -1230,6 +1268,36 @@ private fun ConnectionSettings(
             Spacer(Modifier.width(8.dp))
         }
         Text(if (isValidating) stringResource(R.string.st_checking_connection_plain) else stringResource(R.string.st_test_connection_and_save))
+    }
+}
+
+@Composable
+private fun AiReplyLanguageRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 14.sp,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        SelectionDot(selected)
     }
 }
 

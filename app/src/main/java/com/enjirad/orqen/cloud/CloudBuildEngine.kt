@@ -9,6 +9,8 @@ data class CloudBuildConfig(
     val maxRepairAttempts: Int = 3,
     val runTimeoutMs: Long = 30 * 60_000L,
     val workflowDiscoveryTimeoutMs: Long = 5 * 60_000L,
+    /** How long a push is given to queue a run before the workflow is dispatched. */
+    val runDiscoveryGraceMs: Long = 90_000L,
     val initialPollMs: Long = 5_000L,
     val maxPollMs: Long = 60_000L,
     val maxIdenticalFailures: Int = 2,
@@ -174,11 +176,13 @@ class CloudBuildEngine(
             var identicalFailures = 0
 
             while (true) {
-                val run = awaitRun(token, repositoryState, workflowId, sha)
+                val run = startOrFindRun(token, repositoryState, workflowId, sha, projectId)
                     ?: return fail(
                         record,
                         UnrecoverableBuildReason.BUILD_TIMEOUT,
-                        "GitHub Actions did not start a workflow run for commit ${sha.take(7)}.",
+                        "GitHub Actions did not start a workflow run for commit ${sha.take(7)}. " +
+                            "Open .github/workflows/${AndroidWorkflowTemplate.WORKFLOW_PATH.substringAfterLast('/')} " +
+                            "in the repository and confirm it accepts workflow_dispatch.",
                     )
                 record = record.copy(
                     status = CloudBuildStatus.BUILDING_APK,
@@ -419,13 +423,71 @@ class CloudBuildEngine(
         return null
     }
 
+    /**
+     * Waits for the push to queue a run and, when it does not, asks GitHub to start
+     * the workflow explicitly.
+     *
+     * A push does not always produce a run: the workflow may filter on changed paths,
+     * the project may have had nothing new to commit, or the branch may not match the
+     * workflow's `push` filter. Dispatching keeps "Build APK" working in those cases
+     * instead of failing after a long empty wait.
+     */
+    private suspend fun startOrFindRun(
+        token: String,
+        repository: ProjectRepository,
+        workflowId: Long?,
+        sha: String,
+        projectId: String,
+    ): GitHubWorkflowRun? {
+        awaitRun(token, repository, workflowId, sha, config.runDiscoveryGraceMs)?.let { return it }
+        if (workflowId == null) {
+            // No workflow is registered at the expected path yet; keep polling in case
+            // GitHub still registers the one that was pushed with this commit.
+            return awaitRun(token, repository, null, sha, config.workflowDiscoveryTimeoutMs)
+        }
+        onProgress(
+            CloudBuildProgress(
+                projectId = projectId,
+                status = CloudBuildStatus.WAITING_FOR_ACTIONS,
+                message = "Starting the GitHub Actions workflow",
+                messageKey = CloudMessageKey.DISPATCHING_WORKFLOW,
+            ),
+        )
+        val dispatched = runCatching {
+            api.dispatchWorkflow(token, repository.fullName, workflowId, repository.defaultBranch)
+        }
+        val run = awaitRun(token, repository, workflowId, sha, config.workflowDiscoveryTimeoutMs)
+        if (run == null) {
+            val failure = dispatched.exceptionOrNull()
+            if (failure != null) {
+                throw IllegalStateException(
+                    "GitHub did not start a build for this commit. " + dispatchFailureReason(failure),
+                )
+            }
+        }
+        return run
+    }
+
+    /** Turns a dispatch failure into something the user can act on. */
+    private fun dispatchFailureReason(error: Throwable): String = when {
+        error is GitHubApiException && error.notFound ->
+            "The repository workflow has no workflow_dispatch trigger, so Orqen cannot start it manually. " +
+                "Allow Orqen to install its own workflow, or push a change that the workflow builds automatically."
+        error is GitHubApiException && (error.forbidden || error.unauthorized) ->
+            "The connected GitHub account may not run this workflow. Reconnect GitHub and grant Actions access."
+        error is GitHubApiException && error.conflict ->
+            "GitHub rejected the build request for this branch. Check that the repository's default branch exists and matches the project."
+        else -> error.message?.take(300) ?: "The workflow could not be started."
+    }
+
     private suspend fun awaitRun(
         token: String,
         repository: ProjectRepository,
         workflowId: Long?,
         sha: String,
+        timeoutMs: Long = config.workflowDiscoveryTimeoutMs,
     ): GitHubWorkflowRun? {
-        val deadline = clock() + config.workflowDiscoveryTimeoutMs
+        val deadline = clock() + timeoutMs
         var delayMs = config.initialPollMs
         while (clock() < deadline) {
             val runs = runCatching { api.workflowRuns(token, repository.fullName, workflowId, sha) }

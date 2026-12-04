@@ -54,6 +54,10 @@
     <string name="language_welcome_title">Choose your language</string>
     <string name="language_welcome_subtitle">Select your preferred language. You can change this anytime in Settings.</string>
     <string name="language_system_default">System default</string>
+    <string name="settings_ai_language">AI reply language</string>
+    <string name="settings_ai_language_description">Choose the language the agent answers in. This is independent from the app language.</string>
+    <string name="ai_language_automatic">Automatic</string>
+    <string name="ai_language_automatic_description">The agent decides the language itself</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">Core tools + %1$d optional toolchains</string>

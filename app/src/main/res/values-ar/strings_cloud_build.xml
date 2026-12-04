@@ -95,6 +95,7 @@
     <string name="cloud_msg_preparing">تحضير مستودع Git</string>
     <string name="cloud_msg_pushing">دفع المشروع إلى %1$s</string>
     <string name="cloud_msg_waiting">بانتظار بدء GitHub Actions</string>
+    <string name="cloud_msg_dispatching">جارٍ تشغيل سير عمل GitHub Actions</string>
     <string name="cloud_msg_no_changes">لا توجد تغييرات للنشر؛ بانتظار البناء الحالي</string>
     <string name="cloud_msg_building_run">تشغيل GitHub Actions رقم %1$s قيد البناء</string>
     <string name="cloud_msg_downloading">تنزيل APK والتحقق منه</string>

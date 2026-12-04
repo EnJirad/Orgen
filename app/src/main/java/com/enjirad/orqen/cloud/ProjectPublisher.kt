@@ -57,13 +57,55 @@ class ProjectPublisher(
             check(commit.succeeded) { "Git could not commit the project: ${lastLine(commit.output)}" }
         }
         val branch = defaultBranch.ifBlank { ProjectRepository.DEFAULT_BRANCH }
+        // The repository may hold commits this workspace has never seen (a CI job
+        // that publishes the APK to the branch, another device, or an edit on
+        // GitHub). Rebase onto them first; a plain push would be rejected as a
+        // non-fast-forward and the build would never start.
+        syncWithRemote(branch)
         // Never force: a plain push fails instead of overwriting remote work.
         val push = gitForce("push", "origin", "HEAD:refs/heads/$branch")
-        check(push.succeeded) {
-            "Git could not push to $branch: ${lastLine(push.output)}"
-        }
+        check(push.succeeded) { describePushFailure(push.output, branch) }
         val sha = headSha() ?: error("Git could not resolve the pushed commit")
         sha to hasChanges
+    }
+
+    /**
+     * Fetches [branch] and rebases the local commits on top of it.
+     *
+     * A failed fetch (offline, empty repository, transient error) is not fatal: the
+     * push that follows reports the real problem.
+     */
+    private fun syncWithRemote(branch: String) {
+        val fetch = gitForce("fetch", "--no-tags", "origin", branch)
+        if (!fetch.succeeded) return
+        val alreadyContainsRemote = gitForce("merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD")
+        if (alreadyContainsRemote.succeeded) return
+        val rebase = gitForce("-c", "rebase.autoStash=true", "rebase", "FETCH_HEAD")
+        if (rebase.succeeded) return
+        runCatching { gitForce("rebase", "--abort") }
+        throw IllegalStateException(
+            "The GitHub repository has changes that conflict with this project, so Orqen stopped before " +
+                "overwriting them. Pull the repository into the project and build again. " +
+                "Git said: ${lastLine(rebase.output)}",
+        )
+    }
+
+    /** Explains a rejected push in terms the user can act on. */
+    private fun describePushFailure(output: String, branch: String): String {
+        val lower = output.lowercase()
+        return when {
+            "workflow" in lower && ("refusing to allow" in lower || "scope" in lower) ->
+                "GitHub refused to accept the build workflow because the connected account may not " +
+                    "edit files under .github/workflows. Reconnect GitHub and grant the workflow " +
+                    "permission (a fine-grained token needs 'Workflows: Read and write')."
+            "non-fast-forward" in lower || "fetch first" in lower || "rejected" in lower ->
+                "The branch $branch has commits this project does not have yet. Pull the repository " +
+                    "into the project, then build again. Git said: ${lastLine(output)}"
+            "protected branch" in lower ->
+                "The branch $branch is protected and does not allow this push. Allow pushes from the " +
+                    "connected account or build from a branch that accepts them."
+            else -> "Git could not push to $branch: ${lastLine(output)}"
+        }
     }
 
     suspend fun currentHead(): String? = mutex.withLock { headSha() }
@@ -133,18 +175,32 @@ class ProjectPublisher(
 
     private fun writeWorkflow(workflow: String) {
         val file = File(root, AndroidWorkflowTemplate.WORKFLOW_PATH)
-        file.parentFile?.mkdirs()
         val current = runCatching { file.readText() }.getOrNull()
         if (current == workflow) return
+        file.parentFile?.mkdirs()
         // A repository may already run its own Android pipeline. Replacing it would
-        // silently break releases Orqen knows nothing about, so refuse instead.
+        // silently break releases Orqen knows nothing about, so keep it — as long as
+        // it can actually start a build — and let the build engine drive it.
+        if (current != null && !current.contains(WORKFLOW_MARKER) && isRunnableWorkflow(current)) {
+            return
+        }
         if (current != null && !current.contains(WORKFLOW_MARKER)) {
             throw IllegalStateException(
-                "This repository already has its own .github/workflows/android-build.yml. " +
-                    "Orqen will not overwrite a workflow it did not generate.",
+                "This repository already has its own .github/workflows/android-build.yml that " +
+                    "Orqen cannot start: it has no push or workflow_dispatch trigger. Rename that " +
+                    "workflow, or remove it so Orqen can install its own.",
             )
         }
         file.writeText(workflow)
+    }
+
+    /** True when an existing workflow can be triggered by a push or manually. */
+    private fun isRunnableWorkflow(workflow: String): Boolean {
+        if (!workflow.contains("\non:")) return false
+        val triggersPush = Regex("(?m)^\\s{2}push:\\s*$", RegexOption.MULTILINE).containsMatchIn(workflow) ||
+            Regex("on:\\s*\\[?[^\\n]*push", RegexOption.IGNORE_CASE).containsMatchIn(workflow)
+        val triggersManual = workflow.contains("workflow_dispatch")
+        return triggersPush || triggersManual
     }
 
     private fun stageAll() {

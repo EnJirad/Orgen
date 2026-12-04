@@ -186,6 +186,16 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("language_code", "system") ?: "system"
         set(value) { preferences.edit().putString("language_code", value).apply() }
 
+    /**
+     * Language the agent must answer in. Empty means "automatic": the model picks
+     * the language itself, which is the historical behaviour. A language code such
+     * as `th` forces every explanation, question and status update into that
+     * language, independently of the language the app UI uses.
+     */
+    var aiReplyLanguage: String
+        get() = preferences.getString("ai_reply_language", "") ?: ""
+        set(value) { preferences.edit().putString("ai_reply_language", value).apply() }
+
     var legacySeededCredentialRemoved: Boolean
         get() = preferences.getBoolean("legacy_seeded_credential_removed", false)
         set(value) { preferences.edit().putBoolean("legacy_seeded_credential_removed", value).apply() }

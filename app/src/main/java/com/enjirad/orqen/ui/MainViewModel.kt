@@ -328,6 +328,8 @@ data class AppUiState(
     val activeApiKeyName: String? = null,
     val themeMode: com.enjirad.orqen.ui.theme.AppThemeMode = com.enjirad.orqen.ui.theme.AppThemeMode.DARK,
     val languageCode: String = "system",
+    /** Empty means the agent chooses its own reply language. */
+    val aiReplyLanguage: String = "",
     val apiPingStatus: ApiPingStatus = ApiPingStatus.IDLE,
     val apiPingMessage: String? = null,
     val projects: List<Project> = emptyList(),
@@ -578,6 +580,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             themeMode = runCatching { com.enjirad.orqen.ui.theme.AppThemeMode.valueOf(preferences.themeMode.uppercase()) }
                 .getOrDefault(com.enjirad.orqen.ui.theme.AppThemeMode.DARK),
             languageCode = preferences.languageCode,
+            aiReplyLanguage = preferences.aiReplyLanguage,
             projects = preferences.loadProjects(),
             githubAuthStatus = GitHubAuthStatus.DISCONNECTED,
             githubLogin = preferences.githubLogin.takeIf(String::isNotBlank),
@@ -2199,6 +2202,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLanguage(code: String) {
         preferences.languageCode = code
         _state.update { it.copy(languageCode = code) }
+    }
+
+    /**
+     * Sets the language the agent must answer in. An empty [code] restores the
+     * automatic behaviour where the model decides for itself.
+     */
+    fun setAiReplyLanguage(code: String) {
+        preferences.aiReplyLanguage = code
+        _state.update { it.copy(aiReplyLanguage = code) }
     }
 
     /** Applies a new intelligence configuration to storage, UI state and the live engine. */

@@ -95,6 +95,7 @@
     <string name="cloud_msg_preparing">Preparing the Git repository</string>
     <string name="cloud_msg_pushing">Pushing the project to %1$s</string>
     <string name="cloud_msg_waiting">Waiting for GitHub Actions to start</string>
+    <string name="cloud_msg_dispatching">Starting the GitHub Actions workflow</string>
     <string name="cloud_msg_no_changes">No changes to publish; waiting for the existing build</string>
     <string name="cloud_msg_building_run">GitHub Actions run #%1$s is building</string>
     <string name="cloud_msg_downloading">Downloading and verifying the APK</string>

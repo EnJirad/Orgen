@@ -95,6 +95,7 @@
     <string name="cloud_msg_preparing">Подготовка репозитория Git</string>
     <string name="cloud_msg_pushing">Отправка проекта в %1$s</string>
     <string name="cloud_msg_waiting">Ожидание запуска GitHub Actions</string>
+    <string name="cloud_msg_dispatching">Запуск рабочего процесса GitHub Actions</string>
     <string name="cloud_msg_no_changes">Нет изменений для публикации; ждём существующую сборку</string>
     <string name="cloud_msg_building_run">Выполняется запуск GitHub Actions #%1$s</string>
     <string name="cloud_msg_downloading">Скачивание и проверка APK</string>

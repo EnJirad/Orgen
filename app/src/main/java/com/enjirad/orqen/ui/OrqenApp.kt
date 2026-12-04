@@ -2672,6 +2672,7 @@ private fun RootScreenHost(
                     onDownloadCloudApk = viewModel::downloadCloudApk,
                     onPushCloudRepository = viewModel::pushProjectToRepository,
                     onOpenCloudRepository = viewModel::openCloudRepository,
+                    onSetAiReplyLanguage = viewModel::setAiReplyLanguage,
                 )
             }
         }

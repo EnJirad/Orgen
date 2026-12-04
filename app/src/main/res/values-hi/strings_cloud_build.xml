@@ -95,6 +95,7 @@
     <string name="cloud_msg_preparing">Git रिपॉज़िटरी तैयार की जा रही है</string>
     <string name="cloud_msg_pushing">प्रोजेक्ट %1$s पर पुश किया जा रहा है</string>
     <string name="cloud_msg_waiting">GitHub Actions के शुरू होने की प्रतीक्षा</string>
+    <string name="cloud_msg_dispatching">GitHub Actions वर्कफ़्लो शुरू किया जा रहा है</string>
     <string name="cloud_msg_no_changes">प्रकाशित करने के लिए कोई बदलाव नहीं; मौजूदा बिल्ड की प्रतीक्षा</string>
     <string name="cloud_msg_building_run">GitHub Actions रन #%1$s बिल्ड हो रहा है</string>
     <string name="cloud_msg_downloading">APK डाउनलोड और सत्यापित किया जा रहा है</string>

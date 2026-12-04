@@ -25,6 +25,17 @@ interface GitHubApi {
     fun jobLog(token: String, fullName: String, jobId: Long): String
     fun artifacts(token: String, fullName: String, runId: Long): List<GitHubArtifact>
     fun downloadArtifact(token: String, downloadUrl: String): ByteArray
+
+    /**
+     * Starts a `workflow_dispatch` run for [workflowId] on [ref].
+     *
+     * Used when a push does not queue a run by itself — because the workflow filters
+     * on paths, or because only `workflow_dispatch` is enabled — so "Build APK" still
+     * starts a build instead of waiting for a run that never appears.
+     */
+    fun dispatchWorkflow(token: String, fullName: String, workflowId: Long, ref: String) {
+        throw GitHubApiException(0, "This GitHub client cannot dispatch workflows")
+    }
 }
 
 /** Supplies the authenticated GitHub token. Tokens are never persisted by Orqen. */
@@ -168,6 +179,16 @@ class GitHubRestApi(
     override fun downloadArtifact(token: String, downloadUrl: String): ByteArray =
         download(downloadUrl, token)
 
+    override fun dispatchWorkflow(token: String, fullName: String, workflowId: Long, ref: String) {
+        val body = JSONObject().put("ref", ref).toString().toByteArray()
+        request(
+            endpoint = "$apiBase/repos/${encodePath(fullName)}/actions/workflows/$workflowId/dispatches",
+            token = token,
+            method = "POST",
+            body = body,
+        )
+    }
+
     // --- HTTP plumbing -------------------------------------------------------
 
     private fun URLConnectionBody(
@@ -217,6 +238,29 @@ class GitHubRestApi(
 
     private fun getJson(endpoint: String, token: String): JSONObject =
         requestJson(endpoint, token, "GET")
+
+    /** POSTs [body] and ignores the response payload (`202`/`204` with no JSON body). */
+    private fun request(endpoint: String, token: String, method: String, body: ByteArray) {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            setRequestProperty("User-Agent", userAgent)
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write(body) }
+            val (status, bytes) = URLConnectionBody(connection)
+            if (status !in 200..299) throw errorFor(status, bytes.decodeToString())
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     private fun download(endpoint: String, token: String): ByteArray {
         val first = open(endpoint, token, redirect = true)

@@ -365,7 +365,7 @@ class AntigravityRuntimeBridge(
             if (userStopRequested) process.destroy()
             val request = JSONObject()
                 .put("event", "user")
-                .put("message", JSONObject().put("content", antigravityWorkspacePrompt(projectSlug, selectedPrompt)))
+                .put("message", JSONObject().put("content", antigravityWorkspacePrompt(projectSlug, selectedPrompt, AiReplyLanguage.directive(context))))
                 .toString() + "\n"
             process.outputStream.write(request.toByteArray())
             process.outputStream.flush()
@@ -776,7 +776,11 @@ private fun MutableList<String>.addAntigravitySelection(model: String, effort: S
     }
 }
 
-internal fun antigravityWorkspacePrompt(projectSlug: String, prompt: String): String = """
+internal fun antigravityWorkspacePrompt(
+    projectSlug: String,
+    prompt: String,
+    languageDirective: String? = null,
+): String = """
     <orqen_workspace>
     The active project workspace is /workspace/$projectSlug. Create, edit, read, run, and build project files only inside this directory. Do not create project output under ~/.gemini/antigravity-cli/scratch or any other scratch directory.
 
@@ -789,7 +793,7 @@ internal fun antigravityWorkspacePrompt(projectSlug: String, prompt: String): St
     Antigravity does not stream output from a foreground shell command until that command exits. Start the optimized Android build with `run_command` normally; do not use `nohup`, shell backgrounding, or a detached process because those processes do not survive Orqen's proot command boundary. If Antigravity moves the command into a managed task, immediately use `manage_task` to check its status and obtain its log path. Poll that managed task and tail its log with short commands about every 10 seconds so the user receives progress, then read the final output and exit status. Never wait silently on a long foreground command.
     </orqen_workspace>
 
-    $prompt
+    ${languageDirective?.let { "$it\n\n" }.orEmpty()}$prompt
 """.trimIndent()
 
 internal fun antigravityGradleProgress(command: String, elapsedMillis: Long): String {

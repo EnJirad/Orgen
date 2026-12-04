@@ -477,4 +477,69 @@ class CloudBuildEngineTest {
     companion object {
         private const val WORKFLOW_ID = 10L
     }
+
+    @Test
+    fun startsTheWorkflowItselfWhenAPushQueuesNoRun() = runBlocking {
+        val apk = validApk()
+        val sha = "0".repeat(39) + "1"
+        // The workflow only runs on demand, so nothing is queued by the push.
+        val runs = mutableMapOf<String, GitHubWorkflowRun>()
+        var dispatches = 0
+        val api = object : FakeApi(
+            runsBySha = runs,
+            artifactsByRun = mapOf(
+                100L to listOf(GitHubArtifact(7L, "orqen-apk-5", apk.size.toLong(), "https://api.github.com/blob")),
+            ),
+            artifactBytes = artifactZip(apk),
+        ) {
+            override fun dispatchWorkflow(token: String, fullName: String, workflowId: Long, ref: String) {
+                dispatches++
+                runs[sha] = run(100L, sha, conclusion = "success")
+            }
+        }
+        val git = FakeGit(listOf("app/src/main/Main.kt"))
+        val store = CloudBuildStore(InMemoryStorage())
+
+        val outcome = engine(api, git, store).run(
+            projectId = "project-1",
+            projectName = "Demo",
+            repository = repo(),
+            root = workspace(),
+            guestPath = "/workspace/demo",
+            plan = plan(),
+            commitMessage = "feat: initial app",
+        )
+
+        assertTrue(outcome is CloudBuildOutcome.Success)
+        assertEquals("The workflow must be dispatched once", 1, dispatches)
+    }
+
+    @Test
+    fun reportsAMissingWorkflowDispatchTriggerInsteadOfHanging() = runBlocking {
+        val sha = "0".repeat(39) + "1"
+        val api = object : FakeApi(runsBySha = emptyMap()) {
+            override fun dispatchWorkflow(token: String, fullName: String, workflowId: Long, ref: String) {
+                throw GitHubApiException(404, "Not Found")
+            }
+        }
+        val git = FakeGit(listOf("app/src/main/Main.kt"))
+        val store = CloudBuildStore(InMemoryStorage())
+
+        val outcome = engine(api, git, store).run(
+            projectId = "project-1",
+            projectName = "Demo",
+            repository = repo(),
+            root = workspace(),
+            guestPath = "/workspace/demo",
+            plan = plan(),
+            commitMessage = "feat: initial app",
+        )
+
+        assertTrue(outcome is CloudBuildOutcome.Failure)
+        val failure = outcome as CloudBuildOutcome.Failure
+        assertTrue(
+            "Expected an explanation about workflow_dispatch, got: ${failure.message}",
+            failure.message.contains("workflow_dispatch"),
+        )
+    }
 }

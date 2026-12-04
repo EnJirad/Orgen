@@ -95,6 +95,7 @@
     <string name="cloud_msg_preparing">Προετοιμασία του αποθετηρίου Git</string>
     <string name="cloud_msg_pushing">Αποστολή του έργου στο %1$s</string>
     <string name="cloud_msg_waiting">Αναμονή να ξεκινήσει το GitHub Actions</string>
+    <string name="cloud_msg_dispatching">Εκκίνηση της ροής εργασίας GitHub Actions</string>
     <string name="cloud_msg_no_changes">Δεν υπάρχουν αλλαγές για δημοσίευση· αναμονή για την υπάρχουσα δημιουργία</string>
     <string name="cloud_msg_building_run">Η εκτέλεση #%1$s του GitHub Actions δημιουργεί</string>
     <string name="cloud_msg_downloading">Λήψη και επαλήθευση του APK</string>
