@@ -4074,6 +4074,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             result.onSuccess { login ->
                 preferences.githubLogin = login
                 gitHubCredentialsReady = false
+                viewModelScope.launch(Dispatchers.IO) { ensureGitHubGitCredentials() }
                 _state.update {
                     it.copy(
                         githubAuthStatus = GitHubAuthStatus.CONNECTED,
@@ -4919,15 +4920,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Makes `git push` use the GitHub CLI credential helper already signed in. */
+    /**
+     * Makes `git push` and `git commit` inside PRoot (for AI agents, terminal, and
+     * cloud builds) automatically use the connected GitHub account via `gh auth setup-git`.
+     */
     private fun ensureGitHubGitCredentials() {
         if (gitHubCredentialsReady) return
         if (!installer.isGitHubCliInstalled()) return
         val runtime = installer.installedRuntime()
         val output = File(getApplication<Application>().cacheDir, "orqen-gh-setup-${System.nanoTime()}.log")
         val workspace = File(getApplication<Application>().filesDir, "workspaces/github-auth").apply { mkdirs() }
+        val login = (_state.value.githubLogin ?: preferences.githubLogin).trim()
         try {
-            installer.process(
+            val setupExit = installer.process(
                 runtime.proot,
                 runtime.rootfs,
                 workspace,
@@ -4936,7 +4941,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 guestWorkspacePath = "/workspace/github-auth",
                 outputFile = output,
             ).waitFor()
-            gitHubCredentialsReady = true
+            if (login.isNotBlank()) {
+                val safeLogin = login.replace("'", "")
+                installer.process(
+                    runtime.proot,
+                    runtime.rootfs,
+                    workspace,
+                    githubCliEnvironment(),
+                    listOf(
+                        "/bin/sh",
+                        "-lc",
+                        "git config --global user.name >/dev/null 2>&1 || git config --global user.name '$safeLogin'; " +
+                            "git config --global user.email >/dev/null 2>&1 || git config --global user.email '$safeLogin@users.noreply.github.com'",
+                    ),
+                    guestWorkspacePath = "/workspace/github-auth",
+                    outputFile = output,
+                ).waitFor()
+            }
+            if (setupExit == 0) {
+                gitHubCredentialsReady = true
+            }
         } finally {
             output.delete()
         }
@@ -6222,6 +6246,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             provider = state.value.provider,
             selectedSkill = selectedSkill,
         )
+        if (!gitHubCredentialsReady && (!_state.value.githubLogin.isNullOrBlank() || preferences.githubLogin.isNotBlank())) {
+            viewModelScope.launch(Dispatchers.IO) { ensureGitHubGitCredentials() }
+        }
         val request = activeRuntimeRequest ?: return
         val started = AgentRunHost.startSession(
             kind = state.value.agentKind,
@@ -6872,6 +6899,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current.agentKind == AgentKind.ANTIGRAVITY) return false
         if (!current.isRunning || current.activeSessionId != event.sessionId) return false
         if (!isApiKeyFailure(event.reason)) return false
+        if (!gitHubCredentialsReady && (!_state.value.githubLogin.isNullOrBlank() || preferences.githubLogin.isNotBlank())) {
+            viewModelScope.launch(Dispatchers.IO) { ensureGitHubGitCredentials() }
+        }
         val request = activeRuntimeRequest ?: return false
         val credentials = vault.credentials(request.provider.kind.name)
         val active = credentials.firstOrNull { it.isActive } ?: return false
