@@ -53,6 +53,7 @@ import com.orqen.harness.network.ConnectionValidation
 import com.orqen.harness.network.ModelDiscoveryResult
 import com.orqen.harness.network.ProviderApiClient
 import com.orqen.harness.network.GitHubRepository
+import com.orqen.harness.runtime.AgentRunHost
 import com.orqen.harness.runtime.ClaudeRuntimeBridge
 import com.orqen.harness.runtime.DshRuntimeBridge
 import com.orqen.harness.runtime.AgentRegistry
