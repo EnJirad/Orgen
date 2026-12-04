@@ -160,7 +160,7 @@
     <string name="runtime_setup_install_btn">ติดตั้ง Orqen</string>
 
     <!-- Setup and Runtime Installation Screens -->
-    <string name="setup_mobile_harness">ตั้งค่า Orqen</string>
+    <string name="setup_orqen">ตั้งค่า Orqen</string>
     <string name="setup_local_badge">การติดตั้งภายในเครื่อง</string>
     <string name="setup_build_workspace">สร้างพื้นที่ทำงานของคุณ</string>
     <string name="setup_installation_progress">ความคืบหน้าการติดตั้ง</string>

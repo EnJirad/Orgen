@@ -280,6 +280,13 @@ class GitHubRestApi(
             ownerLogin = optJSONObject("owner")?.optString("login").orEmpty().ifBlank {
                 fullName.substringBefore('/')
             },
+            // GET /repos/{owner}/{repo} only returns `permissions` for authenticated
+            // callers; a missing block means the account can read but not write.
+            canPush = optJSONObject("permissions")?.let { permissions ->
+                permissions.optBoolean("push", false) ||
+                    permissions.optBoolean("admin", false) ||
+                    permissions.optBoolean("maintain", false)
+            } ?: false,
         )
     }
 

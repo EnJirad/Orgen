@@ -96,7 +96,7 @@ three symbols were migrated together and are listed in the cleanup report.
 | Kotlin | 2.2.21 | declared in build script |
 | compileSdk / targetSdk | 36 / 28 | `build.gradle.kts` |
 | minSdk | 28 | `build.gradle.kts` |
-| NDK | 28.2.13676358 | CI installs it; overridable with `-PmhNdkVersion` |
+| NDK | 28.2.13676358 | CI installs it; overridable with `-PorqenNdkVersion` |
 | CMake | 3.22.1 | CI installs it |
 | Build tools | 36.0.0 | CI installs it |
 | `third_party/proot` | git submodule | termux/proot |

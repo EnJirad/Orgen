@@ -2,8 +2,8 @@
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
-keystore_path="${MH_UPLOAD_STORE_FILE:-$HOME/.orqen/orqen-upload.jks}"
-key_alias="${MH_UPLOAD_KEY_ALIAS:-orqen-upload}"
+keystore_path="${ORQEN_UPLOAD_STORE_FILE:-$HOME/.orqen/orqen-upload.jks}"
+key_alias="${ORQEN_UPLOAD_KEY_ALIAS:-orqen-upload}"
 keychain_account="com.enjirad.orqen"
 keychain_service="Orqen Upload Key"
 version_code="${1:-1}"
@@ -18,10 +18,10 @@ upload_secret="$(security find-generic-password -w -a "$keychain_account" -s "$k
 trap 'unset upload_secret' EXIT
 
 cd "$project_dir"
-MH_UPLOAD_STORE_FILE="$keystore_path" \
-MH_UPLOAD_STORE_PASSWORD="$upload_secret" \
-MH_UPLOAD_KEY_ALIAS="$key_alias" \
-MH_UPLOAD_KEY_PASSWORD="$upload_secret" \
+ORQEN_UPLOAD_STORE_FILE="$keystore_path" \
+ORQEN_UPLOAD_STORE_PASSWORD="$upload_secret" \
+ORQEN_UPLOAD_KEY_ALIAS="$key_alias" \
+ORQEN_UPLOAD_KEY_PASSWORD="$upload_secret" \
 ./gradlew \
   -PplayBuild=true \
   -PappVersionCode="$version_code" \

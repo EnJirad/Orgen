@@ -11,8 +11,8 @@ import java.nio.file.Files
 class AndroidDevelopmentWorkflowTest {
     @Test
     fun packageNamesAreValidForHumanNames() {
-        assertEquals("com.pocketdev.my_cool_app", AndroidProjectTemplateGenerator.packageName("My cool app!"))
-        assertEquals("com.pocketdev.app_123_notes", AndroidProjectTemplateGenerator.packageName("123 Notes"))
+        assertEquals("dev.orqen.my_cool_app", AndroidProjectTemplateGenerator.packageName("My cool app!"))
+        assertEquals("dev.orqen.app_123_notes", AndroidProjectTemplateGenerator.packageName("123 Notes"))
     }
 
     @Test
@@ -22,7 +22,7 @@ class AndroidDevelopmentWorkflowTest {
 
         assertTrue(File(project, "settings.gradle.kts").isFile)
         assertTrue(File(project, "app/src/main/AndroidManifest.xml").isFile)
-        assertTrue(File(project, "app/src/main/java/com/pocketdev/compose_demo/MainActivity.kt").readText().contains("setContent"))
+        assertTrue(File(project, "app/src/main/java/dev/orqen/compose_demo/MainActivity.kt").readText().contains("setContent"))
         assertTrue(File(project, "app/build.gradle.kts").readText().contains("compose = true"))
         assertTrue(File(project, "app/src/main/res/values/themes.xml").readText().contains("android:windowLightStatusBar\">true"))
     }
@@ -33,7 +33,7 @@ class AndroidDevelopmentWorkflowTest {
         AndroidProjectTemplateGenerator.generate(project, "Views Demo", AndroidTemplate.XML)
 
         assertTrue(File(project, "app/src/main/res/layout/activity_main.xml").isFile)
-        assertTrue(File(project, "app/src/main/java/com/pocketdev/views_demo/MainActivity.kt").readText().contains("setContentView"))
+        assertTrue(File(project, "app/src/main/java/dev/orqen/views_demo/MainActivity.kt").readText().contains("setContentView"))
         assertTrue(File(project, "app/build.gradle.kts").readText().contains("appcompat:1.6.1"))
     }
 
@@ -61,7 +61,7 @@ class AndroidDevelopmentWorkflowTest {
     }
 
     private fun withTempDirectory(block: (File) -> Unit) {
-        val root = Files.createTempDirectory("pocketdev-android-test").toFile()
+        val root = Files.createTempDirectory("orqen-android-test").toFile()
         try {
             block(root)
         } finally {

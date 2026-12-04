@@ -80,3 +80,8 @@ dist/update-test/
 
 # Local scratch space for build/authorization experiments.
 .tmp/
+.scratch/
+
+# The brand pack is committed as an archive (`.ai/orqen-brand-assets.zip`); the
+# unpacked copy is a working directory, not a second source of truth.
+.ai/orqen-brand-assets/

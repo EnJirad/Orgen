@@ -99,7 +99,7 @@ class RootfsRepairTest {
         directory.resolve("usr/bin/bash").isFile && directory.resolve(".valid").readText() == "yes"
 
     private fun withLayout(block: (Layout) -> Unit) {
-        val directory = Files.createTempDirectory("mh-rootfs-repair-test").toFile()
+        val directory = Files.createTempDirectory("orqen-rootfs-repair-test").toFile()
         try {
             val files = directory.resolve("files").apply { mkdirs() }
             val runtime = files.resolve("runtime").apply { mkdirs() }

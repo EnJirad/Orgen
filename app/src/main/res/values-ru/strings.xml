@@ -160,7 +160,7 @@
     <string name="runtime_setup_install_btn">Установить Orqen</string>
 
     <!-- Setup and Runtime Installation Screens -->
-    <string name="setup_mobile_harness">Настройка Orqen</string>
+    <string name="setup_orqen">Настройка Orqen</string>
     <string name="setup_local_badge">Локальная установка</string>
     <string name="setup_build_workspace">Создайте рабочую область</string>
     <string name="setup_installation_progress">Прогресс установки</string>

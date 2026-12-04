@@ -21,10 +21,18 @@ val playBuild = providers.gradleProperty("playBuild").orNull?.toBoolean() == tru
     providers.gradleProperty("playFeasibility").orNull?.toBoolean() == true
 val privacyPolicyUrl = providers.gradleProperty("privacyPolicyUrl").orNull
     ?: "https://github.com/EnJirad/Orgen/blob/main/PRIVACY.md"
-val uploadStorePath = providers.environmentVariable("MH_UPLOAD_STORE_FILE").orNull
-val uploadStorePassword = providers.environmentVariable("MH_UPLOAD_STORE_PASSWORD").orNull
-val uploadKeyAlias = providers.environmentVariable("MH_UPLOAD_KEY_ALIAS").orNull
-val uploadKeyPassword = providers.environmentVariable("MH_UPLOAD_KEY_PASSWORD").orNull
+// Signing credentials are read from the environment and never committed.
+// ORQEN_* is the canonical spelling; the legacy MH_* names are still accepted so
+// existing CI secrets and local keychains keep working.
+fun environmentSecret(name: String, legacyName: String): String? =
+    providers.environmentVariable(name).orNull
+        ?: providers.environmentVariable(legacyName).orNull
+val uploadStorePath = environmentSecret("ORQEN_UPLOAD_STORE_FILE", "MH_UPLOAD_STORE_FILE")
+val uploadStorePassword =
+    environmentSecret("ORQEN_UPLOAD_STORE_PASSWORD", "MH_UPLOAD_STORE_PASSWORD")
+val uploadKeyAlias = environmentSecret("ORQEN_UPLOAD_KEY_ALIAS", "MH_UPLOAD_KEY_ALIAS")
+val uploadKeyPassword =
+    environmentSecret("ORQEN_UPLOAD_KEY_PASSWORD", "MH_UPLOAD_KEY_PASSWORD")
 val hasUploadSigning = listOf(
     uploadStorePath,
     uploadStorePassword,
@@ -38,8 +46,10 @@ val runtimeReleaseBaseUrl =
 // bundle files and checksums so first-run setup never dead-ends on a 404.
 val runtimeReleaseFallbackBaseUrl =
     "https://github.com/techjarves/Mobile-Harness/releases/download/runtime-2026.09.4"
+// Orqen serves the update manifest from this repository, so the committed
+// `orqen-update.json` is exactly what the in-app updater reads.
 val appUpdateManifestUrl =
-    "https://github.com/EnJirad/Orgen/releases/latest/download/orqen-update.json"
+    "https://raw.githubusercontent.com/EnJirad/Orgen/main/orqen-update.json"
 val runtimeBundleDir = rootProject.layout.projectDirectory.dir("dist/runtime-bundles")
 val generatedRuntimeAssets = layout.buildDirectory.dir("generated/runtime-assets")
 
@@ -62,9 +72,10 @@ android {
     compileSdk = 36
     // NDK 28 emits flexible-page-size binaries for the static PRoot loader.
     // NDK 26 accepted the max-page-size flag but still produced 4 KiB LOAD
-    // segments, which crash under 16 KiB Android runtimes. Builders may still
-    // override this explicitly with -PmhNdkVersion=<version>.
-    ndkVersion = providers.gradleProperty("mhNdkVersion").orNull ?: "28.2.13676358"
+    // segments, which crash under 16 KiB Android runtimes. Builders may
+    // override this explicitly with -PorqenNdkVersion=<version>.
+    ndkVersion = providers.gradleProperty("orqenNdkVersion").orNull
+        ?: "28.2.13676358"
 
     signingConfigs {
         if (hasUploadSigning) {
@@ -187,7 +198,7 @@ tasks.register("playReadinessCheck") {
             "privacyPolicyUrl must be a public HTTPS URL."
         }
         check(hasUploadSigning) {
-            "Set MH_UPLOAD_STORE_FILE, MH_UPLOAD_STORE_PASSWORD, MH_UPLOAD_KEY_ALIAS, and MH_UPLOAD_KEY_PASSWORD."
+            "Set ORQEN_UPLOAD_STORE_FILE, ORQEN_UPLOAD_STORE_PASSWORD, ORQEN_UPLOAD_KEY_ALIAS, and ORQEN_UPLOAD_KEY_PASSWORD."
         }
     }
 }

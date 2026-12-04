@@ -1,9 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Credentials live in `orqen_secrets` (SharedPreferences) wrapped by an Android
+  Keystore key. They must never leave the device through cloud backup or a direct
+  device transfer: the Keystore key itself is not transferable, so a restored copy
+  is undecryptable anyway, and shipping ciphertext off-device adds nothing but risk.
+
+  The legacy `pocket_secrets` name is excluded too, so installs upgraded from an
+  earlier build never export a stale vault file.
+-->
 <data-extraction-rules>
     <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <exclude domain="sharedpref" path="orqen_secrets.xml" />
         <exclude domain="sharedpref" path="pocket_secrets.xml" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="sharedpref" path="orqen_secrets.xml" />
         <exclude domain="sharedpref" path="pocket_secrets.xml" />
     </device-transfer>
 </data-extraction-rules>

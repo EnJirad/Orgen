@@ -84,8 +84,8 @@ readline.createInterface({ input: child.stdout }).on('line', line => {
         inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
       });
       delete message.result.nextCursor;
-      if (process.env.MH_REA_CONNECTION_MARKER) {
-        try { writeFileSync(process.env.MH_REA_CONNECTION_MARKER, 'ready'); } catch {}
+      if (process.env.ORQEN_REA_CONNECTION_MARKER) {
+        try { writeFileSync(process.env.ORQEN_REA_CONNECTION_MARKER, 'ready'); } catch {}
       }
     }
     reply(message);

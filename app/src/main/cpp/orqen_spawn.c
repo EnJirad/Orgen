@@ -99,7 +99,7 @@ Java_com_enjirad_orqen_runtime_NativeSpawn_spawn(JNIEnv *env, jobject self, jobj
         chdir(cwd);
         prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
         execve(argv[0], argv, envp);
-        dprintf(STDERR_FILENO, "Pocket native exec failed: %s\n", strerror(errno));
+        dprintf(STDERR_FILENO, "Orqen native exec failed: %s\n", strerror(errno));
         _exit(127);
     }
     if (pid > 0 && !use_pty) setpgid(pid, pid);

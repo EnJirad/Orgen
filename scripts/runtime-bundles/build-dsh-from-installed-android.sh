@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Package the pinned DeepSeek Harness installation from PocketDev's private
+# Package the pinned DeepSeek Harness installation from Orqen's private
 # Ubuntu runtime. Only the npm payload, launcher symlink, and version marker are
 # exported; provider settings, API keys, sessions, chats, and workspaces are not.
 ADB_SERIAL="${ADB_SERIAL:-}"
-PACKAGE="${POCKETDEV_PACKAGE:-com.enjirad.orqen}"
-VERSION="${POCKETDEV_DSH_BUNDLE_VERSION:-2026.09.1}"
-DSH_VERSION="${POCKETDEV_DSH_VERSION:-0.1.2-rc.1}"
+PACKAGE="${ORQEN_PACKAGE:-com.enjirad.orqen}"
+VERSION="${ORQEN_DSH_BUNDLE_VERSION:-2026.09.1}"
+DSH_VERSION="${ORQEN_DSH_VERSION:-0.1.2-rc.1}"
 ARCHIVE="pocketdev-dsh-arm64-${VERSION}.tar.zst"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -25,12 +25,12 @@ actual_version="$(adb_cmd exec-out run-as "$PACKAGE" cat files/runtime/ubuntu/.p
 }
 
 temp_dir="$(mktemp -d)"
-trap 'rm -rf "$temp_dir"; adb_cmd shell run-as "$PACKAGE" rm -f cache/pocketdev-dsh-export.tar >/dev/null 2>&1 || true' EXIT
+trap 'rm -rf "$temp_dir"; adb_cmd shell run-as "$PACKAGE" rm -f cache/orqen-dsh-export.tar >/dev/null 2>&1 || true' EXIT
 mkdir -p "$temp_dir/payload" dist/runtime-bundles
 
-adb_cmd shell run-as "$PACKAGE" tar -cf cache/pocketdev-dsh-export.tar \
+adb_cmd shell run-as "$PACKAGE" tar -cf cache/orqen-dsh-export.tar \
   -C files/runtime/ubuntu usr/local/lib/dsh usr/local/bin/dsh .pocket-dsh-version
-adb_cmd exec-out run-as "$PACKAGE" cat cache/pocketdev-dsh-export.tar > "$temp_dir/source.tar"
+adb_cmd exec-out run-as "$PACKAGE" cat cache/orqen-dsh-export.tar > "$temp_dir/source.tar"
 tar -xf "$temp_dir/source.tar" -C "$temp_dir/payload"
 
 [[ "$(cat "$temp_dir/payload/.pocket-dsh-version")" == "$DSH_VERSION" ]]

@@ -145,6 +145,9 @@ class RuntimeInstaller(private val context: Context) {
     fun cleanupLegacyWorkspaceScaffolding() {
         val workspaces = File(context.filesDir, "workspaces")
         workspaces.listFiles { file -> file.isDirectory }.orEmpty().forEach { workspace ->
+            // These constants hold the exact sample files an earlier build created in
+            // new workspaces. They are matching fingerprints for cleanup, not branding:
+            // a file is only removed when its whole content still equals this text.
             File(workspace, "README.md").deleteIfExact(LEGACY_README)
             File(workspace, "index.html").deleteIfExact(LEGACY_INDEX)
 
@@ -152,7 +155,12 @@ class RuntimeInstaller(private val context: Context) {
                 File(workspace, ".claude/settings.json"),
                 File(workspace, ".claude.json"),
             ).forEach { settings ->
-                if (settings.isFile && settings.readTextOrNull()?.contains("/opt/pocket/permission-hook.sh") == true) {
+                val text = settings.takeIf(File::isFile)?.readTextOrNull() ?: return@forEach
+                // Older builds pointed the permission hook at the earlier install
+                // path; delete any such stale settings so the current hook is written.
+                if (text.contains("/opt/orqen/permission-hook.sh") ||
+                    text.contains(HOOK_SCRIPT_PATH_LEGACY)
+                ) {
                     settings.delete()
                 }
             }
@@ -823,7 +831,7 @@ class RuntimeInstaller(private val context: Context) {
             "root/.gradle/native",
             "root/.gradle/notifications",
             "root/.gradle/wrapper/dists",
-            "root/.gradle/init.d/pocketdev-android.gradle",
+            "root/.gradle/init.d/orqen-android.gradle",
             "opt/gradle",
             "opt/jdk-17.0.20.1+1",
             "usr/local/bin/jar",
@@ -1170,14 +1178,14 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     private fun writeAndroidGradleInitScript(runtimeRootfs: File) {
-        val script = File(runtimeRootfs, "root/.gradle/init.d/pocketdev-android.gradle")
+        val script = File(runtimeRootfs, "root/.gradle/init.d/orqen-android.gradle")
         script.parentFile?.mkdirs()
         script.writeText(
             """
-            def pocketMaven = uri('/root/maven/localMvnRepository')
+            def orqenMaven = uri('/root/maven/localMvnRepository')
             beforeSettings { settings ->
                 settings.pluginManagement.repositories {
-                    maven { url = pocketMaven }
+                    maven { url = orqenMaven }
                     google()
                     mavenCentral()
                     gradlePluginPortal()
@@ -1185,7 +1193,7 @@ class RuntimeInstaller(private val context: Context) {
             }
             settingsEvaluated { settings ->
                 settings.dependencyResolutionManagement.repositories {
-                    maven { url = pocketMaven }
+                    maven { url = orqenMaven }
                 }
             }
             gradle.beforeProject { project ->
@@ -1194,7 +1202,7 @@ class RuntimeInstaller(private val context: Context) {
                     '/root/android-sdk/build-tools/35.0.0/aapt2'
                 )
                 project.buildscript.repositories {
-                    maven { url = pocketMaven }
+                    maven { url = orqenMaven }
                 }
             }
             """.trimIndent() + "\n",
@@ -1220,7 +1228,7 @@ class RuntimeInstaller(private val context: Context) {
         val updatedLines = existingLines.filterNot(::isManagedAndroidGradleProperty) + managedLines
         if (existingLines == updatedLines) return
 
-        val temporary = File(gradleDir, "gradle.properties.pocketdev.tmp")
+        val temporary = File(gradleDir, "gradle.properties.orqen.tmp")
         temporary.writeText(updatedLines.joinToString("\n").trimEnd() + "\n")
         Os.rename(temporary.absolutePath, properties.absolutePath)
     }
@@ -1260,7 +1268,7 @@ class RuntimeInstaller(private val context: Context) {
             File(rootfs, "root/android-sdk/build-tools/35.0.0/aapt2").isFile &&
             File(rootfs, "opt/gradle/gradle-8.14.3/bin/gradle").isFile &&
             File(rootfs, "root/maven/localMvnRepository").let { it.isDirectory && !it.list().isNullOrEmpty() } &&
-            File(rootfs, "root/.gradle/init.d/pocketdev-android.gradle").isFile
+            File(rootfs, "root/.gradle/init.d/orqen-android.gradle").isFile
     }
 
     private fun hasNativeAddonToolchain(targetRootfs: File): Boolean =
@@ -1435,7 +1443,7 @@ class RuntimeInstaller(private val context: Context) {
             RuntimeInstallProgress(
                 message = displayCommand,
                 fraction = fraction,
-                terminalLine = "root@pocket:~# $displayCommand",
+                terminalLine = "root@orqen:~# $displayCommand",
                 indeterminate = true,
                 event = RuntimeInstallEvent.COMMAND,
             ),
@@ -1721,7 +1729,7 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     fun ensureSettingsAndHooks() {
-        val hook = File(rootfs, "opt/pocket/permission-hook.sh")
+        val hook = File(rootfs, "opt/orqen/permission-hook.sh")
         hook.parentFile?.mkdirs()
         hook.writeText(
             """#!/bin/sh
@@ -1749,7 +1757,7 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decis
                             .put(
                                 "hooks",
                                 org.json.JSONArray().put(
-                                    JSONObject().put("type", "command").put("command", "/opt/pocket/permission-hook.sh"),
+                                    JSONObject().put("type", "command").put("command", "/opt/orqen/permission-hook.sh"),
                                 ),
                             ),
                     ),
@@ -1758,7 +1766,7 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decis
             .toString()
 
         val settingsPaths = listOf(
-            File(rootfs, "root/.claude/pocket-settings.json"),
+            File(rootfs, "root/.claude/orqen-settings.json"),
             File(rootfs, "root/.claude/settings.json"),
             File(rootfs, "etc/claude/settings.json"),
         )

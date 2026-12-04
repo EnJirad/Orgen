@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Orqen brand mark, vectorised from the official brand pack
+  (.ai/orqen-brand-assets/svg/orqen-mark-white.svg).
+
+  The mark is a stroked squircle with an inner squircle and a diagonal, so it is
+  drawn with paths rather than a bitmap. Tint it at the call site to match the
+  surface it sits on; the white stroke colour here is the brand default.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M135.53,179.69 A50,50 0 0,1 130,180 L70,180 A50,50 0 0,1 20,130 L20,70 A50,50 0 0,1 70,20 L130,20 A50,50 0 0,1 180,70 L180,130 A50,50 0 0,1 179.58,136.48" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M123.48,149.8 A30,30 0 0,1 120,150 L80,150 A30,30 0 0,1 50,120 L50,80 A30,30 0 0,1 80,50 L120,50 A30,30 0 0,1 150,80 L150,120 A30,30 0 0,1 149.94,121.82" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M118,118 L172,172" />
+</vector>

@@ -170,6 +170,8 @@ fun SettingsScreen(
     onOpenCloudRun: (String) -> Unit = {},
     onInstallCloudApk: () -> Unit = {},
     onDownloadCloudApk: () -> Unit = {},
+    onPushCloudRepository: () -> Unit = {},
+    onOpenCloudRepository: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
@@ -541,6 +543,8 @@ fun SettingsScreen(
                         onInstallApk = onInstallCloudApk,
                         onDownloadApk = onDownloadCloudApk,
                         onOpenLogs = { showCloudLogs = true },
+                        onPushRepository = onPushCloudRepository,
+                        onOpenRepository = onOpenCloudRepository,
                     )
                 }
             }

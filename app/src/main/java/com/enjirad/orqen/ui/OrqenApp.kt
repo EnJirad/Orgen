@@ -275,6 +275,7 @@ import kotlinx.coroutines.launch
 
 
 import androidx.annotation.StringRes
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.luminance
@@ -1957,7 +1958,7 @@ private fun RuntimeInstallationScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BrandMark(compact = true)
                         Spacer(Modifier.width(9.dp))
-                        Text(stringResource(R.string.setup_mobile_harness), fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.setup_orqen), fontWeight = FontWeight.Bold)
                     }
                 },
                 actions = {
@@ -2669,6 +2670,8 @@ private fun RootScreenHost(
                     onOpenCloudRun = viewModel::openCloudRun,
                     onInstallCloudApk = { viewModel.installCloudBuiltApk(false) },
                     onDownloadCloudApk = viewModel::downloadCloudApk,
+                    onPushCloudRepository = viewModel::pushProjectToRepository,
+                    onOpenCloudRepository = viewModel::openCloudRepository,
                 )
             }
         }
@@ -2826,7 +2829,7 @@ private fun ProviderSetupScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(if (onboarding) R.string.setup_mobile_harness else R.string.provider_setup_settings_title)) },
+                title = { Text(stringResource(if (onboarding) R.string.setup_orqen else R.string.provider_setup_settings_title)) },
                 navigationIcon = {
                     if (handleBack != null) {
                         IconButton(onClick = handleBack) {
@@ -7662,32 +7665,20 @@ private fun EmptyState(icon: ImageVector, title: String, body: String) {
     }
 }
 
+/**
+ * The Orqen brand mark shown across the app: startup screen, onboarding, top bars.
+ *
+ * It uses the official mark from the brand asset pack, vectorised to
+ * `drawable/ic_orqen_mark.xml`, tinted with the primary accent so it reads on both
+ * dark and light surfaces without shipping a second asset.
+ */
 @Composable
 private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
-    val size = if (compact) 32.dp else 50.dp
-    val iconSize = if (compact) 17.dp else 24.dp
-    val cornerRadius = if (compact) 9.dp else 14.dp
-    val primary = MaterialTheme.colorScheme.primary
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .background(
-                color = primary.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(cornerRadius),
-            )
-            .border(
-                width = 1.dp,
-                color = primary.copy(alpha = 0.32f),
-                shape = RoundedCornerShape(cornerRadius),
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Default.Terminal,
-            contentDescription = "Orqen",
-            modifier = Modifier.size(iconSize),
-            tint = primary,
-        )
-    }
+    val size = if (compact) 30.dp else 46.dp
+    Icon(
+        painter = painterResource(R.drawable.ic_orqen_mark),
+        contentDescription = "Orqen",
+        modifier = modifier.size(size),
+        tint = MaterialTheme.colorScheme.primary,
+    )
 }

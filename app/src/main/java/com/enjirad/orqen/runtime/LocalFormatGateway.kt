@@ -34,14 +34,14 @@ internal class LocalFormatGateway(
     private val intelligenceSession: String = UUID.randomUUID().toString()
 
     fun start(): LocalFormatGateway = apply {
-        Thread({ acceptLoop() }, "mh-format-gateway").apply { isDaemon = true; start() }
+        Thread({ acceptLoop() }, "orqen-format-gateway").apply { isDaemon = true; start() }
     }
 
     private fun acceptLoop() {
         while (running.get()) {
             runCatching { server.accept() }.getOrNull()?.let { socket ->
                 runCatching { socket.soTimeout = SOCKET_TIMEOUT_MS }
-                Thread({ socket.use(::handle) }, "mh-format-request").apply { isDaemon = true; start() }
+                Thread({ socket.use(::handle) }, "orqen-format-request").apply { isDaemon = true; start() }
             }
         }
     }

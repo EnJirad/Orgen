@@ -31,6 +31,20 @@
     <string name="cloud_repository_default_branch">Default branch: main</string>
     <string name="cloud_repository_branch">Primary branch</string>
     <string name="cloud_repository_last_commit">Last pushed commit</string>
+    <string name="cloud_repository_linked_badge">Linked from this project\'s Git remote</string>
+    <string name="cloud_repository_detecting">Checking which GitHub repository this project is linked to…</string>
+    <string name="cloud_repository_not_git">This project is not a Git repository yet.</string>
+    <string name="cloud_repository_not_github">This project\'s Git remote (%1$s) is not a GitHub repository.</string>
+    <string name="cloud_repository_signin_verify">Sign in to GitHub to verify access to %1$s.</string>
+    <string name="cloud_repository_no_access">Linked to %1$s, but the connected GitHub account cannot push to it. Sign in with an account that has write access.</string>
+    <string name="cloud_repository_remote_mismatch">The Git remote now points to %1$s instead of %2$s, so Orqen switched to the remote repository.</string>
+    <string name="cloud_repository_push">Push to GitHub</string>
+    <string name="cloud_repository_pushing">Pushing to %1$s…</string>
+    <string name="cloud_repository_pushed">Pushed to %1$s</string>
+    <string name="cloud_repository_push_failed">Push failed: %1$s</string>
+    <string name="cloud_repository_push_busy">Wait for the current task to finish before pushing</string>
+    <string name="cloud_repository_push_nothing">Nothing to push; the repository is already up to date.</string>
+    <string name="cloud_repository_open">Open on GitHub</string>
     <string name="cloud_repository_create_title">Create a GitHub repository</string>
     <string name="cloud_repository_create_body">A GitHub repository is required for cloud building. Orqen creates it with your authenticated account, sets main as the primary branch, installs the Android build workflow, commits the project and pushes it to main.</string>
     <string name="cloud_create_repository">Create Repository</string>
@@ -76,6 +90,21 @@
     <string name="cloud_build_failed_title">Cloud build failed</string>
     <string name="cloud_cancelled">Cloud build cancelled</string>
     <string name="cloud_interrupted">The cloud build was interrupted. Run it again to continue.</string>
+
+    <!-- Live status messages emitted by the build engine -->
+    <string name="cloud_msg_preparing">Preparing the Git repository</string>
+    <string name="cloud_msg_pushing">Pushing the project to %1$s</string>
+    <string name="cloud_msg_waiting">Waiting for GitHub Actions to start</string>
+    <string name="cloud_msg_no_changes">No changes to publish; waiting for the existing build</string>
+    <string name="cloud_msg_building_run">GitHub Actions run #%1$s is building</string>
+    <string name="cloud_msg_downloading">Downloading and verifying the APK</string>
+    <string name="cloud_msg_succeeded">APK built successfully</string>
+    <string name="cloud_msg_run_failed">GitHub Actions run #%1$s failed</string>
+    <string name="cloud_msg_ai_fixing">AI is fixing the build error (attempt %1$s)</string>
+    <string name="cloud_msg_pushing_fix">Pushing the AI fix</string>
+    <string name="cloud_msg_waiting_fix">Waiting for GitHub Actions to build the fix</string>
+    <string name="cloud_msg_cancelled">Cloud build cancelled</string>
+    <string name="cloud_msg_step">GitHub Actions: %1$s</string>
 
     <!-- Unrecoverable failures -->
     <string name="cloud_unrecoverable_auth">GitHub authentication expired or was revoked. Reconnect GitHub and try again.</string>

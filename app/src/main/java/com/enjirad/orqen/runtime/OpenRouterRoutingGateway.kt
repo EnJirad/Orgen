@@ -38,13 +38,13 @@ internal class OpenRouterRoutingGateway(
     private val intelligenceSession: String = UUID.randomUUID().toString()
 
     fun start(): OpenRouterRoutingGateway = apply {
-        Thread({ acceptLoop() }, "mh-openrouter-routing").apply { isDaemon = true; start() }
+        Thread({ acceptLoop() }, "orqen-openrouter-routing").apply { isDaemon = true; start() }
     }
 
     private fun acceptLoop() {
         while (running.get()) {
             runCatching { server.accept() }.getOrNull()?.let { socket ->
-                Thread({ socket.use(::handle) }, "mh-openrouter-request").apply { isDaemon = true; start() }
+                Thread({ socket.use(::handle) }, "orqen-openrouter-request").apply { isDaemon = true; start() }
             }
         }
     }

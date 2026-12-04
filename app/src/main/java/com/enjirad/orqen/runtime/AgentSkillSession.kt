@@ -37,7 +37,7 @@ internal class AgentSkillSession private constructor(
     }
 
     companion object {
-        private const val sessionPath = "/opt/mobile-harness-skills-session"
+        private const val sessionPath = "/opt/orqen-skills-session"
         private const val reaServer = BUILT_IN_REA_SERVER
         private const val agyMcpPath = "/root/.gemini/config/mcp_config.json"
 
@@ -115,7 +115,7 @@ internal class AgentSkillSession private constructor(
                         .put("env", JSONObject()
                             .put("PATH", "$sessionPath/bin:/usr/local/bin:/usr/bin:/bin")
                             .put("HOME", "$sessionPath/rea-home").put("TMPDIR", "$sessionPath/rea-home")
-                            .put("MH_REA_CONNECTION_MARKER", "$sessionPath/rea-connected"))
+                            .put("ORQEN_REA_CONNECTION_MARKER", "$sessionPath/rea-connected"))
                     check(reaServer !in servers) { "The MCP server name $reaServer is reserved for REA." }
                     servers[reaServer] = checkNotNull(nativeMcpConfig(kind, server))
                 }

@@ -72,6 +72,17 @@ private fun cloudStatusLabel(status: CloudBuildStatus): Int = when (status) {
     CloudBuildStatus.AI_FIXING -> R.string.cloud_status_ai_fixing
 }
 
+/**
+ * Status text in the language picked in the app. The record carries a stable key
+ * and its arguments, so a build that finished in one language is re-rendered
+ * correctly when the user switches language (or after a restart).
+ */
+@Composable
+private fun cloudRecordMessage(record: CloudBuildRecord): String? {
+    val key = record.messageKey ?: return record.message
+    return stringResource(key.stringRes, *record.messageArgs.toTypedArray())
+}
+
 @Composable
 private fun CloudStatusDot(status: CloudBuildStatus) {
     val color = when (status) {
@@ -114,6 +125,8 @@ fun GitHubBuildSettingsSection(
     onInstallApk: () -> Unit,
     onDownloadApk: () -> Unit,
     onOpenLogs: () -> Unit,
+    onPushRepository: () -> Unit,
+    onOpenRepository: () -> Unit,
 ) {
     val connected = state.githubLogin != null && state.githubAuthStatus == GitHubAuthStatus.CONNECTED
     CloudSectionCard {
@@ -129,7 +142,7 @@ fun GitHubBuildSettingsSection(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    state.cloudAccountMessage ?: if (connected) state.githubMessage.orEmpty() else stringResource(R.string.settings_github_build_summary),
+                    if (connected) state.githubMessage.orEmpty() else stringResource(R.string.settings_github_build_summary),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -143,6 +156,21 @@ fun GitHubBuildSettingsSection(
             }
         }
     }
+
+    // The repository link is shown even when cloud builds are off: it answers
+    // "which GitHub repository does this project belong to?" as soon as it opens.
+    CloudRepositoryCard(
+        repository = state.cloudRepository,
+        detected = state.cloudRepositoryDetected,
+        canPush = state.cloudRepositoryCanPush,
+        checking = state.cloudRepositoryChecking,
+        pushRunning = state.cloudPushRunning,
+        message = state.cloudAccountMessage,
+        onRefresh = onRefreshRepository,
+        onCreate = onShowCreateRepository,
+        onPush = onPushRepository,
+        onOpen = onOpenRepository,
+    )
 
     CloudSectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -179,11 +207,6 @@ fun GitHubBuildSettingsSection(
     }
 
     if (state.githubActionsBuildOnly) {
-        CloudRepositoryCard(
-            repository = state.cloudRepository,
-            onRefresh = onRefreshRepository,
-            onCreate = onShowCreateRepository,
-        )
         CloudSectionCard {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onStartBuild, enabled = !state.cloudBuildRunning, modifier = Modifier.weight(1f)) {
@@ -211,11 +234,25 @@ fun GitHubBuildSettingsSection(
     }
 }
 
+/**
+ * Shows which GitHub repository the open project is linked to.
+ *
+ * The link is read from the project's own Git remote, so it is shown even when
+ * Orqen did not create the repository. Pushing is only offered once the signed-in
+ * account has been confirmed to have write access.
+ */
 @Composable
 private fun CloudRepositoryCard(
     repository: ProjectRepository?,
+    detected: Boolean,
+    canPush: Boolean,
+    checking: Boolean,
+    pushRunning: Boolean,
+    message: String?,
     onRefresh: () -> Unit,
     onCreate: () -> Unit,
+    onPush: () -> Unit,
+    onOpen: () -> Unit,
 ) {
     CloudSectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -231,8 +268,19 @@ private fun CloudRepositoryCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (repository != null && detected) {
+                    Text(
+                        stringResource(R.string.cloud_repository_linked_badge),
+                        fontSize = 10.sp,
+                        color = OrqenEmerald,
+                    )
+                }
             }
-            OutlinedButton(onClick = onRefresh) { Text(stringResource(R.string.cloud_refresh), fontSize = 11.sp) }
+            if (checking) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                OutlinedButton(onClick = onRefresh) { Text(stringResource(R.string.cloud_refresh), fontSize = 11.sp) }
+            }
         }
         if (repository != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -243,10 +291,41 @@ private fun CloudRepositoryCard(
                 Text(stringResource(R.string.cloud_repository_last_commit), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(repository.lastPushedSha?.take(7) ?: "—", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onPush, enabled = canPush && !pushRunning, modifier = Modifier.weight(1f)) {
+                    if (pushRunning) {
+                        CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(7.dp))
+                    } else {
+                        Icon(Icons.Default.Cloud, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(7.dp))
+                    }
+                    Text(stringResource(R.string.cloud_repository_push), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(onClick = onOpen) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.cloud_repository_open), fontSize = 11.sp)
+                }
+            }
+        } else if (checking) {
+            Text(
+                stringResource(R.string.cloud_repository_detecting),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         } else {
             OutlinedButton(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.cloud_create_repository), fontSize = 12.sp)
             }
+        }
+        message?.takeIf(String::isNotBlank)?.let {
+            Text(
+                it,
+                fontSize = 11.sp,
+                color = if (repository != null && !canPush) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -266,7 +345,7 @@ fun CloudBuildStatusCard(
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
                 Text(stringResource(cloudStatusLabel(record.status)), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                record.message?.let {
+                cloudRecordMessage(record)?.let {
                     Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -546,6 +625,7 @@ fun CloudBuildLogDialog(
 @Composable
 fun CloudBuildMethodBadge(state: AppUiState) {
     val active = state.cloudBuildRunning || state.cloudBuild?.status?.isActive == true
+    val repositoryName = state.cloudRepository?.fullName?.takeIf { state.githubActionsBuildOnly }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             if (state.githubActionsBuildOnly) Icons.Default.Cloud else Icons.Default.Build,
@@ -555,11 +635,14 @@ fun CloudBuildMethodBadge(state: AppUiState) {
         )
         Spacer(Modifier.width(5.dp))
         Text(
-            text = if (state.githubActionsBuildOnly) {
-                if (active) stringResource(R.string.cloud_status_building_apk) else stringResource(R.string.cloud_build_method_actions)
-            } else {
-                stringResource(R.string.cloud_build_method_local)
-            },
+            text = listOfNotNull(
+                repositoryName,
+                if (state.githubActionsBuildOnly) {
+                    if (active) stringResource(R.string.cloud_status_building_apk) else stringResource(R.string.cloud_build_method_actions)
+                } else {
+                    stringResource(R.string.cloud_build_method_local)
+                },
+            ).joinToString(" · "),
             fontSize = 10.sp,
             color = if (state.githubActionsBuildOnly) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

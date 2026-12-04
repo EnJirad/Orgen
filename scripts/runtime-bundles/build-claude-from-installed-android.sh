@@ -2,14 +2,14 @@
 set -euo pipefail
 
 # Export the checksum-verified official Claude Code ARM64 binary from an
-# existing PocketDev installation. Only the executable and version marker are
+# existing Orqen installation. Only the executable and version marker are
 # included; authentication, settings, conversations, projects, and device data
 # are never copied.
 ADB_SERIAL="${ADB_SERIAL:-}"
-PACKAGE="${POCKETDEV_PACKAGE:-com.enjirad.orqen}"
-VERSION="${POCKETDEV_CLAUDE_VERSION:-2.1.316}"
-SOURCE_SHA256="${POCKETDEV_CLAUDE_SHA256:-55cdb8e162d190432696ea54010e0fca2e18d06fa7a7127fd563b9ffd4f22624}"
-BUNDLE_VERSION="${POCKETDEV_CLAUDE_BUNDLE_VERSION:-2026.11.1}"
+PACKAGE="${ORQEN_PACKAGE:-com.enjirad.orqen}"
+VERSION="${ORQEN_CLAUDE_VERSION:-2.1.316}"
+SOURCE_SHA256="${ORQEN_CLAUDE_SHA256:-55cdb8e162d190432696ea54010e0fca2e18d06fa7a7127fd563b9ffd4f22624}"
+BUNDLE_VERSION="${ORQEN_CLAUDE_BUNDLE_VERSION:-2026.11.1}"
 ARCHIVE="pocketdev-claude-arm64-${BUNDLE_VERSION}.tar.zst"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"

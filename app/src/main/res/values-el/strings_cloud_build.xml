@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GitHub Actions Build Only -->
+    <string name="cloud_build_only_title">Δημιουργία μόνο με GitHub Actions</string>
+    <string name="cloud_build_only_desc">Δημιουργήστε κάθε Android APK στο GitHub Actions. Το Orqen ανεβάζει το έργο, παρακολουθεί την ακριβή εκτέλεση της ροής εργασιών και κατεβάζει το επαληθευμένο APK πίσω σε αυτή τη συσκευή.</string>
+    <string name="cloud_build_only_enabled">Η δημιουργία μόνο με GitHub Actions είναι ενεργή</string>
+    <string name="cloud_build_only_on">ΕΝΕΡΓΟ · οι δημιουργίες εκτελούνται στο GitHub Actions</string>
+    <string name="cloud_build_only_off">ΑΝΕΝΕΡΓΟ · οι δημιουργίες εκτελούνται σε αυτή τη συσκευή</string>
+    <string name="cloud_verifying_account">Επαλήθευση του λογαριασμού σας GitHub…</string>
+    <string name="cloud_github_unverified">Δεν ήταν δυνατή η επαλήθευση του GitHub. Συνδεθείτε ξανά και μετά ενεργοποιήστε τις δημιουργίες στο cloud.</string>
+    <string name="cloud_disconnect_github">Αποσύνδεση GitHub</string>
+    <string name="cloud_refresh">Ανανέωση</string>
+    <string name="cloud_verify_account">Επαλήθευση λογαριασμού</string>
+
+    <!-- Connect dialog -->
+    <string name="cloud_connect_dialog_title">Συνδέστε το GitHub για να ενεργοποιήσετε δημιουργίες APK στο cloud</string>
+    <string name="cloud_connect_dialog_body">Το Orqen θα ανεβάσει το έργο σας στο αποθετήριο GitHub σας, θα δημιουργήσει το APK χρησιμοποιώντας το GitHub Actions, θα παρακολουθήσει τη δημιουργία και θα κατεβάσει αυτόματα το ολοκληρωμένο APK πίσω στη συσκευή σας.\n\nΑυτή η λειτουργία απαιτεί έλεγχο ταυτότητας GitHub.</string>
+    <string name="cloud_connect_github">Σύνδεση GitHub</string>
+    <string name="cloud_cancel">Άκυρο</string>
+
+    <!-- Repository -->
+    <string name="cloud_repository_title">Αποθετήριο</string>
+    <string name="cloud_repository_connected">Συνδεδεμένο με %1$s</string>
+    <string name="cloud_repository_none">Δεν υπάρχει αποθετήριο ακόμη. Δημιουργείται όταν ξεκινήσετε μια δημιουργία στο cloud.</string>
+    <string name="cloud_repository_unreachable">Δεν ήταν δυνατή η πρόσβαση στο αποθετήριο GitHub με τον τρέχοντα λογαριασμό. Συνδέστε ξανά το GitHub ή ελέγξτε την πρόσβαση στο αποθετήριο.</string>
+    <string name="cloud_repository_created">Το αποθετήριο %1$s δημιουργήθηκε</string>
+    <string name="cloud_repository_name">Όνομα αποθετηρίου</string>
+    <string name="cloud_repository_visibility">Ορατότητα</string>
+    <string name="cloud_repository_private">Ιδιωτικό</string>
+    <string name="cloud_repository_public">Δημόσιο</string>
+    <string name="cloud_repository_default_branch">Προεπιλεγμένος κλάδος: main</string>
+    <string name="cloud_repository_branch">Κύριος κλάδος</string>
+    <string name="cloud_repository_last_commit">Τελευταίο commit που στάλθηκε</string>
+    <string name="cloud_repository_linked_badge">Συνδεδεμένο από το Git remote αυτού του έργου</string>
+    <string name="cloud_repository_detecting">Έλεγχος σε ποιο αποθετήριο GitHub είναι συνδεδεμένο αυτό το έργο…</string>
+    <string name="cloud_repository_not_git">Αυτό το έργο δεν είναι ακόμη αποθετήριο Git.</string>
+    <string name="cloud_repository_not_github">Το Git remote αυτού του έργου (%1$s) δεν είναι αποθετήριο GitHub.</string>
+    <string name="cloud_repository_signin_verify">Συνδεθείτε στο GitHub για να επαληθεύσετε την πρόσβαση στο %1$s.</string>
+    <string name="cloud_repository_no_access">Συνδεδεμένο με το %1$s, αλλά ο συνδεδεμένος λογαριασμός GitHub δεν μπορεί να κάνει push σε αυτό. Συνδεθείτε με λογαριασμό που έχει δικαίωμα εγγραφής.</string>
+    <string name="cloud_repository_remote_mismatch">Το Git remote δείχνει πλέον στο %1$s αντί για το %2$s, οπότε το Orqen άλλαξε στο αποθετήριο του remote.</string>
+    <string name="cloud_repository_push">Push στο GitHub</string>
+    <string name="cloud_repository_pushing">Γίνεται push στο %1$s…</string>
+    <string name="cloud_repository_pushed">Έγινε push στο %1$s</string>
+    <string name="cloud_repository_push_failed">Το push απέτυχε: %1$s</string>
+    <string name="cloud_repository_push_busy">Περιμένετε να ολοκληρωθεί η τρέχουσα εργασία πριν κάνετε push</string>
+    <string name="cloud_repository_push_nothing">Δεν υπάρχει τίποτα για push· το αποθετήριο είναι ήδη ενημερωμένο.</string>
+    <string name="cloud_repository_open">Άνοιγμα στο GitHub</string>
+    <string name="cloud_repository_create_title">Δημιουργία αποθετηρίου GitHub</string>
+    <string name="cloud_repository_create_body">Απαιτείται αποθετήριο GitHub για τη δημιουργία στο cloud. Το Orqen το δημιουργεί με τον πιστοποιημένο λογαριασμό σας, ορίζει το main ως κύριο κλάδο, εγκαθιστά τη ροή εργασιών δημιουργίας Android, κάνει commit το έργο και το στέλνει στο main.</string>
+    <string name="cloud_create_repository">Δημιουργία αποθετηρίου</string>
+    <string name="cloud_creating_repository">Δημιουργία αποθετηρίου…</string>
+    <string name="cloud_repository_create_failed">Η δημιουργία αποθετηρίου απέτυχε: %1$s</string>
+    <string name="cloud_repository_exists">Υπάρχει ήδη αποθετήριο με αυτό το όνομα. Επιλέξτε άλλο όνομα.</string>
+
+    <!-- Build method and actions -->
+    <string name="cloud_build_method">Μέθοδος δημιουργίας</string>
+    <string name="cloud_build_method_actions">GitHub Actions (cloud)</string>
+    <string name="cloud_build_method_local">Αυτή η συσκευή (τοπικό Gradle)</string>
+    <string name="cloud_build_method_hint">Οι δημιουργίες στο cloud δεν εκτελούν ποτέ Gradle σε αυτή τη συσκευή.</string>
+    <string name="cloud_start_build">Δημιουργία APK στο GitHub Actions</string>
+    <string name="cloud_build_running">Δημιουργία στο GitHub Actions…</string>
+    <string name="cloud_build_already_running">Μια δημιουργία στο cloud εκτελείται ήδη</string>
+    <string name="cloud_wait_for_agent">Περιμένετε να ολοκληρώσει η AI πριν από τη δημιουργία</string>
+    <string name="cloud_not_an_android_project">Αυτό το έργο δεν είναι έργο Android</string>
+    <string name="cloud_cancel_build">Ακύρωση δημιουργίας</string>
+    <string name="cloud_open_run">Άνοιγμα εκτέλεσης GitHub Actions</string>
+    <string name="cloud_view_logs">Προβολή αρχείων καταγραφής</string>
+    <string name="cloud_install_apk">Εγκατάσταση APK</string>
+    <string name="cloud_download_apk">Λήψη APK</string>
+    <string name="cloud_ai_fixing">Η AI διορθώνει το σφάλμα δημιουργίας…</string>
+    <string name="cloud_apk_missing">Το APK που δημιουργήθηκε στο cloud δεν είναι πλέον διαθέσιμο σε αυτή τη συσκευή. Εκτελέστε ξανά τη δημιουργία.</string>
+    <string name="cloud_apk_saved">Το APK αποθηκεύτηκε στο %1$s</string>
+    <string name="cloud_apk_export_failed">Δεν ήταν δυνατή η αποθήκευση του APK στη Λήψεις</string>
+    <string name="cloud_signing_note">Οι δημιουργίες στο cloud χρησιμοποιούν την ίδια ρύθμιση υπογραφής debug του έργου. Τα μυστικά αποθετηρίου του Orqen δεν χρησιμοποιούνται ποτέ.</string>
+    <string name="cloud_project_repository_unavailable">Το αποθετήριο για αυτό το έργο δεν έχει ρυθμιστεί</string>
+
+    <!-- Status labels -->
+    <string name="cloud_status_idle">Σε αναμονή</string>
+    <string name="cloud_status_preparing_repository">Προετοιμασία αποθετηρίου</string>
+    <string name="cloud_status_pushing_changes">Αποστολή αλλαγών</string>
+    <string name="cloud_status_waiting_for_actions">Αναμονή για GitHub Actions</string>
+    <string name="cloud_status_building_apk">Δημιουργία APK</string>
+    <string name="cloud_status_running_tests">Εκτέλεση δοκιμών</string>
+    <string name="cloud_status_downloading_apk">Λήψη APK</string>
+    <string name="cloud_status_succeeded">Επιτυχής δημιουργία</string>
+    <string name="cloud_status_failed">Αποτυχία δημιουργίας</string>
+    <string name="cloud_status_ai_fixing">Η AI διορθώνει σφάλματα δημιουργίας</string>
+    <string name="cloud_preparing_repository">Προετοιμασία του αποθετηρίου Git…</string>
+    <string name="cloud_build_succeeded">Επιτυχής δημιουργία · Το APK λήφθηκε και επαληθεύτηκε</string>
+    <string name="cloud_build_failed_title">Η δημιουργία στο cloud απέτυχε</string>
+    <string name="cloud_cancelled">Η δημιουργία στο cloud ακυρώθηκε</string>
+    <string name="cloud_interrupted">Η δημιουργία στο cloud διακόπηκε. Εκτελέστε την ξανά για να συνεχίσετε.</string>
+
+    <!-- Live status messages emitted by the build engine -->
+    <string name="cloud_msg_preparing">Προετοιμασία του αποθετηρίου Git</string>
+    <string name="cloud_msg_pushing">Αποστολή του έργου στο %1$s</string>
+    <string name="cloud_msg_waiting">Αναμονή να ξεκινήσει το GitHub Actions</string>
+    <string name="cloud_msg_no_changes">Δεν υπάρχουν αλλαγές για δημοσίευση· αναμονή για την υπάρχουσα δημιουργία</string>
+    <string name="cloud_msg_building_run">Η εκτέλεση #%1$s του GitHub Actions δημιουργεί</string>
+    <string name="cloud_msg_downloading">Λήψη και επαλήθευση του APK</string>
+    <string name="cloud_msg_succeeded">Το APK δημιουργήθηκε επιτυχώς</string>
+    <string name="cloud_msg_run_failed">Η εκτέλεση #%1$s του GitHub Actions απέτυχε</string>
+    <string name="cloud_msg_ai_fixing">Η AI διορθώνει το σφάλμα δημιουργίας (προσπάθεια %1$s)</string>
+    <string name="cloud_msg_pushing_fix">Αποστολή της διόρθωσης της AI</string>
+    <string name="cloud_msg_waiting_fix">Αναμονή για το GitHub Actions να δημιουργήσει τη διόρθωση</string>
+    <string name="cloud_msg_cancelled">Η δημιουργία στο cloud ακυρώθηκε</string>
+    <string name="cloud_msg_step">GitHub Actions: %1$s</string>
+
+    <!-- Unrecoverable failures -->
+    <string name="cloud_unrecoverable_auth">Ο έλεγχος ταυτότητας GitHub έληξε ή ανακλήθηκε. Συνδέστε ξανά το GitHub και δοκιμάστε ξανά.</string>
+    <string name="cloud_unrecoverable_permissions">Ο λογαριασμός GitHub δεν έχει άδεια δημοσίευσης ή εκτέλεσης ροών εργασιών σε αυτό το αποθετήριο.</string>
+    <string name="cloud_unrecoverable_quota">Το όριο του GitHub Actions ή το όριο ρυθμού του API εξαντλήθηκε. Δοκιμάστε ξανά αργότερα.</string>
+    <string name="cloud_unrecoverable_secrets">Η δημιουργία απαιτεί ένα μυστικό ή ρύθμιση υπογραφής που δεν είναι διαθέσιμη. Η αυτόματη επιδιόρθωση δεν μπορεί να το διορθώσει.</string>
+    <string name="cloud_unrecoverable_service">Το GitHub Actions δεν είναι προσωρινά διαθέσιμο. Δοκιμάστε ξανά αργότερα.</string>
+    <string name="cloud_unrecoverable_network">Η σύνδεση δικτύου με το GitHub απέτυχε. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.</string>
+    <string name="cloud_unrecoverable_timeout">Το GitHub Actions δεν ολοκληρώθηκε εγκαίρως.</string>
+    <string name="cloud_unrecoverable_repeated">Το ίδιο σφάλμα δημιουργίας επαναλήφθηκε, οπότε η αυτόματη επιδιόρθωση σταμάτησε για να αποφευχθεί βρόχος.</string>
+    <string name="cloud_unrecoverable_max_attempts">Η αυτόματη επιδιόρθωση σταμάτησε μετά τον μέγιστο αριθμό προσπαθειών.</string>
+    <string name="cloud_unrecoverable_not_actionable">Η αποτυχία δεν έχει θέση στον πηγαίο κώδικα που μπορεί να διορθώσει η AI.</string>
+
+    <!-- Chat result + metadata -->
+    <string name="cloud_chat_result_heading">✅ Το APK δημιουργήθηκε επιτυχώς με το GitHub Actions</string>
+    <string name="cloud_chat_result_project">Έργο: %1$s</string>
+    <string name="cloud_chat_result_build">Αριθμός δημιουργίας: #%1$d</string>
+    <string name="cloud_chat_result_commit">Commit: %1$s</string>
+    <string name="cloud_chat_result_size">Μέγεθος APK: %1$s</string>
+    <string name="cloud_chat_result_duration">Διάρκεια δημιουργίας: %1$s</string>
+    <string name="cloud_chat_result_time">Δημιουργήθηκε: %1$s</string>
+    <string name="cloud_result_title">Το APK είναι έτοιμο</string>
+    <string name="cloud_result_build_number">Δημιουργία #%1$d</string>
+    <string name="cloud_result_commit">Commit %1$s</string>
+    <string name="cloud_result_size">%1$s</string>
+    <string name="cloud_result_duration">%1$s</string>
+    <string name="cloud_result_verified">Επαληθεύτηκε με SHA-256</string>
+    <string name="cloud_result_install_hint">Εγκαταστήστε ή κατεβάστε το επαληθευμένο APK παρακάτω.</string>
+    <string name="cloud_build_logs_title">Αρχείο καταγραφής δημιουργίας GitHub Actions</string>
+    <string name="cloud_close">Κλείσιμο</string>
+
+    <!-- GitHub and Build settings category -->
+    <string name="settings_category_ai">AI &amp; Νοημοσύνη</string>
+    <string name="settings_category_providers">Πάροχοι &amp; Μοντέλα</string>
+    <string name="settings_category_development">Περιβάλλον ανάπτυξης</string>
+    <string name="settings_category_appearance">Εμφάνιση &amp; Γλώσσα</string>
+    <string name="settings_category_github">GitHub &amp; Δημιουργία</string>
+    <string name="settings_category_data">Δεδομένα &amp; Συντήρηση</string>
+    <string name="settings_providers_summary">Ενεργός πάροχος, μοντέλο και κλειδιά API</string>
+    <string name="settings_github_build_summary">Σύνδεση λογαριασμού, δημιουργίες στο cloud και αποθετήρια</string>
+    <string name="settings_github_connected_as">Συνδεδεμένος ως @%1$s</string>
+    <string name="settings_github_not_connected">Μη συνδεδεμένο</string>
+    <string name="settings_ai_configuration">Ρύθμιση AI</string>
+    <string name="settings_provider_active">Ενεργή σύνδεση</string>
+    <string name="settings_provider_model">Μοντέλο</string>
+    <string name="settings_provider_key">Ενεργό κλειδί API</string>
+    <string name="settings_provider_none">Μη ρυθμισμένο</string>
+    <string name="settings_provider_manage_hint">Η διαχείριση παρόχου, μοντέλου και κλειδιών είναι διαθέσιμη από τον χώρο εργασίας του πράκτορα.</string>
+</resources>

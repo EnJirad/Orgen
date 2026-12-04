@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GitHub Actions Build Only -->
+    <string name="cloud_build_only_title">Solo compilaciones con GitHub Actions</string>
+    <string name="cloud_build_only_desc">Compila cada APK de Android en GitHub Actions. Orqen sube el proyecto, supervisa la ejecución exacta del flujo de trabajo y descarga el APK verificado de vuelta a este dispositivo.</string>
+    <string name="cloud_build_only_enabled">Solo compilaciones con GitHub Actions está activado</string>
+    <string name="cloud_build_only_on">ACTIVADO · las compilaciones se ejecutan en GitHub Actions</string>
+    <string name="cloud_build_only_off">DESACTIVADO · las compilaciones se ejecutan en este dispositivo</string>
+    <string name="cloud_verifying_account">Verificando tu cuenta de GitHub…</string>
+    <string name="cloud_github_unverified">No se pudo verificar GitHub. Inicia sesión de nuevo y luego activa las compilaciones en la nube.</string>
+    <string name="cloud_disconnect_github">Desconectar GitHub</string>
+    <string name="cloud_refresh">Actualizar</string>
+    <string name="cloud_verify_account">Verificar cuenta</string>
+
+    <!-- Connect dialog -->
+    <string name="cloud_connect_dialog_title">Conecta GitHub para activar las compilaciones de APK en la nube</string>
+    <string name="cloud_connect_dialog_body">Orqen subirá tu proyecto a tu repositorio de GitHub, compilará el APK con GitHub Actions, supervisará la compilación y descargará automáticamente el APK terminado de vuelta a tu dispositivo.\n\nEsta función requiere autenticación de GitHub.</string>
+    <string name="cloud_connect_github">Conectar GitHub</string>
+    <string name="cloud_cancel">Cancelar</string>
+
+    <!-- Repository -->
+    <string name="cloud_repository_title">Repositorio</string>
+    <string name="cloud_repository_connected">Conectado a %1$s</string>
+    <string name="cloud_repository_none">Aún no hay repositorio. Se crea uno cuando inicias una compilación en la nube.</string>
+    <string name="cloud_repository_unreachable">No se pudo acceder al repositorio de GitHub con la cuenta actual. Vuelve a conectar GitHub o revisa el acceso al repositorio.</string>
+    <string name="cloud_repository_created">Repositorio %1$s creado</string>
+    <string name="cloud_repository_name">Nombre del repositorio</string>
+    <string name="cloud_repository_visibility">Visibilidad</string>
+    <string name="cloud_repository_private">Privado</string>
+    <string name="cloud_repository_public">Público</string>
+    <string name="cloud_repository_default_branch">Rama predeterminada: main</string>
+    <string name="cloud_repository_branch">Rama principal</string>
+    <string name="cloud_repository_last_commit">Último commit enviado</string>
+    <string name="cloud_repository_linked_badge">Vinculado desde el remoto Git de este proyecto</string>
+    <string name="cloud_repository_detecting">Comprobando a qué repositorio de GitHub está vinculado este proyecto…</string>
+    <string name="cloud_repository_not_git">Este proyecto aún no es un repositorio Git.</string>
+    <string name="cloud_repository_not_github">El remoto Git de este proyecto (%1$s) no es un repositorio de GitHub.</string>
+    <string name="cloud_repository_signin_verify">Inicia sesión en GitHub para verificar el acceso a %1$s.</string>
+    <string name="cloud_repository_no_access">Está vinculado a %1$s, pero la cuenta de GitHub conectada no puede hacer push en él. Inicia sesión con una cuenta que tenga acceso de escritura.</string>
+    <string name="cloud_repository_remote_mismatch">El remoto Git ahora apunta a %1$s en lugar de %2$s, así que Orqen cambió al repositorio remoto.</string>
+    <string name="cloud_repository_push">Enviar a GitHub</string>
+    <string name="cloud_repository_pushing">Enviando a %1$s…</string>
+    <string name="cloud_repository_pushed">Enviado a %1$s</string>
+    <string name="cloud_repository_push_failed">Error al enviar: %1$s</string>
+    <string name="cloud_repository_push_busy">Espera a que termine la tarea actual antes de enviar</string>
+    <string name="cloud_repository_push_nothing">No hay nada que enviar; el repositorio ya está actualizado.</string>
+    <string name="cloud_repository_open">Abrir en GitHub</string>
+    <string name="cloud_repository_create_title">Crear un repositorio de GitHub</string>
+    <string name="cloud_repository_create_body">Se requiere un repositorio de GitHub para compilar en la nube. Orqen lo crea con tu cuenta autenticada, establece main como rama principal, instala el flujo de trabajo de compilación de Android, hace commit del proyecto y lo envía a main.</string>
+    <string name="cloud_create_repository">Crear repositorio</string>
+    <string name="cloud_creating_repository">Creando repositorio…</string>
+    <string name="cloud_repository_create_failed">Error al crear el repositorio: %1$s</string>
+    <string name="cloud_repository_exists">Ya existe un repositorio con ese nombre. Elige otro nombre.</string>
+
+    <!-- Build method and actions -->
+    <string name="cloud_build_method">Método de compilación</string>
+    <string name="cloud_build_method_actions">GitHub Actions (nube)</string>
+    <string name="cloud_build_method_local">Este dispositivo (Gradle local)</string>
+    <string name="cloud_build_method_hint">Las compilaciones en la nube nunca ejecutan Gradle en este dispositivo.</string>
+    <string name="cloud_start_build">Compilar APK en GitHub Actions</string>
+    <string name="cloud_build_running">Compilando en GitHub Actions…</string>
+    <string name="cloud_build_already_running">Ya hay una compilación en la nube en curso</string>
+    <string name="cloud_wait_for_agent">Espera a que termine la IA antes de compilar</string>
+    <string name="cloud_not_an_android_project">Este proyecto no es un proyecto de Android</string>
+    <string name="cloud_cancel_build">Cancelar compilación</string>
+    <string name="cloud_open_run">Abrir ejecución de GitHub Actions</string>
+    <string name="cloud_view_logs">Ver registros de compilación</string>
+    <string name="cloud_install_apk">Instalar APK</string>
+    <string name="cloud_download_apk">Descargar APK</string>
+    <string name="cloud_ai_fixing">La IA está corrigiendo el error de compilación…</string>
+    <string name="cloud_apk_missing">El APK compilado en la nube ya no está disponible en este dispositivo. Vuelve a ejecutar la compilación.</string>
+    <string name="cloud_apk_saved">APK guardado en %1$s</string>
+    <string name="cloud_apk_export_failed">No se pudo guardar el APK en Descargas</string>
+    <string name="cloud_signing_note">Las compilaciones en la nube usan la configuración de firma de depuración del propio proyecto. Nunca se usan los secretos del repositorio de Orqen.</string>
+    <string name="cloud_project_repository_unavailable">El repositorio de este proyecto no está configurado</string>
+
+    <!-- Status labels -->
+    <string name="cloud_status_idle">Inactivo</string>
+    <string name="cloud_status_preparing_repository">Preparando repositorio</string>
+    <string name="cloud_status_pushing_changes">Enviando cambios</string>
+    <string name="cloud_status_waiting_for_actions">Esperando a GitHub Actions</string>
+    <string name="cloud_status_building_apk">Compilando APK</string>
+    <string name="cloud_status_running_tests">Ejecutando pruebas</string>
+    <string name="cloud_status_downloading_apk">Descargando APK</string>
+    <string name="cloud_status_succeeded">Compilación correcta</string>
+    <string name="cloud_status_failed">Compilación fallida</string>
+    <string name="cloud_status_ai_fixing">La IA corrige los errores de compilación</string>
+    <string name="cloud_preparing_repository">Preparando el repositorio Git…</string>
+    <string name="cloud_build_succeeded">Compilación correcta · APK descargado y verificado</string>
+    <string name="cloud_build_failed_title">La compilación en la nube falló</string>
+    <string name="cloud_cancelled">Compilación en la nube cancelada</string>
+    <string name="cloud_interrupted">La compilación en la nube se interrumpió. Vuelve a ejecutarla para continuar.</string>
+
+    <!-- Live status messages emitted by the build engine -->
+    <string name="cloud_msg_preparing">Preparando el repositorio Git</string>
+    <string name="cloud_msg_pushing">Enviando el proyecto a %1$s</string>
+    <string name="cloud_msg_waiting">Esperando a que GitHub Actions se inicie</string>
+    <string name="cloud_msg_no_changes">No hay cambios que publicar; esperando la compilación existente</string>
+    <string name="cloud_msg_building_run">La ejecución #%1$s de GitHub Actions está compilando</string>
+    <string name="cloud_msg_downloading">Descargando y verificando el APK</string>
+    <string name="cloud_msg_succeeded">APK compilado correctamente</string>
+    <string name="cloud_msg_run_failed">La ejecución #%1$s de GitHub Actions falló</string>
+    <string name="cloud_msg_ai_fixing">La IA está corrigiendo el error de compilación (intento %1$s)</string>
+    <string name="cloud_msg_pushing_fix">Enviando la corrección de la IA</string>
+    <string name="cloud_msg_waiting_fix">Esperando a que GitHub Actions compile la corrección</string>
+    <string name="cloud_msg_cancelled">Compilación en la nube cancelada</string>
+    <string name="cloud_msg_step">GitHub Actions: %1$s</string>
+
+    <!-- Unrecoverable failures -->
+    <string name="cloud_unrecoverable_auth">La autenticación de GitHub caducó o fue revocada. Vuelve a conectar GitHub e inténtalo de nuevo.</string>
+    <string name="cloud_unrecoverable_permissions">La cuenta de GitHub no tiene permiso para publicar o ejecutar flujos de trabajo en este repositorio.</string>
+    <string name="cloud_unrecoverable_quota">Se agotó la cuota de GitHub Actions o el límite de peticiones de la API. Inténtalo más tarde.</string>
+    <string name="cloud_unrecoverable_secrets">La compilación necesita un secreto o una configuración de firma que no está disponible. La reparación automática no puede solucionarlo.</string>
+    <string name="cloud_unrecoverable_service">GitHub Actions no está disponible temporalmente. Inténtalo más tarde.</string>
+    <string name="cloud_unrecoverable_network">Falló la conexión de red con GitHub. Comprueba tu conexión e inténtalo de nuevo.</string>
+    <string name="cloud_unrecoverable_timeout">GitHub Actions no terminó a tiempo.</string>
+    <string name="cloud_unrecoverable_repeated">Se repitió el mismo error de compilación, así que la reparación automática se detuvo para evitar un bucle.</string>
+    <string name="cloud_unrecoverable_max_attempts">La reparación automática se detuvo tras el número máximo de intentos.</string>
+    <string name="cloud_unrecoverable_not_actionable">El fallo no tiene una ubicación en el código que la IA pueda reparar.</string>
+
+    <!-- Chat result + metadata -->
+    <string name="cloud_chat_result_heading">✅ APK compilado correctamente con GitHub Actions</string>
+    <string name="cloud_chat_result_project">Proyecto: %1$s</string>
+    <string name="cloud_chat_result_build">Número de compilación: #%1$d</string>
+    <string name="cloud_chat_result_commit">Commit: %1$s</string>
+    <string name="cloud_chat_result_size">Tamaño del APK: %1$s</string>
+    <string name="cloud_chat_result_duration">Duración de la compilación: %1$s</string>
+    <string name="cloud_chat_result_time">Compilado: %1$s</string>
+    <string name="cloud_result_title">APK listo</string>
+    <string name="cloud_result_build_number">Compilación #%1$d</string>
+    <string name="cloud_result_commit">Commit %1$s</string>
+    <string name="cloud_result_size">%1$s</string>
+    <string name="cloud_result_duration">%1$s</string>
+    <string name="cloud_result_verified">SHA-256 verificado</string>
+    <string name="cloud_result_install_hint">Instala o descarga abajo el APK verificado.</string>
+    <string name="cloud_build_logs_title">Registro de compilación de GitHub Actions</string>
+    <string name="cloud_close">Cerrar</string>
+
+    <!-- GitHub and Build settings category -->
+    <string name="settings_category_ai">IA e inteligencia</string>
+    <string name="settings_category_providers">Proveedores y modelos</string>
+    <string name="settings_category_development">Entorno de desarrollo</string>
+    <string name="settings_category_appearance">Apariencia e idioma</string>
+    <string name="settings_category_github">GitHub y compilación</string>
+    <string name="settings_category_data">Datos y mantenimiento</string>
+    <string name="settings_providers_summary">Proveedor, modelo y claves API activos</string>
+    <string name="settings_github_build_summary">Conexión de la cuenta, compilaciones en la nube y repositorios</string>
+    <string name="settings_github_connected_as">Conectado como @%1$s</string>
+    <string name="settings_github_not_connected">No conectado</string>
+    <string name="settings_ai_configuration">Configuración de IA</string>
+    <string name="settings_provider_active">Conexión activa</string>
+    <string name="settings_provider_model">Modelo</string>
+    <string name="settings_provider_key">Clave API activa</string>
+    <string name="settings_provider_none">No configurado</string>
+    <string name="settings_provider_manage_hint">La gestión del proveedor, el modelo y la clave está disponible desde el espacio de trabajo del agente.</string>
+</resources>

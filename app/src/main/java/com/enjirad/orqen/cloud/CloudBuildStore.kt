@@ -111,6 +111,10 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
             status = runCatching { CloudBuildStatus.valueOf(json.optString("status")) }
                 .getOrDefault(CloudBuildStatus.IDLE),
             message = json.optString("message").takeIf(String::isNotBlank),
+            messageKey = CloudMessageKey.fromName(json.optString("messageKey").takeIf(String::isNotBlank)),
+            messageArgs = json.optJSONArray("messageArgs")?.let { array ->
+                (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf(String::isNotBlank) }
+            }.orEmpty(),
             repositoryFullName = json.optString("repositoryFullName").takeIf(String::isNotBlank),
             runId = json.optLong("runId", 0L).takeIf { it > 0L },
             workflowId = json.optLong("workflowId", 0L).takeIf { it > 0L },
@@ -163,6 +167,8 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         put("chatId", chatId.orEmpty())
         put("status", status.name)
         put("message", message.orEmpty())
+        put("messageKey", messageKey?.name.orEmpty())
+        put("messageArgs", JSONArray().apply { messageArgs.forEach(::put) })
         put("repositoryFullName", repositoryFullName.orEmpty())
         put("runId", runId ?: 0L)
         put("workflowId", workflowId ?: 0L)

@@ -66,7 +66,7 @@ class ManagedMcpServersTest {
             importMcpServers("""{"remote":{"url":"http://example.invalid/mcp"}}""", agents)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            importMcpServers("""{"mobile_harness_rea":{"command":"node"}}""", agents)
+            importMcpServers("""{"orqen_rea":{"command":"node"}}""", agents)
         }
     }
 }

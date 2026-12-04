@@ -65,6 +65,9 @@ data class CloudBuildRecord(
     val chatId: String? = null,
     val status: CloudBuildStatus = CloudBuildStatus.IDLE,
     val message: String? = null,
+    /** Language-independent identity of [message]; null for legacy or free-form messages. */
+    val messageKey: CloudMessageKey? = null,
+    val messageArgs: List<String> = emptyList(),
     val repositoryFullName: String? = null,
     val runId: Long? = null,
     val workflowId: Long? = null,
@@ -112,6 +115,8 @@ data class GitHubRepositoryInfo(
     val defaultBranch: String,
     val private: Boolean,
     val ownerLogin: String,
+    /** True when the authenticated account may push (GitHub `permissions.push`). */
+    val canPush: Boolean = false,
 )
 
 data class GitHubWorkflowRun(
@@ -165,6 +170,8 @@ data class CloudBuildProgress(
     val projectId: String,
     val status: CloudBuildStatus,
     val message: String? = null,
+    val messageKey: CloudMessageKey? = null,
+    val messageArgs: List<String> = emptyList(),
     val runId: Long? = null,
     val headSha: String? = null,
     val runNumber: Int? = null,

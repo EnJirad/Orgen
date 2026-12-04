@@ -123,6 +123,7 @@ class CloudBuildEngine(
         record = record.copy(
             status = CloudBuildStatus.PREPARING_REPOSITORY,
             message = "Preparing the Git repository",
+            messageKey = CloudMessageKey.PREPARING_REPOSITORY,
             repositoryFullName = repository.fullName,
             startedAtMillis = startedAt,
             finishedAtMillis = null,
@@ -147,6 +148,8 @@ class CloudBuildEngine(
             record = record.copy(
                 status = CloudBuildStatus.PUSHING_CHANGES,
                 message = "Pushing the project to ${repository.fullName}",
+                messageKey = CloudMessageKey.PUSHING_TO_REPOSITORY,
+                messageArgs = listOf(repository.fullName),
                 updatedAtMillis = clock(),
             ).also(::publishRecord)
 
@@ -157,6 +160,7 @@ class CloudBuildEngine(
             record = record.copy(
                 status = CloudBuildStatus.WAITING_FOR_ACTIONS,
                 message = if (pushed) "Waiting for GitHub Actions to start" else "No changes to publish; waiting for the existing build",
+                messageKey = if (pushed) CloudMessageKey.WAITING_FOR_ACTIONS else CloudMessageKey.NO_CHANGES_TO_PUBLISH,
                 headSha = sha,
                 updatedAtMillis = clock(),
             ).also(::publishRecord)
@@ -179,6 +183,8 @@ class CloudBuildEngine(
                 record = record.copy(
                     status = CloudBuildStatus.BUILDING_APK,
                     message = "GitHub Actions run #${run.runNumber} is building",
+                    messageKey = CloudMessageKey.BUILDING_RUN,
+                    messageArgs = listOf(run.runNumber.toString()),
                     runId = run.id,
                     workflowId = if (run.workflowId > 0L) run.workflowId else workflowId,
                     runNumber = run.runNumber,
@@ -186,7 +192,22 @@ class CloudBuildEngine(
                     headSha = sha,
                     updatedAtMillis = clock(),
                 ).also(::publishRecord)
-                onProgress(CloudBuildProgress(projectId, CloudBuildStatus.BUILDING_APK, record.message, run.id, sha, run.runNumber, run.htmlUrl, attempt, record.logTail, record))
+                onProgress(
+                    CloudBuildProgress(
+                        projectId = projectId,
+                        status = CloudBuildStatus.BUILDING_APK,
+                        message = record.message,
+                        messageKey = record.messageKey,
+                        messageArgs = record.messageArgs,
+                        runId = run.id,
+                        headSha = sha,
+                        runNumber = run.runNumber,
+                        runHtmlUrl = run.htmlUrl,
+                        attempt = attempt,
+                        logTail = record.logTail,
+                        record = record,
+                    ),
+                )
 
                 val completed = awaitCompletion(token, repositoryState, run, projectId)
                     ?: return fail(
@@ -199,6 +220,7 @@ class CloudBuildEngine(
                     record = record.copy(
                         status = CloudBuildStatus.DOWNLOADING_APK,
                         message = "Downloading and verifying the APK",
+                        messageKey = CloudMessageKey.DOWNLOADING_APK,
                         finishedAtMillis = clock(),
                         updatedAtMillis = clock(),
                     ).also(::publishRecord)
@@ -211,6 +233,7 @@ class CloudBuildEngine(
                     record = record.copy(
                         status = CloudBuildStatus.SUCCEEDED,
                         message = "APK built successfully",
+                        messageKey = CloudMessageKey.SUCCEEDED,
                         runId = completed.id,
                         runNumber = completed.runNumber,
                         runHtmlUrl = completed.htmlUrl,
@@ -238,6 +261,8 @@ class CloudBuildEngine(
                 record = record.copy(
                     status = CloudBuildStatus.FAILED,
                     message = "GitHub Actions run #${completed.runNumber} failed",
+                    messageKey = CloudMessageKey.RUN_FAILED,
+                    messageArgs = listOf(completed.runNumber.toString()),
                     lastError = BuildLogParser.excerpt(failureLog, 4_000),
                     logTail = BuildLogParser.excerpt(failureLog, 12_000),
                     logFile = logFile?.absolutePath,
@@ -285,6 +310,8 @@ class CloudBuildEngine(
                 record = record.copy(
                     status = CloudBuildStatus.AI_FIXING,
                     message = "AI is fixing the build error (attempt $attempt)",
+                    messageKey = CloudMessageKey.AI_FIXING,
+                    messageArgs = listOf(attempt.toString()),
                     attempt = attempt,
                     repairAttempts = record.repairAttempts + BuildRepairAttempt(
                         attempt = attempt,
@@ -295,7 +322,22 @@ class CloudBuildEngine(
                     ),
                     updatedAtMillis = clock(),
                 ).also(::publishRecord)
-                onProgress(CloudBuildProgress(projectId, CloudBuildStatus.AI_FIXING, record.message, completed.id, completed.headSha, completed.runNumber, completed.htmlUrl, attempt, record.logTail, record))
+                onProgress(
+                    CloudBuildProgress(
+                        projectId = projectId,
+                        status = CloudBuildStatus.AI_FIXING,
+                        message = record.message,
+                        messageKey = record.messageKey,
+                        messageArgs = record.messageArgs,
+                        runId = completed.id,
+                        headSha = completed.headSha,
+                        runNumber = completed.runNumber,
+                        runHtmlUrl = completed.htmlUrl,
+                        attempt = attempt,
+                        logTail = record.logTail,
+                        record = record,
+                    ),
+                )
 
                 val fixed = try {
                     fixer(diagnostics, prompt, attempt)
@@ -310,6 +352,7 @@ class CloudBuildEngine(
                 record = record.copy(
                     status = CloudBuildStatus.PUSHING_CHANGES,
                     message = "Pushing the AI fix",
+                    messageKey = CloudMessageKey.PUSHING_FIX,
                     updatedAtMillis = clock(),
                 ).also(::publishRecord)
                 val fixMessage = "fix(android): repair GitHub Actions build failure\n\n" +
@@ -337,6 +380,7 @@ class CloudBuildEngine(
                 record = record.copy(
                     status = CloudBuildStatus.WAITING_FOR_ACTIONS,
                     message = "Waiting for GitHub Actions to build the fix",
+                    messageKey = CloudMessageKey.WAITING_FOR_FIX,
                     headSha = sha,
                     updatedAtMillis = clock(),
                 ).also(::publishRecord)
@@ -346,6 +390,7 @@ class CloudBuildEngine(
                 record.copy(
                     status = CloudBuildStatus.FAILED,
                     message = "Cloud build cancelled",
+                    messageKey = CloudMessageKey.CANCELLED,
                     finishedAtMillis = clock(),
                     updatedAtMillis = clock(),
                 ),
@@ -424,6 +469,8 @@ class CloudBuildEngine(
                     projectId = projectId,
                     status = stage,
                     message = runningStep?.name?.let { "GitHub Actions: $it" },
+                    messageKey = runningStep?.name?.let { CloudMessageKey.STEP },
+                    messageArgs = listOfNotNull(runningStep?.name),
                     runId = current.id,
                     headSha = current.headSha,
                     runNumber = current.runNumber,
@@ -546,6 +593,8 @@ class CloudBuildEngine(
                 projectId = record.projectId,
                 status = record.status,
                 message = record.message,
+                messageKey = record.messageKey,
+                messageArgs = record.messageArgs,
                 runId = record.runId,
                 headSha = record.headSha,
                 runNumber = record.runNumber,

@@ -10,7 +10,7 @@ import org.junit.Test
 class MemoryBoundsTest {
     @Test
     fun headReaderStopsAtByteLimit() {
-        val directory = Files.createTempDirectory("mh-head-test").toFile()
+        val directory = Files.createTempDirectory("orqen-head-test").toFile()
         try {
             val file = directory.resolve("large.txt")
             file.writeText("0123456789")
@@ -23,7 +23,7 @@ class MemoryBoundsTest {
 
     @Test
     fun tailReaderNeverLoadsEarlierOutput() {
-        val directory = Files.createTempDirectory("mh-tail-test").toFile()
+        val directory = Files.createTempDirectory("orqen-tail-test").toFile()
         try {
             val file = directory.resolve("output.log")
             file.writeText("earlier-output\nlatest-output")
@@ -52,7 +52,7 @@ class MemoryBoundsTest {
 
     @Test
     fun generatedDirectoriesAreExcludedFromSnapshots() {
-        val directory = Files.createTempDirectory("mh-snapshot-test").toFile()
+        val directory = Files.createTempDirectory("orqen-snapshot-test").toFile()
         try {
             val workspace = directory.resolve("workspaces/project").apply { mkdirs() }
             workspace.resolve("src/Main.kt").apply { parentFile?.mkdirs(); writeText("fun main() = Unit") }
@@ -70,7 +70,7 @@ class MemoryBoundsTest {
 
     @Test
     fun largeChangedFileGetsSafePreviewWithoutReadingItsContents() {
-        val directory = Files.createTempDirectory("mh-diff-test").toFile()
+        val directory = Files.createTempDirectory("orqen-diff-test").toFile()
         try {
             val checkpoints = WorkspaceCheckpoints(directory)
             val workspace = checkpoints.ensureWorkspace("project")

@@ -8,7 +8,7 @@ object AndroidProjectTemplateGenerator {
     fun packageName(name: String): String {
         val raw = projectSlug(name).replace('-', '_').take(40).ifBlank { "app" }
         val suffix = if (raw.first().isLetter()) raw else "app_$raw"
-        return "com.pocketdev.$suffix"
+        return "dev.orqen.$suffix"
     }
 
     fun generate(destination: File, appName: String, template: AndroidTemplate) {
@@ -98,7 +98,7 @@ object AndroidProjectTemplateGenerator {
             **/build/
             *.iml
         """)
-        write(root, ".pocketdev/android-project.json", """{"schemaVersion":1,"template":"${template.name}","packageName":"$namespace"}""")
+        write(root, ".orqen/android-project.json", """{"schemaVersion":1,"template":"${template.name}","packageName":"$namespace"}""")
         write(root, "app/src/main/res/values/strings.xml", """
             <resources><string name="app_name">${xmlEscape(appName)}</string></resources>
         """)

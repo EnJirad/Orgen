@@ -9,7 +9,7 @@ import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal const val BUILT_IN_REA_SERVER = "mobile_harness_rea"
+internal const val BUILT_IN_REA_SERVER = "orqen_rea"
 
 internal data class ManagedMcpServer(
     val name: String,
@@ -94,7 +94,7 @@ internal class ManagedMcpServers(context: Context) {
     private val vault = ApiKeyVault(context)
 
     fun list(): List<ManagedMcpServer> = synchronized(lock) {
-        val encrypted = vault.get(vaultId)
+        val encrypted = vault.get(vaultId) ?: adoptLegacyVault()
         check(encrypted != null || vault.list(vaultId).isEmpty()) { "The encrypted MCP configuration could not be opened." }
         val saved = encrypted?.let { decodeMcpServers(String(Base64.getDecoder().decode(it), Charsets.UTF_8)) }.orEmpty()
         val legacy = preferences.mcpServersJson
@@ -103,6 +103,16 @@ internal class ManagedMcpServers(context: Context) {
         persist(combined)
         preferences.mcpServersJson = ""
         combined
+    }
+
+    /**
+     * Earlier builds stored the registry under the previous application's vault id.
+     * Copy it forward once so upgrading users keep their MCP servers untouched.
+     */
+    private fun adoptLegacyVault(): String? {
+        val encrypted = vault.get(legacyVaultId) ?: return null
+        vault.put(vaultId, encrypted)
+        return encrypted
     }
 
     fun put(servers: List<ManagedMcpServer>, replacing: String? = null) = synchronized(lock) {
@@ -129,7 +139,8 @@ internal class ManagedMcpServers(context: Context) {
 
     companion object {
         private val lock = Any()
-        private const val vaultId = "mobile-harness-mcp-registry"
+        private const val vaultId = "orqen-mcp-registry"
+        private const val legacyVaultId = "mobile-harness-mcp-registry"
     }
 }
 
@@ -195,7 +206,7 @@ internal fun nativeMcpConfig(kind: AgentKind, config: JSONObject): JSONObject? {
 
 internal fun deepSeekMcpOverlay(servers: Map<String, JSONObject>): String {
     val entries = servers.map { (name, config) ->
-        JSONObject().put("id", "mh-mcp-$name").put("name", "@deepseek-ai/dsh-mcp-client")
+        JSONObject().put("id", "orqen-mcp-$name").put("name", "@deepseek-ai/dsh-mcp-client")
             .put("config", JSONObject(config.toString()).put("serverName", name))
     }
     return JSONArray().put(JSONObject().put("insert", JSONArray(entries))).toString(2)

@@ -160,7 +160,7 @@
     <string name="runtime_setup_install_btn">Εγκατάσταση Orqen</string>
 
     <!-- Setup and Runtime Installation Screens -->
-    <string name="setup_mobile_harness">Ρύθμιση Orqen</string>
+    <string name="setup_orqen">Ρύθμιση Orqen</string>
     <string name="setup_local_badge">Τοπική εγκατάσταση</string>
     <string name="setup_build_workspace">Δημιουργήστε τον χώρο εργασίας σας</string>
     <string name="setup_installation_progress">Πρόοδος εγκατάστασης</string>

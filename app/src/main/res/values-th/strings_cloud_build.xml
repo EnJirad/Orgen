@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GitHub Actions Build Only -->
+    <string name="cloud_build_only_title">สร้างด้วย GitHub Actions เท่านั้น</string>
+    <string name="cloud_build_only_desc">สร้าง APK ของแอนดรอยด์ทุกไฟล์บน GitHub Actions โดย Orqen จะอัปโหลดโปรเจกต์ ติดตามการทำงานของเวิร์กโฟลว์ครั้งนั้นอย่างแม่นยำ แล้วดาวน์โหลด APK ที่ตรวจสอบแล้วกลับมายังอุปกรณ์นี้</string>
+    <string name="cloud_build_only_enabled">เปิดใช้การสร้างด้วย GitHub Actions เท่านั้นแล้ว</string>
+    <string name="cloud_build_only_on">เปิด · การสร้างทำงานบน GitHub Actions</string>
+    <string name="cloud_build_only_off">ปิด · การสร้างทำงานบนอุปกรณ์นี้</string>
+    <string name="cloud_verifying_account">กำลังตรวจสอบบัญชี GitHub ของคุณ…</string>
+    <string name="cloud_github_unverified">ไม่สามารถตรวจสอบ GitHub ได้ โปรดลงชื่อเข้าใช้อีกครั้งแล้วเปิดใช้การสร้างบนคลาวด์</string>
+    <string name="cloud_disconnect_github">ยกเลิกการเชื่อมต่อ GitHub</string>
+    <string name="cloud_refresh">รีเฟรช</string>
+    <string name="cloud_verify_account">ตรวจสอบบัญชี</string>
+
+    <!-- Connect dialog -->
+    <string name="cloud_connect_dialog_title">เชื่อมต่อ GitHub เพื่อเปิดใช้การสร้าง APK บนคลาวด์</string>
+    <string name="cloud_connect_dialog_body">Orqen จะอัปโหลดโปรเจกต์ของคุณไปยังรีโป GitHub สร้าง APK ด้วย GitHub Actions ติดตามการสร้าง และดาวน์โหลด APK ที่เสร็จสมบูรณ์กลับมาที่อุปกรณ์ของคุณโดยอัตโนมัติ\n\nฟีเจอร์นี้ต้องยืนยันตัวตนกับ GitHub</string>
+    <string name="cloud_connect_github">เชื่อมต่อ GitHub</string>
+    <string name="cloud_cancel">ยกเลิก</string>
+
+    <!-- Repository -->
+    <string name="cloud_repository_title">รีโป</string>
+    <string name="cloud_repository_connected">เชื่อมต่อกับ %1$s แล้ว</string>
+    <string name="cloud_repository_none">ยังไม่มีรีโป ระบบจะสร้างให้เมื่อคุณเริ่มสร้างบนคลาวด์</string>
+    <string name="cloud_repository_unreachable">ไม่สามารถเข้าถึงรีโป GitHub ได้ด้วยบัญชีปัจจุบัน โปรดเชื่อมต่อ GitHub ใหม่หรือตรวจสอบสิทธิ์การเข้าถึงรีโป</string>
+    <string name="cloud_repository_created">สร้างรีโป %1$s แล้ว</string>
+    <string name="cloud_repository_name">ชื่อรีโป</string>
+    <string name="cloud_repository_visibility">การมองเห็น</string>
+    <string name="cloud_repository_private">ส่วนตัว</string>
+    <string name="cloud_repository_public">สาธารณะ</string>
+    <string name="cloud_repository_default_branch">สาขาเริ่มต้น: main</string>
+    <string name="cloud_repository_branch">สาขาหลัก</string>
+    <string name="cloud_repository_last_commit">คอมมิตที่พุชล่าสุด</string>
+    <string name="cloud_repository_linked_badge">เชื่อมโยงจาก Git remote ของโปรเจกต์นี้</string>
+    <string name="cloud_repository_detecting">กำลังตรวจสอบว่าโปรเจกต์นี้เชื่อมโยงกับรีโป GitHub ใด…</string>
+    <string name="cloud_repository_not_git">โปรเจกต์นี้ยังไม่ใช่รีโป Git</string>
+    <string name="cloud_repository_not_github">Git remote ของโปรเจกต์นี้ (%1$s) ไม่ใช่รีโป GitHub</string>
+    <string name="cloud_repository_signin_verify">ลงชื่อเข้าใช้ GitHub เพื่อยืนยันสิทธิ์เข้าถึง %1$s</string>
+    <string name="cloud_repository_no_access">เชื่อมโยงกับ %1$s แต่บัญชี GitHub ที่เชื่อมต่อไม่สามารถพุชได้ โปรดลงชื่อเข้าใช้ด้วยบัญชีที่มีสิทธิ์เขียน</string>
+    <string name="cloud_repository_remote_mismatch">ตอนนี้ Git remote ชี้ไปที่ %1$s แทน %2$s Orqen จึงสลับไปยังรีโปตาม remote แล้ว</string>
+    <string name="cloud_repository_push">พุชไปยัง GitHub</string>
+    <string name="cloud_repository_pushing">กำลังพุชไปยัง %1$s…</string>
+    <string name="cloud_repository_pushed">พุชไปยัง %1$s แล้ว</string>
+    <string name="cloud_repository_push_failed">พุชไม่สำเร็จ: %1$s</string>
+    <string name="cloud_repository_push_busy">โปรดรอให้งานปัจจุบันเสร็จก่อนพุช</string>
+    <string name="cloud_repository_push_nothing">ไม่มีสิ่งใดต้องพุช รีโปอัปเดตอยู่แล้ว</string>
+    <string name="cloud_repository_open">เปิดบน GitHub</string>
+    <string name="cloud_repository_create_title">สร้างรีโป GitHub</string>
+    <string name="cloud_repository_create_body">ต้องมีรีโป GitHub สำหรับการสร้างบนคลาวด์ Orqen จะสร้างรีโปด้วยบัญชีที่ยืนยันตัวตนแล้ว ตั้ง main เป็นสาขาหลัก ติดตั้งเวิร์กโฟลว์การสร้างแอนดรอยด์ คอมมิตโปรเจกต์ แล้วพุชไปยัง main</string>
+    <string name="cloud_create_repository">สร้างรีโป</string>
+    <string name="cloud_creating_repository">กำลังสร้างรีโป…</string>
+    <string name="cloud_repository_create_failed">สร้างรีโปไม่สำเร็จ: %1$s</string>
+    <string name="cloud_repository_exists">มีรีโปชื่อนี้อยู่แล้ว โปรดเลือกชื่ออื่น</string>
+
+    <!-- Build method and actions -->
+    <string name="cloud_build_method">วิธีการสร้าง</string>
+    <string name="cloud_build_method_actions">GitHub Actions (คลาวด์)</string>
+    <string name="cloud_build_method_local">อุปกรณ์นี้ (Gradle ในเครื่อง)</string>
+    <string name="cloud_build_method_hint">การสร้างบนคลาวด์จะไม่รัน Gradle บนอุปกรณ์นี้เลย</string>
+    <string name="cloud_start_build">สร้าง APK บน GitHub Actions</string>
+    <string name="cloud_build_running">กำลังสร้างบน GitHub Actions…</string>
+    <string name="cloud_build_already_running">มีการสร้างบนคลาวด์กำลังทำงานอยู่แล้ว</string>
+    <string name="cloud_wait_for_agent">โปรดรอให้ AI ทำงานเสร็จก่อนสร้าง</string>
+    <string name="cloud_not_an_android_project">โปรเจกต์นี้ไม่ใช่โปรเจกต์แอนดรอยด์</string>
+    <string name="cloud_cancel_build">ยกเลิกการสร้าง</string>
+    <string name="cloud_open_run">เปิดการทำงานบน GitHub Actions</string>
+    <string name="cloud_view_logs">ดูบันทึกการสร้าง</string>
+    <string name="cloud_install_apk">ติดตั้ง APK</string>
+    <string name="cloud_download_apk">ดาวน์โหลด APK</string>
+    <string name="cloud_ai_fixing">AI กำลังแก้ไขข้อผิดพลาดในการสร้าง…</string>
+    <string name="cloud_apk_missing">APK ที่สร้างบนคลาวด์ไม่มีอยู่ในอุปกรณ์นี้อีกแล้ว โปรดสร้างอีกครั้ง</string>
+    <string name="cloud_apk_saved">บันทึก APK ไว้ที่ %1$s</string>
+    <string name="cloud_apk_export_failed">ไม่สามารถบันทึก APK ไปยัง Downloads ได้</string>
+    <string name="cloud_signing_note">การสร้างบนคลาวด์ใช้การตั้งค่าลงนามดีบักของโปรเจกต์เอง ไม่มีการใช้ความลับของรีโป Orqen</string>
+    <string name="cloud_project_repository_unavailable">ยังไม่ได้กำหนดค่ารีโปสำหรับโปรเจกต์นี้</string>
+
+    <!-- Status labels -->
+    <string name="cloud_status_idle">ว่าง</string>
+    <string name="cloud_status_preparing_repository">กำลังเตรียมรีโป</string>
+    <string name="cloud_status_pushing_changes">กำลังพุชการเปลี่ยนแปลง</string>
+    <string name="cloud_status_waiting_for_actions">กำลังรอ GitHub Actions</string>
+    <string name="cloud_status_building_apk">กำลังสร้าง APK</string>
+    <string name="cloud_status_running_tests">กำลังรันเทสต์</string>
+    <string name="cloud_status_downloading_apk">กำลังดาวน์โหลด APK</string>
+    <string name="cloud_status_succeeded">สร้างสำเร็จ</string>
+    <string name="cloud_status_failed">สร้างไม่สำเร็จ</string>
+    <string name="cloud_status_ai_fixing">AI กำลังแก้ไขข้อผิดพลาดในการสร้าง</string>
+    <string name="cloud_preparing_repository">กำลังเตรียมรีโป Git…</string>
+    <string name="cloud_build_succeeded">สร้างสำเร็จ · ดาวน์โหลดและตรวจสอบ APK แล้ว</string>
+    <string name="cloud_build_failed_title">การสร้างบนคลาวด์ไม่สำเร็จ</string>
+    <string name="cloud_cancelled">ยกเลิกการสร้างบนคลาวด์แล้ว</string>
+    <string name="cloud_interrupted">การสร้างบนคลาวด์ถูกขัดจังหวะ โปรดรันอีกครั้งเพื่อดำเนินการต่อ</string>
+
+    <!-- Live status messages emitted by the build engine -->
+    <string name="cloud_msg_preparing">กำลังเตรียมรีโป Git</string>
+    <string name="cloud_msg_pushing">กำลังพุชโปรเจกต์ไปยัง %1$s</string>
+    <string name="cloud_msg_waiting">กำลังรอให้ GitHub Actions เริ่มทำงาน</string>
+    <string name="cloud_msg_no_changes">ไม่มีการเปลี่ยนแปลงที่ต้องเผยแพร่ กำลังรอการสร้างที่มีอยู่</string>
+    <string name="cloud_msg_building_run">การทำงานของ GitHub Actions ครั้งที่ #%1$s กำลังสร้าง</string>
+    <string name="cloud_msg_downloading">กำลังดาวน์โหลดและตรวจสอบ APK</string>
+    <string name="cloud_msg_succeeded">สร้าง APK สำเร็จ</string>
+    <string name="cloud_msg_run_failed">การทำงานของ GitHub Actions ครั้งที่ #%1$s ล้มเหลว</string>
+    <string name="cloud_msg_ai_fixing">AI กำลังแก้ไขข้อผิดพลาดในการสร้าง (ครั้งที่ %1$s)</string>
+    <string name="cloud_msg_pushing_fix">กำลังพุชการแก้ไขของ AI</string>
+    <string name="cloud_msg_waiting_fix">กำลังรอ GitHub Actions สร้างการแก้ไข</string>
+    <string name="cloud_msg_cancelled">ยกเลิกการสร้างบนคลาวด์แล้ว</string>
+    <string name="cloud_msg_step">GitHub Actions: %1$s</string>
+
+    <!-- Unrecoverable failures -->
+    <string name="cloud_unrecoverable_auth">การยืนยันตัวตน GitHub หมดอายุหรือถูกเพิกถอน โปรดเชื่อมต่อ GitHub ใหม่แล้วลองอีกครั้ง</string>
+    <string name="cloud_unrecoverable_permissions">บัญชี GitHub ไม่มีสิทธิ์เผยแพร่หรือรันเวิร์กโฟลว์ในรีโปนี้</string>
+    <string name="cloud_unrecoverable_quota">โควตาของ GitHub Actions หรือขีดจำกัดอัตราของ API หมดแล้ว โปรดลองใหม่ภายหลัง</string>
+    <string name="cloud_unrecoverable_secrets">การสร้างต้องใช้ความลับหรือการตั้งค่าลงนามที่ไม่มีอยู่ การซ่อมอัตโนมัติไม่สามารถแก้ไขได้</string>
+    <string name="cloud_unrecoverable_service">GitHub Actions ไม่พร้อมใช้งานชั่วคราว โปรดลองใหม่ภายหลัง</string>
+    <string name="cloud_unrecoverable_network">การเชื่อมต่อเครือข่ายกับ GitHub ล้มเหลว โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง</string>
+    <string name="cloud_unrecoverable_timeout">GitHub Actions ไม่เสร็จสิ้นภายในเวลาที่กำหนด</string>
+    <string name="cloud_unrecoverable_repeated">ข้อผิดพลาดในการสร้างเดิมเกิดซ้ำ การซ่อมอัตโนมัติจึงหยุดเพื่อหลีกเลี่ยงการวนซ้ำ</string>
+    <string name="cloud_unrecoverable_max_attempts">การซ่อมอัตโนมัติหยุดลงหลังจากครบจำนวนครั้งสูงสุดแล้ว</string>
+    <string name="cloud_unrecoverable_not_actionable">ความล้มเหลวนี้ไม่มีตำแหน่งในซอร์สโค้ดที่ AI จะซ่อมได้</string>
+
+    <!-- Chat result + metadata -->
+    <string name="cloud_chat_result_heading">✅ สร้าง APK สำเร็จด้วย GitHub Actions</string>
+    <string name="cloud_chat_result_project">โปรเจกต์: %1$s</string>
+    <string name="cloud_chat_result_build">หมายเลขบิลด์: #%1$d</string>
+    <string name="cloud_chat_result_commit">คอมมิต: %1$s</string>
+    <string name="cloud_chat_result_size">ขนาด APK: %1$s</string>
+    <string name="cloud_chat_result_duration">ระยะเวลาสร้าง: %1$s</string>
+    <string name="cloud_chat_result_time">สร้างเมื่อ: %1$s</string>
+    <string name="cloud_result_title">APK พร้อมแล้ว</string>
+    <string name="cloud_result_build_number">บิลด์ #%1$d</string>
+    <string name="cloud_result_commit">คอมมิต %1$s</string>
+    <string name="cloud_result_size">%1$s</string>
+    <string name="cloud_result_duration">%1$s</string>
+    <string name="cloud_result_verified">ตรวจสอบ SHA-256 แล้ว</string>
+    <string name="cloud_result_install_hint">ติดตั้งหรือดาวน์โหลด APK ที่ตรวจสอบแล้วได้ด้านล่าง</string>
+    <string name="cloud_build_logs_title">บันทึกการสร้างจาก GitHub Actions</string>
+    <string name="cloud_close">ปิด</string>
+
+    <!-- GitHub and Build settings category -->
+    <string name="settings_category_ai">AI และความอัจฉริยะ</string>
+    <string name="settings_category_providers">ผู้ให้บริการและโมเดล</string>
+    <string name="settings_category_development">สภาพแวดล้อมการพัฒนา</string>
+    <string name="settings_category_appearance">รูปลักษณ์และภาษา</string>
+    <string name="settings_category_github">GitHub และการสร้าง</string>
+    <string name="settings_category_data">ข้อมูลและการบำรุงรักษา</string>
+    <string name="settings_providers_summary">ผู้ให้บริการที่ใช้งาน โมเดล และคีย์ API</string>
+    <string name="settings_github_build_summary">การเชื่อมต่อบัญชี การสร้างบนคลาวด์ และรีโป</string>
+    <string name="settings_github_connected_as">เชื่อมต่อในชื่อ @%1$s</string>
+    <string name="settings_github_not_connected">ยังไม่เชื่อมต่อ</string>
+    <string name="settings_ai_configuration">การตั้งค่า AI</string>
+    <string name="settings_provider_active">การเชื่อมต่อที่ใช้งาน</string>
+    <string name="settings_provider_model">โมเดล</string>
+    <string name="settings_provider_key">คีย์ API ที่ใช้งาน</string>
+    <string name="settings_provider_none">ยังไม่ได้ตั้งค่า</string>
+    <string name="settings_provider_manage_hint">จัดการผู้ให้บริการ โมเดล และคีย์ได้จากพื้นที่ทำงานของเอเจนต์</string>
+</resources>

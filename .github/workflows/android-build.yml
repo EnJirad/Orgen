@@ -158,7 +158,7 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --stacktrace \
-            -PmhNdkVersion="${{ steps.ndk.outputs.version }}" \
+            -PorqenNdkVersion="${{ steps.ndk.outputs.version }}" \
             testOnlineReleaseUnitTest
 
       - name: Build unsigned release APK
@@ -166,7 +166,7 @@ jobs:
           set -euo pipefail
           run_number="${GITHUB_RUN_NUMBER:-0}"
           ./gradlew --no-daemon --stacktrace \
-            -PmhNdkVersion="${{ steps.ndk.outputs.version }}" \
+            -PorqenNdkVersion="${{ steps.ndk.outputs.version }}" \
             -PappVersionCode="$((1000 + run_number))" \
             -PappVersionName="1.0.0+ci${run_number}" \
             assembleOnlineRelease

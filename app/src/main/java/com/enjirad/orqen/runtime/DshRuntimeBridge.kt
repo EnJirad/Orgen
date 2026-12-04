@@ -38,7 +38,7 @@ import org.json.JSONObject
  *
  * Auth and model selection are fully non-interactive: keys travel in the
  * process environment (`DEEPSEEK_API_KEY` for the native route, one shared
- * `MH_DSH_API_KEY` for hand-declared routes) and `$DSH_HOME/settings.yaml`
+ * `ORQEN_DSH_API_KEY` for hand-declared routes) and `$DSH_HOME/settings.yaml`
  * carries the default model plus any custom provider route.
  */
 class DshRuntimeBridge(
@@ -756,7 +756,7 @@ class DshRuntimeBridge(
 
     companion object {
         const val DSH_HOME_GUEST_PATH = "/root/.dsh"
-        const val FALLBACK_KEY_ENV = "MH_DSH_API_KEY"
+        const val FALLBACK_KEY_ENV = "ORQEN_DSH_API_KEY"
         private const val FOREGROUND_PROGRESS_MIN_INTERVAL_MS = 750L
         private const val MAX_CONVERSATION_HISTORY_CHARACTERS = 160_000
         private const val SDK_INITIALIZE_ID = 1
@@ -869,19 +869,19 @@ internal object DshRouteMapper {
                 defaultModel = model,
             )
             ProviderKind.ANTHROPIC -> DshRoute(
-                name = "mh-anthropic",
+                name = "orqen-anthropic",
                 keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
                 defaultModel = model,
                 custom = DshCustomRoute("anthropic-messages", profile.resolvedBaseUrl),
             )
             ProviderKind.LLM_ROUTER -> DshRoute(
-                name = "mh-openrouter",
+                name = "orqen-openrouter",
                 keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
                 defaultModel = model,
                 custom = DshCustomRoute("anthropic-messages", profile.resolvedBaseUrl),
             )
             ProviderKind.KIMI -> DshRoute(
-                name = "mh-kimi",
+                name = "orqen-kimi",
                 keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
                 defaultModel = model,
                 custom = DshCustomRoute(profile.dshApi.ifBlank { "anthropic-messages" }, profile.resolvedBaseUrl),
@@ -905,7 +905,7 @@ internal object DshRouteMapper {
                 custom = DshCustomRoute("openai-completions", profile.resolvedBaseUrl),
             )
             ProviderKind.CUSTOM -> DshRoute(
-                name = "mh-custom",
+                name = "orqen-custom",
                 keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
                 defaultModel = model,
                 custom = DshCustomRoute(profile.dshApi.ifBlank { "anthropic-messages" }, profile.resolvedBaseUrl),

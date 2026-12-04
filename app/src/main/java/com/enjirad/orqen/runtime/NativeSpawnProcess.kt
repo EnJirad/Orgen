@@ -81,7 +81,7 @@ internal class NativeSpawnProcess private constructor(
                             FileOutputStream(outputFile, false).use { destination -> source.copyTo(destination) }
                         }
                     }
-                }, "pocket-pty-output").apply {
+                }, "orqen-pty-output").apply {
                     isDaemon = true
                     start()
                 }
@@ -95,7 +95,7 @@ private object NativeSpawn {
     const val STILL_RUNNING = -2
 
     init {
-        System.loadLibrary("pocketspawn")
+        System.loadLibrary("orqenspawn")
     }
 
     external fun spawn(

@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GitHub Actions Build Only -->
+    <string name="cloud_build_only_title">Сборка только через GitHub Actions</string>
+    <string name="cloud_build_only_desc">Собирайте каждый Android APK в GitHub Actions. Orqen загружает проект, отслеживает запуск нужного workflow и скачивает проверенный APK обратно на это устройство.</string>
+    <string name="cloud_build_only_enabled">Сборка только через GitHub Actions включена</string>
+    <string name="cloud_build_only_on">ВКЛ · сборки выполняются в GitHub Actions</string>
+    <string name="cloud_build_only_off">ВЫКЛ · сборки выполняются на этом устройстве</string>
+    <string name="cloud_verifying_account">Проверяем аккаунт GitHub…</string>
+    <string name="cloud_github_unverified">Не удалось проверить GitHub. Войдите снова, затем включите облачные сборки.</string>
+    <string name="cloud_disconnect_github">Отключить GitHub</string>
+    <string name="cloud_refresh">Обновить</string>
+    <string name="cloud_verify_account">Проверить аккаунт</string>
+
+    <!-- Connect dialog -->
+    <string name="cloud_connect_dialog_title">Подключите GitHub для облачных сборок APK</string>
+    <string name="cloud_connect_dialog_body">Orqen загрузит ваш проект в репозиторий GitHub, соберёт APK с помощью GitHub Actions, будет отслеживать сборку и автоматически скачает готовый APK обратно на устройство.\n\nДля этой функции требуется авторизация в GitHub.</string>
+    <string name="cloud_connect_github">Подключить GitHub</string>
+    <string name="cloud_cancel">Отмена</string>
+
+    <!-- Repository -->
+    <string name="cloud_repository_title">Репозиторий</string>
+    <string name="cloud_repository_connected">Подключено к %1$s</string>
+    <string name="cloud_repository_none">Репозитория пока нет. Он будет создан при запуске облачной сборки.</string>
+    <string name="cloud_repository_unreachable">Не удалось получить доступ к репозиторию GitHub с текущим аккаунтом. Переподключите GitHub или проверьте доступ к репозиторию.</string>
+    <string name="cloud_repository_created">Репозиторий %1$s создан</string>
+    <string name="cloud_repository_name">Имя репозитория</string>
+    <string name="cloud_repository_visibility">Видимость</string>
+    <string name="cloud_repository_private">Приватный</string>
+    <string name="cloud_repository_public">Публичный</string>
+    <string name="cloud_repository_default_branch">Ветка по умолчанию: main</string>
+    <string name="cloud_repository_branch">Основная ветка</string>
+    <string name="cloud_repository_last_commit">Последний отправленный коммит</string>
+    <string name="cloud_repository_linked_badge">Связан с Git-remote этого проекта</string>
+    <string name="cloud_repository_detecting">Проверяем, с каким репозиторием GitHub связан этот проект…</string>
+    <string name="cloud_repository_not_git">Этот проект ещё не является Git-репозиторием.</string>
+    <string name="cloud_repository_not_github">Git-remote этого проекта (%1$s) не является репозиторием GitHub.</string>
+    <string name="cloud_repository_signin_verify">Войдите в GitHub, чтобы проверить доступ к %1$s.</string>
+    <string name="cloud_repository_no_access">Проект связан с %1$s, но подключённый аккаунт GitHub не может в него отправлять изменения. Войдите с аккаунтом, имеющим право записи.</string>
+    <string name="cloud_repository_remote_mismatch">Git-remote теперь указывает на %1$s вместо %2$s, поэтому Orqen переключился на удалённый репозиторий.</string>
+    <string name="cloud_repository_push">Отправить в GitHub</string>
+    <string name="cloud_repository_pushing">Отправка в %1$s…</string>
+    <string name="cloud_repository_pushed">Отправлено в %1$s</string>
+    <string name="cloud_repository_push_failed">Не удалось отправить: %1$s</string>
+    <string name="cloud_repository_push_busy">Дождитесь завершения текущей задачи, чтобы отправить изменения</string>
+    <string name="cloud_repository_push_nothing">Нечего отправлять — репозиторий уже актуален.</string>
+    <string name="cloud_repository_open">Открыть на GitHub</string>
+    <string name="cloud_repository_create_title">Создайте репозиторий GitHub</string>
+    <string name="cloud_repository_create_body">Для облачной сборки нужен репозиторий GitHub. Orqen создаст его с вашим авторизованным аккаунтом, установит main как основную ветку, добавит workflow сборки Android, зафиксирует проект и отправит его в main.</string>
+    <string name="cloud_create_repository">Создать репозиторий</string>
+    <string name="cloud_creating_repository">Создание репозитория…</string>
+    <string name="cloud_repository_create_failed">Не удалось создать репозиторий: %1$s</string>
+    <string name="cloud_repository_exists">Репозиторий с таким именем уже существует. Выберите другое имя.</string>
+
+    <!-- Build method and actions -->
+    <string name="cloud_build_method">Способ сборки</string>
+    <string name="cloud_build_method_actions">GitHub Actions (облако)</string>
+    <string name="cloud_build_method_local">Это устройство (локальный Gradle)</string>
+    <string name="cloud_build_method_hint">Облачные сборки никогда не запускают Gradle на этом устройстве.</string>
+    <string name="cloud_start_build">Собрать APK в GitHub Actions</string>
+    <string name="cloud_build_running">Сборка в GitHub Actions…</string>
+    <string name="cloud_build_already_running">Облачная сборка уже выполняется</string>
+    <string name="cloud_wait_for_agent">Дождитесь завершения работы ИИ перед сборкой</string>
+    <string name="cloud_not_an_android_project">Этот проект не является Android-проектом</string>
+    <string name="cloud_cancel_build">Отменить сборку</string>
+    <string name="cloud_open_run">Открыть запуск GitHub Actions</string>
+    <string name="cloud_view_logs">Просмотреть логи сборки</string>
+    <string name="cloud_install_apk">Установить APK</string>
+    <string name="cloud_download_apk">Скачать APK</string>
+    <string name="cloud_ai_fixing">ИИ исправляет ошибку сборки…</string>
+    <string name="cloud_apk_missing">APK, собранный в облаке, больше недоступен на этом устройстве. Запустите сборку снова.</string>
+    <string name="cloud_apk_saved">APK сохранён в %1$s</string>
+    <string name="cloud_apk_export_failed">Не удалось сохранить APK в Downloads</string>
+    <string name="cloud_signing_note">Облачные сборки используют собственную конфигурацию debug-подписи проекта. Секреты репозитория Orqen никогда не используются.</string>
+    <string name="cloud_project_repository_unavailable">Репозиторий для этого проекта не настроен</string>
+
+    <!-- Status labels -->
+    <string name="cloud_status_idle">Ожидание</string>
+    <string name="cloud_status_preparing_repository">Подготовка репозитория</string>
+    <string name="cloud_status_pushing_changes">Отправка изменений</string>
+    <string name="cloud_status_waiting_for_actions">Ожидание GitHub Actions</string>
+    <string name="cloud_status_building_apk">Сборка APK</string>
+    <string name="cloud_status_running_tests">Запуск тестов</string>
+    <string name="cloud_status_downloading_apk">Скачивание APK</string>
+    <string name="cloud_status_succeeded">Сборка успешна</string>
+    <string name="cloud_status_failed">Сборка не удалась</string>
+    <string name="cloud_status_ai_fixing">ИИ исправляет ошибки сборки</string>
+    <string name="cloud_preparing_repository">Подготовка репозитория Git…</string>
+    <string name="cloud_build_succeeded">Сборка успешна · APK скачан и проверен</string>
+    <string name="cloud_build_failed_title">Облачная сборка не удалась</string>
+    <string name="cloud_cancelled">Облачная сборка отменена</string>
+    <string name="cloud_interrupted">Облачная сборка была прервана. Запустите её снова, чтобы продолжить.</string>
+
+    <!-- Live status messages emitted by the build engine -->
+    <string name="cloud_msg_preparing">Подготовка репозитория Git</string>
+    <string name="cloud_msg_pushing">Отправка проекта в %1$s</string>
+    <string name="cloud_msg_waiting">Ожидание запуска GitHub Actions</string>
+    <string name="cloud_msg_no_changes">Нет изменений для публикации; ждём существующую сборку</string>
+    <string name="cloud_msg_building_run">Выполняется запуск GitHub Actions #%1$s</string>
+    <string name="cloud_msg_downloading">Скачивание и проверка APK</string>
+    <string name="cloud_msg_succeeded">APK успешно собран</string>
+    <string name="cloud_msg_run_failed">Запуск GitHub Actions #%1$s завершился с ошибкой</string>
+    <string name="cloud_msg_ai_fixing">ИИ исправляет ошибку сборки (попытка %1$s)</string>
+    <string name="cloud_msg_pushing_fix">Отправка исправления от ИИ</string>
+    <string name="cloud_msg_waiting_fix">Ожидание сборки исправления в GitHub Actions</string>
+    <string name="cloud_msg_cancelled">Облачная сборка отменена</string>
+    <string name="cloud_msg_step">GitHub Actions: %1$s</string>
+
+    <!-- Unrecoverable failures -->
+    <string name="cloud_unrecoverable_auth">Срок действия авторизации GitHub истёк или она была отозвана. Переподключите GitHub и попробуйте снова.</string>
+    <string name="cloud_unrecoverable_permissions">У аккаунта GitHub нет прав на публикацию или запуск workflow в этом репозитории.</string>
+    <string name="cloud_unrecoverable_quota">Квота GitHub Actions или лимит API исчерпаны. Попробуйте позже.</string>
+    <string name="cloud_unrecoverable_secrets">Для сборки нужен секрет или конфигурация подписи, которые недоступны. Автоматическое исправление не поможет.</string>
+    <string name="cloud_unrecoverable_service">GitHub Actions временно недоступен. Попробуйте позже.</string>
+    <string name="cloud_unrecoverable_network">Не удалось подключиться к GitHub. Проверьте соединение и попробуйте снова.</string>
+    <string name="cloud_unrecoverable_timeout">GitHub Actions не завершился вовремя.</string>
+    <string name="cloud_unrecoverable_repeated">Одна и та же ошибка сборки повторилась, поэтому автоматическое исправление остановлено, чтобы избежать цикла.</string>
+    <string name="cloud_unrecoverable_max_attempts">Автоматическое исправление остановлено после максимального числа попыток.</string>
+    <string name="cloud_unrecoverable_not_actionable">У ошибки нет места в исходном коде, которое ИИ может исправить.</string>
+
+    <!-- Chat result + metadata -->
+    <string name="cloud_chat_result_heading">✅ APK успешно собран с помощью GitHub Actions</string>
+    <string name="cloud_chat_result_project">Проект: %1$s</string>
+    <string name="cloud_chat_result_build">Номер сборки: #%1$d</string>
+    <string name="cloud_chat_result_commit">Коммит: %1$s</string>
+    <string name="cloud_chat_result_size">Размер APK: %1$s</string>
+    <string name="cloud_chat_result_duration">Длительность сборки: %1$s</string>
+    <string name="cloud_chat_result_time">Собрано: %1$s</string>
+    <string name="cloud_result_title">APK готов</string>
+    <string name="cloud_result_build_number">Сборка #%1$d</string>
+    <string name="cloud_result_commit">Коммит %1$s</string>
+    <string name="cloud_result_size">%1$s</string>
+    <string name="cloud_result_duration">%1$s</string>
+    <string name="cloud_result_verified">SHA-256 проверен</string>
+    <string name="cloud_result_install_hint">Установите или скачайте проверенный APK ниже.</string>
+    <string name="cloud_build_logs_title">Лог сборки GitHub Actions</string>
+    <string name="cloud_close">Закрыть</string>
+
+    <!-- GitHub and Build settings category -->
+    <string name="settings_category_ai">ИИ и интеллект</string>
+    <string name="settings_category_providers">Провайдеры и модели</string>
+    <string name="settings_category_development">Среда разработки</string>
+    <string name="settings_category_appearance">Внешний вид и язык</string>
+    <string name="settings_category_github">GitHub и сборка</string>
+    <string name="settings_category_data">Данные и обслуживание</string>
+    <string name="settings_providers_summary">Активный провайдер, модель и API-ключи</string>
+    <string name="settings_github_build_summary">Подключение аккаунта, облачные сборки и репозитории</string>
+    <string name="settings_github_connected_as">Подключено как @%1$s</string>
+    <string name="settings_github_not_connected">Не подключено</string>
+    <string name="settings_ai_configuration">Конфигурация ИИ</string>
+    <string name="settings_provider_active">Активное подключение</string>
+    <string name="settings_provider_model">Модель</string>
+    <string name="settings_provider_key">Активный API-ключ</string>
+    <string name="settings_provider_none">Не настроено</string>
+    <string name="settings_provider_manage_hint">Управление провайдером, моделью и ключом доступно в рабочем пространстве агента.</string>
+</resources>

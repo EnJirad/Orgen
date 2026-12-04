@@ -91,12 +91,24 @@ internal class OnDeviceRea(private val context: Context) {
 
     fun skillInstalled(): Boolean {
         val runtime = runCatching { installer.installedRuntime() }.getOrNull() ?: return false
-        val install = File(runtime.rootfs, installedPrefix.removePrefix("/"))
+        val install = installDirectory(runtime)
         return File(install, ".installed").takeIf(File::isFile)?.readText() == version && File(install, entrypoint).isFile
     }
 
-    private suspend fun ensureInstalled(runtime: InstalledRuntime, job: File) {
+    /**
+     * Previous builds installed REA under the earlier application's prefix. Rename that
+     * directory in place so an upgrade neither redownloads the package nor leaves the
+     * old path visible in the guest filesystem.
+     */
+    private fun installDirectory(runtime: InstalledRuntime): File {
         val install = File(runtime.rootfs, installedPrefix.removePrefix("/"))
+        val legacy = File(runtime.rootfs, legacyInstalledPrefix.removePrefix("/"))
+        if (!install.exists() && legacy.isDirectory) legacy.renameTo(install)
+        return install
+    }
+
+    private suspend fun ensureInstalled(runtime: InstalledRuntime, job: File) {
+        val install = installDirectory(runtime)
         val marker = File(install, ".installed")
         if (marker.isFile && marker.readText() == version && File(install, entrypoint).isFile) return
 
@@ -259,7 +271,8 @@ internal class OnDeviceRea(private val context: Context) {
 
     companion object {
         internal const val version = "6.7.0"
-        internal const val installedPrefix = "/opt/mobile-harness-rea-$version"
+        internal const val installedPrefix = "/opt/orqen-rea-$version"
+        private const val legacyInstalledPrefix = "/opt/mobile-harness-rea-$version"
         private const val stagingPrefix = "$installedPrefix.installing"
         private const val guestWork = "/workspace/rea-job"
         private const val node = "/usr/local/bin/node"

@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GitHub Actions Build Only -->
+    <string name="cloud_build_only_title">البناء على GitHub Actions فقط</string>
+    <string name="cloud_build_only_desc">ابنِ كل ملف APK لأندرويد على GitHub Actions. يرفع Orqen المشروع، ويراقب تشغيل سير العمل بدقة، ثم يُنزّل ملف APK الذي تم التحقق منه إلى هذا الجهاز.</string>
+    <string name="cloud_build_only_enabled">تم تفعيل البناء على GitHub Actions فقط</string>
+    <string name="cloud_build_only_on">مُفعّل · تُنفّذ عمليات البناء على GitHub Actions</string>
+    <string name="cloud_build_only_off">متوقف · تُنفّذ عمليات البناء على هذا الجهاز</string>
+    <string name="cloud_verifying_account">جارٍ التحقق من حساب GitHub…</string>
+    <string name="cloud_github_unverified">تعذّر التحقق من GitHub. سجّل الدخول مجددًا ثم فعّل البناء السحابي.</string>
+    <string name="cloud_disconnect_github">فصل GitHub</string>
+    <string name="cloud_refresh">تحديث</string>
+    <string name="cloud_verify_account">التحقق من الحساب</string>
+
+    <!-- Connect dialog -->
+    <string name="cloud_connect_dialog_title">اربط GitHub لتفعيل بناء APK سحابيًا</string>
+    <string name="cloud_connect_dialog_body">سيرفع Orqen مشروعك إلى مستودع GitHub الخاص بك، ويبني ملف APK باستخدام GitHub Actions، ويراقب عملية البناء، ثم يُنزّل ملف APK المكتمل تلقائيًا إلى جهازك.\n\nتتطلب هذه الميزة مصادقة GitHub.</string>
+    <string name="cloud_connect_github">ربط GitHub</string>
+    <string name="cloud_cancel">إلغاء</string>
+
+    <!-- Repository -->
+    <string name="cloud_repository_title">المستودع</string>
+    <string name="cloud_repository_connected">متصل بـ %1$s</string>
+    <string name="cloud_repository_none">لا يوجد مستودع بعد. يُنشأ مستودع عند بدء بناء سحابي.</string>
+    <string name="cloud_repository_unreachable">تعذّر الوصول إلى مستودع GitHub بالحساب الحالي. أعد ربط GitHub أو تحقق من صلاحية الوصول إلى المستودع.</string>
+    <string name="cloud_repository_created">تم إنشاء المستودع %1$s</string>
+    <string name="cloud_repository_name">اسم المستودع</string>
+    <string name="cloud_repository_visibility">الظهور</string>
+    <string name="cloud_repository_private">خاص</string>
+    <string name="cloud_repository_public">عام</string>
+    <string name="cloud_repository_default_branch">الفرع الافتراضي: main</string>
+    <string name="cloud_repository_branch">الفرع الرئيسي</string>
+    <string name="cloud_repository_last_commit">آخر إيداع تم دفعه</string>
+    <string name="cloud_repository_linked_badge">مرتبط من مصدر Git البعيد لهذا المشروع</string>
+    <string name="cloud_repository_detecting">جارٍ التحقق من مستودع GitHub المرتبط بهذا المشروع…</string>
+    <string name="cloud_repository_not_git">هذا المشروع ليس مستودع Git بعد.</string>
+    <string name="cloud_repository_not_github">مصدر Git البعيد لهذا المشروع (%1$s) ليس مستودع GitHub.</string>
+    <string name="cloud_repository_signin_verify">سجّل الدخول إلى GitHub للتحقق من الوصول إلى %1$s.</string>
+    <string name="cloud_repository_no_access">مرتبط بـ %1$s، لكن حساب GitHub المتصل لا يستطيع الدفع إليه. سجّل الدخول بحساب يملك صلاحية الكتابة.</string>
+    <string name="cloud_repository_remote_mismatch">أصبح مصدر Git البعيد يشير إلى %1$s بدلًا من %2$s، لذا انتقل Orqen إلى المستودع البعيد.</string>
+    <string name="cloud_repository_push">الدفع إلى GitHub</string>
+    <string name="cloud_repository_pushing">جارٍ الدفع إلى %1$s…</string>
+    <string name="cloud_repository_pushed">تم الدفع إلى %1$s</string>
+    <string name="cloud_repository_push_failed">فشل الدفع: %1$s</string>
+    <string name="cloud_repository_push_busy">انتظر انتهاء المهمة الحالية قبل الدفع</string>
+    <string name="cloud_repository_push_nothing">لا يوجد ما يُدفع؛ المستودع محدّث بالفعل.</string>
+    <string name="cloud_repository_open">فتح على GitHub</string>
+    <string name="cloud_repository_create_title">إنشاء مستودع GitHub</string>
+    <string name="cloud_repository_create_body">يلزم مستودع GitHub للبناء السحابي. ينشئه Orqen بحسابك الموثّق، ويضبط main كفرع رئيسي، ويثبّت سير عمل بناء أندرويد، ويسجّل المشروع ثم يدفعه إلى main.</string>
+    <string name="cloud_create_repository">إنشاء مستودع</string>
+    <string name="cloud_creating_repository">جارٍ إنشاء المستودع…</string>
+    <string name="cloud_repository_create_failed">فشل إنشاء المستودع: %1$s</string>
+    <string name="cloud_repository_exists">يوجد مستودع بهذا الاسم بالفعل. اختر اسمًا آخر.</string>
+
+    <!-- Build method and actions -->
+    <string name="cloud_build_method">طريقة البناء</string>
+    <string name="cloud_build_method_actions">GitHub Actions (سحابي)</string>
+    <string name="cloud_build_method_local">هذا الجهاز (Gradle محلي)</string>
+    <string name="cloud_build_method_hint">لا تشغّل عمليات البناء السحابية Gradle على هذا الجهاز أبدًا.</string>
+    <string name="cloud_start_build">بناء APK على GitHub Actions</string>
+    <string name="cloud_build_running">جارٍ البناء على GitHub Actions…</string>
+    <string name="cloud_build_already_running">هناك بناء سحابي قيد التشغيل بالفعل</string>
+    <string name="cloud_wait_for_agent">انتظر انتهاء الذكاء الاصطناعي قبل البناء</string>
+    <string name="cloud_not_an_android_project">هذا المشروع ليس مشروع أندرويد</string>
+    <string name="cloud_cancel_build">إلغاء البناء</string>
+    <string name="cloud_open_run">فتح تشغيل GitHub Actions</string>
+    <string name="cloud_view_logs">عرض سجلات البناء</string>
+    <string name="cloud_install_apk">تثبيت APK</string>
+    <string name="cloud_download_apk">تنزيل APK</string>
+    <string name="cloud_ai_fixing">الذكاء الاصطناعي يصلح خطأ البناء…</string>
+    <string name="cloud_apk_missing">ملف APK المبني سحابيًا لم يعد متاحًا على هذا الجهاز. أعد تشغيل البناء.</string>
+    <string name="cloud_apk_saved">تم حفظ APK في %1$s</string>
+    <string name="cloud_apk_export_failed">تعذّر حفظ APK في مجلد التنزيلات</string>
+    <string name="cloud_signing_note">تستخدم عمليات البناء السحابية إعدادات توقيع التصحيح الخاصة بالمشروع. لا تُستخدم أسرار مستودع Orqen أبدًا.</string>
+    <string name="cloud_project_repository_unavailable">مستودع هذا المشروع غير مُهيّأ</string>
+
+    <!-- Status labels -->
+    <string name="cloud_status_idle">خامل</string>
+    <string name="cloud_status_preparing_repository">تحضير المستودع</string>
+    <string name="cloud_status_pushing_changes">دفع التغييرات</string>
+    <string name="cloud_status_waiting_for_actions">بانتظار GitHub Actions</string>
+    <string name="cloud_status_building_apk">بناء APK</string>
+    <string name="cloud_status_running_tests">تشغيل الاختبارات</string>
+    <string name="cloud_status_downloading_apk">تنزيل APK</string>
+    <string name="cloud_status_succeeded">البناء ناجح</string>
+    <string name="cloud_status_failed">فشل البناء</string>
+    <string name="cloud_status_ai_fixing">الذكاء الاصطناعي يصلح أخطاء البناء</string>
+    <string name="cloud_preparing_repository">جارٍ تحضير مستودع Git…</string>
+    <string name="cloud_build_succeeded">البناء ناجح · تم تنزيل APK والتحقق منه</string>
+    <string name="cloud_build_failed_title">فشل البناء السحابي</string>
+    <string name="cloud_cancelled">تم إلغاء البناء السحابي</string>
+    <string name="cloud_interrupted">قُوطع البناء السحابي. شغّله مجددًا للمتابعة.</string>
+
+    <!-- Live status messages emitted by the build engine -->
+    <string name="cloud_msg_preparing">تحضير مستودع Git</string>
+    <string name="cloud_msg_pushing">دفع المشروع إلى %1$s</string>
+    <string name="cloud_msg_waiting">بانتظار بدء GitHub Actions</string>
+    <string name="cloud_msg_no_changes">لا توجد تغييرات للنشر؛ بانتظار البناء الحالي</string>
+    <string name="cloud_msg_building_run">تشغيل GitHub Actions رقم %1$s قيد البناء</string>
+    <string name="cloud_msg_downloading">تنزيل APK والتحقق منه</string>
+    <string name="cloud_msg_succeeded">تم بناء APK بنجاح</string>
+    <string name="cloud_msg_run_failed">فشل تشغيل GitHub Actions رقم %1$s</string>
+    <string name="cloud_msg_ai_fixing">الذكاء الاصطناعي يصلح خطأ البناء (المحاولة %1$s)</string>
+    <string name="cloud_msg_pushing_fix">دفع إصلاح الذكاء الاصطناعي</string>
+    <string name="cloud_msg_waiting_fix">بانتظار GitHub Actions لبناء الإصلاح</string>
+    <string name="cloud_msg_cancelled">تم إلغاء البناء السحابي</string>
+    <string name="cloud_msg_step">GitHub Actions: %1$s</string>
+
+    <!-- Unrecoverable failures -->
+    <string name="cloud_unrecoverable_auth">انتهت صلاحية مصادقة GitHub أو أُلغيت. أعد ربط GitHub وحاول مجددًا.</string>
+    <string name="cloud_unrecoverable_permissions">حساب GitHub لا يملك صلاحية النشر أو تشغيل سير العمل في هذا المستودع.</string>
+    <string name="cloud_unrecoverable_quota">استُهلكت حصة GitHub Actions أو حد معدل واجهة API. حاول لاحقًا.</string>
+    <string name="cloud_unrecoverable_secrets">يحتاج البناء إلى سر أو إعداد توقيع غير متاح. لا يمكن للإصلاح التلقائي معالجة ذلك.</string>
+    <string name="cloud_unrecoverable_service">GitHub Actions غير متاح مؤقتًا. حاول لاحقًا.</string>
+    <string name="cloud_unrecoverable_network">فشل اتصال الشبكة بـ GitHub. تحقق من اتصالك وحاول مجددًا.</string>
+    <string name="cloud_unrecoverable_timeout">لم ينتهِ GitHub Actions في الوقت المحدد.</string>
+    <string name="cloud_unrecoverable_repeated">تكرر خطأ البناء نفسه، لذا توقف الإصلاح التلقائي لتجنب الحلقة.</string>
+    <string name="cloud_unrecoverable_max_attempts">توقف الإصلاح التلقائي بعد بلوغ الحد الأقصى للمحاولات.</string>
+    <string name="cloud_unrecoverable_not_actionable">لا يحتوي الفشل على موضع في المصدر يمكن للذكاء الاصطناعي إصلاحه.</string>
+
+    <!-- Chat result + metadata -->
+    <string name="cloud_chat_result_heading">✅ تم بناء APK بنجاح باستخدام GitHub Actions</string>
+    <string name="cloud_chat_result_project">المشروع: %1$s</string>
+    <string name="cloud_chat_result_build">رقم البناء: #%1$d</string>
+    <string name="cloud_chat_result_commit">الإيداع: %1$s</string>
+    <string name="cloud_chat_result_size">حجم APK: %1$s</string>
+    <string name="cloud_chat_result_duration">مدة البناء: %1$s</string>
+    <string name="cloud_chat_result_time">وقت البناء: %1$s</string>
+    <string name="cloud_result_title">APK جاهز</string>
+    <string name="cloud_result_build_number">البناء #%1$d</string>
+    <string name="cloud_result_commit">الإيداع %1$s</string>
+    <string name="cloud_result_size">%1$s</string>
+    <string name="cloud_result_duration">%1$s</string>
+    <string name="cloud_result_verified">تم التحقق من SHA-256</string>
+    <string name="cloud_result_install_hint">ثبّت أو نزّل ملف APK الذي تم التحقق منه أدناه.</string>
+    <string name="cloud_build_logs_title">سجل بناء GitHub Actions</string>
+    <string name="cloud_close">إغلاق</string>
+
+    <!-- GitHub and Build settings category -->
+    <string name="settings_category_ai">الذكاء الاصطناعي والتقنيات الذكية</string>
+    <string name="settings_category_providers">المزودون والنماذج</string>
+    <string name="settings_category_development">بيئة التطوير</string>
+    <string name="settings_category_appearance">المظهر واللغة</string>
+    <string name="settings_category_github">GitHub والبناء</string>
+    <string name="settings_category_data">البيانات والصيانة</string>
+    <string name="settings_providers_summary">المزود النشط والنموذج ومفاتيح API</string>
+    <string name="settings_github_build_summary">اتصال الحساب والبناء السحابي والمستودعات</string>
+    <string name="settings_github_connected_as">متصل باسم @%1$s</string>
+    <string name="settings_github_not_connected">غير متصل</string>
+    <string name="settings_ai_configuration">إعداد الذكاء الاصطناعي</string>
+    <string name="settings_provider_active">الاتصال النشط</string>
+    <string name="settings_provider_model">النموذج</string>
+    <string name="settings_provider_key">مفتاح API النشط</string>
+    <string name="settings_provider_none">غير مُهيّأ</string>
+    <string name="settings_provider_manage_hint">تتوفر إدارة المزود والنموذج والمفتاح من مساحة عمل الوكيل.</string>
+</resources>

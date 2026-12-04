@@ -166,7 +166,7 @@ def make_handler(executable, token, version, available, env):
                 jobs.release()
 
         def inspect(self, mode, size):
-            with tempfile.TemporaryDirectory(prefix="mh-rea-") as directory:
+            with tempfile.TemporaryDirectory(prefix="orqen-rea-") as directory:
                 scratch = Path(directory)
                 suffix = self.headers.get("X-Artifact-Extension", "").lower()
                 suffix = suffix if re.fullmatch(r"[a-z0-9]{1,16}", suffix) else "bin"
@@ -214,9 +214,9 @@ def main():
     if not executable:
         parser.error("Install REA or pass its executable via --rea.")
     executable = os.path.abspath(executable)
-    token = os.environ.get("MH_REA_TOKEN") or secrets.token_urlsafe(24)
+    token = os.environ.get("ORQEN_REA_TOKEN") or secrets.token_urlsafe(24)
     if len(token) < 24 or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
-        parser.error("MH_REA_TOKEN must contain at least 24 letters, digits, hyphens or underscores.")
+        parser.error("ORQEN_REA_TOKEN must contain at least 24 letters, digits, hyphens or underscores.")
     env = {key: value for key, value in os.environ.items()
            if key in {"HOME", "PATH", "JAVA_HOME", "LANG", "LC_ALL", "TMPDIR"} or key.startswith("REA_")}
     version = subprocess.check_output([executable, "--version"], env=env, text=True, timeout=10).strip()
@@ -231,7 +231,7 @@ def main():
             server.socket = tls.wrap_socket(server.socket, server_side=True)
         scheme = "https" if args.cert else "http"
         print(f"REA {version} companion on {scheme}://{args.host}:{server.server_port}", flush=True)
-        if not os.environ.get("MH_REA_TOKEN"):
+        if not os.environ.get("ORQEN_REA_TOKEN"):
             print(f"Pairing token: {token}", flush=True)
         print("Available analyses:", ", ".join(available), flush=True)
         try:

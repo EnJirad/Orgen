@@ -160,7 +160,7 @@
     <string name="runtime_setup_install_btn">Orqen इंस्टॉल करें</string>
 
     <!-- Setup and Runtime Installation Screens -->
-    <string name="setup_mobile_harness">Orqen सेटअप करें</string>
+    <string name="setup_orqen">Orqen सेटअप करें</string>
     <string name="setup_local_badge">लोकल सेटअप</string>
     <string name="setup_build_workspace">अपना कार्यक्षेत्र बनाएं</string>
     <string name="setup_installation_progress">इंस्टॉलेशन प्रगति</string>

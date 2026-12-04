@@ -138,7 +138,9 @@ import com.enjirad.orqen.cloud.CloudBuildStatus
 import com.enjirad.orqen.cloud.CloudBuildStore
 import com.enjirad.orqen.cloud.GitCommandResult
 import com.enjirad.orqen.cloud.GitHubApi
+import com.enjirad.orqen.cloud.CloudMessageKey
 import com.enjirad.orqen.cloud.GitHubCliTokenProvider
+import com.enjirad.orqen.cloud.GitHubRemote
 import com.enjirad.orqen.cloud.GitHubRestApi
 import com.enjirad.orqen.cloud.GitRunner
 import com.enjirad.orqen.cloud.ProcessGitRunner
@@ -447,6 +449,14 @@ data class AppUiState(
     val cloudRepositoryDialogVisible: Boolean = false,
     val cloudRepositoryActionRunning: Boolean = false,
     val cloudRepositoryDialogMessage: String? = null,
+    /** True when the repository came from the project's own Git remote instead of a build. */
+    val cloudRepositoryDetected: Boolean = false,
+    /** True when the connected GitHub account may push to [cloudRepository]. */
+    val cloudRepositoryCanPush: Boolean = false,
+    /** Repository detection or access verification is in flight. */
+    val cloudRepositoryChecking: Boolean = false,
+    val cloudPushRunning: Boolean = false,
+    val cloudPushMessage: String? = null,
     val cloudAccountMessage: String? = null,
     val appUpdate: AppUpdateInfo? = null,
     val appUpdateStatus: AppUpdateStatus? = null,
@@ -1192,14 +1202,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: return ProjectTerminalResult(str(R.string.vm_project_unavailable), 1, cwd)
         val workspace = projectWorkspaceRoot(project)
         val guestWorkspacePath = projectGuestRoot(project)
-        val marker = "__POCKETDEV_CWD_${UUID.randomUUID()}__"
+        val marker = "__ORQEN_CWD_${UUID.randomUUID()}__"
         val preparedCommand = prepareInteractiveShellCommand(command)
         val script = """
             cd -- ${shellQuote(cwd)} || exit 1
             $preparedCommand
-            pocket_status=${'$'}?
+            orqen_status=${'$'}?
             printf '\n$marker%s\n' "${'$'}PWD"
-            exit ${'$'}pocket_status
+            exit ${'$'}orqen_status
         """.trimIndent()
         val process = installer.process(
             proot = installed.proot,
@@ -1986,9 +1996,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "java -version 2>&1 | grep -E '\"17\\.|version 17' >/dev/null && " +
                         "gradle --version >/dev/null && " +
                         "/root/android-sdk/build-tools/35.0.0/aapt2 version >/dev/null && " +
-                        "printf POCKETDEV_TOOLCHAIN_OK",
+                        "printf ORQEN_TOOLCHAIN_OK",
                 )
-                val ok = toolchainExit == 0 && "POCKETDEV_TOOLCHAIN_OK" in output
+                val ok = toolchainExit == 0 && "ORQEN_TOOLCHAIN_OK" in output
                 checks += AndroidHealthCheck(
                     "toolchain", str(R.string.an_health_toolchain_title),
                     if (ok) str(R.string.an_health_toolchain_ok) else str(R.string.an_health_toolchain_failed),
@@ -3269,6 +3279,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val androidBuild = loadAndroidBuildRecord(project.id)
         val cloudRepository = cloudStore.loadRepository(project.id)
         val cloudRecord = cloudStore.loadRecord(project.id)?.let { recoverInterruptedCloudBuild(it) }
+        val cloudMessage = cloudRecord?.let {
+            localizedCloudMessage(it.message, it.messageKey, it.messageArgs)
+        }
         _state.update {
             it.copy(
                 activeProject = project,
@@ -3314,12 +3327,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cloudRepository = cloudRepository,
                 cloudBuild = cloudRecord,
                 cloudBuildStatus = cloudRecord?.status ?: CloudBuildStatus.IDLE,
-                cloudBuildMessage = cloudRecord?.message,
+                cloudBuildMessage = cloudMessage,
                 cloudBuildLogTail = cloudRecord?.logTail.orEmpty(),
                 cloudBuildRunning = false,
             )
         }
         refreshProjectFiles()
+        // Opening a project re-checks which GitHub repository it belongs to, so the
+        // user always sees the real remote before pushing or building.
+        refreshCloudRepository()
         viewModelScope.launch {
             val pending = activeRuntime().loadPendingChanges(project.id)
             if (_state.value.activeProject?.id == project.id) _state.update { it.copy(changes = pending) }
@@ -3392,6 +3408,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 previewReady = false,
                 previewUrl = null,
                 pendingAttachments = emptyList(),
+                cloudRepositoryChecking = false,
+                cloudPushRunning = false,
+                cloudPushMessage = null,
             )
         }
     }
@@ -3639,7 +3658,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val safeArchiveName = sanitizeAttachmentName(archiveName).let { name ->
                 if (name.endsWith(".zip", ignoreCase = true)) name else "$name.zip"
             }
-            val archiveFolder = File(projectRoot, ".pocketdev/imports").apply { mkdirs() }
+            val archiveFolder = File(projectRoot, ".orqen/imports").apply { mkdirs() }
             val archivedSource = File(archiveFolder, safeArchiveName)
             var sourceBytes = 0L
             resolver.openInputStream(uri)?.buffered()?.use { input ->
@@ -3980,22 +3999,201 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Resolves which GitHub repository the open project is linked to.
+     *
+     * The project's own `origin` remote wins, because that is where a push really
+     * lands. When it is a GitHub repository it is adopted (and persisted) even if
+     * Orqen did not create it, so the card shows the real repository instead of
+     * asking the user to create a new one. Write access is verified with the
+     * signed-in account so the push action is only offered when it can succeed.
+     */
     fun refreshCloudRepository() {
         val project = _state.value.activeProject ?: return
-        val repository = cloudStore.loadRepository(project.id)
-        _state.update { it.copy(cloudRepository = repository) }
-        if (repository == null || _state.value.githubLogin.isNullOrBlank()) return
+        val stored = cloudStore.loadRepository(project.id)
+        _state.update {
+            it.copy(
+                cloudRepository = stored ?: it.cloudRepository.takeIf { current -> current?.projectId == project.id },
+                cloudRepositoryChecking = true,
+            )
+        }
         viewModelScope.launch {
-            val verified = withContext(Dispatchers.IO) {
-                runCatching { cloudGitHubApi.repository(cloudTokenProvider.token(), repository.fullName) != null }
-                    .getOrDefault(false)
-            }
+            val resolved = withContext(Dispatchers.IO) { resolveProjectRepository(project, stored) }
+            if (_state.value.activeProject?.id != project.id) return@launch
             _state.update {
                 it.copy(
-                    cloudAccountMessage = if (verified) null else str(R.string.cloud_repository_unreachable),
+                    cloudRepository = resolved.repository,
+                    cloudRepositoryDetected = resolved.detected,
+                    cloudRepositoryCanPush = resolved.canPush,
+                    cloudRepositoryChecking = false,
+                    cloudAccountMessage = resolved.message,
+                    toastMessage = resolved.toast ?: it.toastMessage,
                 )
             }
         }
+    }
+
+    private data class ResolvedRepository(
+        val repository: ProjectRepository?,
+        val detected: Boolean = false,
+        val canPush: Boolean = false,
+        val message: String? = null,
+        val toast: String? = null,
+    )
+
+    private suspend fun resolveProjectRepository(
+        project: Project,
+        stored: ProjectRepository?,
+    ): ResolvedRepository {
+        val root = runCatching { projectWorkspaceRoot(project) }.getOrNull()
+            ?: return ResolvedRepository(stored)
+        val remote = runCatching {
+            ProjectPublisher(root, projectGuestRoot(project), cloudGitRunner()).remoteUrl()
+        }.getOrNull()
+        val remoteRepository = GitHubRemote.fullName(remote)
+        if (stored == null && remote == null) return ResolvedRepository(null)
+
+        var linked = stored
+        var mismatchMessage: String? = null
+        if (remoteRepository != null && remoteRepository != linked?.fullName) {
+            val previous = linked?.fullName
+            linked = ProjectRepository(
+                projectId = project.id,
+                fullName = remoteRepository,
+                htmlUrl = GitHubRemote.htmlUrl(remoteRepository),
+                cloneUrl = remote.orEmpty(),
+                defaultBranch = linked?.defaultBranch ?: ProjectRepository.DEFAULT_BRANCH,
+                private = linked?.private ?: true,
+                createdAtMillis = linked?.createdAtMillis?.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            )
+            if (previous != null) {
+                mismatchMessage = str(R.string.cloud_repository_remote_mismatch, remoteRepository, previous)
+            }
+        }
+        val repository = linked ?: return ResolvedRepository(
+            repository = null,
+            message = remote?.let { str(R.string.cloud_repository_not_github, it) },
+        )
+        val detected = remoteRepository != null && remoteRepository == repository.fullName
+        val newlyLinked = stored?.fullName != repository.fullName
+
+        if (_state.value.githubLogin.isNullOrBlank() ||
+            _state.value.githubAuthStatus != GitHubAuthStatus.CONNECTED
+        ) {
+            return ResolvedRepository(
+                repository = repository,
+                detected = detected,
+                canPush = false,
+                message = mismatchMessage ?: str(R.string.cloud_repository_signin_verify, repository.fullName),
+            )
+        }
+        val info = runCatching {
+            cloudGitHubApi.repository(cloudTokenProvider.token(), repository.fullName)
+        }.getOrNull()
+        if (info == null) {
+            return ResolvedRepository(
+                repository = repository,
+                detected = detected,
+                canPush = false,
+                message = str(R.string.cloud_repository_unreachable),
+            )
+        }
+        val verified = repository.copy(
+            fullName = info.fullName,
+            htmlUrl = info.htmlUrl,
+            cloneUrl = if (remoteRepository != null) repository.cloneUrl else info.cloneUrl,
+            defaultBranch = info.defaultBranch,
+            private = info.private,
+        )
+        cloudStore.saveRepository(verified)
+        return ResolvedRepository(
+            repository = verified,
+            detected = detected,
+            canPush = info.canPush,
+            message = if (info.canPush) mismatchMessage else str(R.string.cloud_repository_no_access, verified.fullName),
+            toast = if (info.canPush && newlyLinked) str(R.string.cloud_repository_connected, verified.fullName) else null,
+        )
+    }
+
+    /**
+     * Commits the open project and pushes it to the linked GitHub repository.
+     *
+     * Only offered with a verified write permission: pushing with a read-only
+     * account would fail halfway with a raw git error instead of an explanation.
+     */
+    fun pushProjectToRepository() {
+        val project = _state.value.activeProject ?: return
+        if (_state.value.cloudPushRunning) return
+        if (_state.value.isRunning || _state.value.projectTerminalRunning || _state.value.androidBuildRunning) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_repository_push_busy)) }
+            return
+        }
+        if (_state.value.githubLogin.isNullOrBlank()) {
+            _state.update { it.copy(cloudBuildConnectDialogVisible = true) }
+            return
+        }
+        val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id)
+        if (repository == null) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_project_repository_unavailable)) }
+            return
+        }
+        if (!_state.value.cloudRepositoryCanPush) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_repository_no_access, repository.fullName)) }
+            return
+        }
+        val root = runCatching { projectWorkspaceRoot(project) }.getOrNull()
+        if (root == null) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_repository_push_failed, str(R.string.cloud_repository_not_git))) }
+            return
+        }
+        _state.update {
+            it.copy(
+                cloudPushRunning = true,
+                cloudPushMessage = str(R.string.cloud_repository_pushing, repository.fullName),
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ensureGitHubGitCredentials()
+                    ProjectPublisher(root, projectGuestRoot(project), cloudGitRunner())
+                        .publish(cloudCommitMessage(project), repository.defaultBranch)
+                }
+            }
+            result.onSuccess { (sha, pushed) ->
+                val updated = repository.copy(lastPushedSha = sha)
+                cloudStore.saveRepository(updated)
+                _state.update {
+                    it.copy(
+                        cloudRepository = updated,
+                        cloudPushRunning = false,
+                        cloudPushMessage = null,
+                        toastMessage = if (pushed) {
+                            str(R.string.cloud_repository_pushed, repository.fullName)
+                        } else {
+                            str(R.string.cloud_repository_push_nothing)
+                        },
+                    )
+                }
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(
+                        cloudPushRunning = false,
+                        cloudPushMessage = null,
+                        toastMessage = str(
+                            R.string.cloud_repository_push_failed,
+                            error.message?.take(200) ?: str(R.string.cloud_build_failed_title),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Opens the linked repository in the browser. */
+    fun openCloudRepository() {
+        val url = _state.value.cloudRepository?.htmlUrl?.takeIf(String::isNotBlank) ?: return
+        openExternalUrl(url)
     }
 
     fun showCloudRepositoryDialog() {
@@ -4107,15 +4305,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 withContext(Dispatchers.IO) { ensureGitHubGitCredentials() }
                 val engine = cloudEngine(project) { progress ->
+                    // Status text follows the in-app language: the engine emits stable
+                    // keys and the arguments, so a record keeps switching language.
+                    val localized = localizedCloudMessage(
+                        message = progress.message,
+                        key = progress.messageKey,
+                        args = progress.messageArgs,
+                    )
                     _state.update { current ->
                         current.copy(
                             cloudBuildStatus = progress.status,
-                            cloudBuildMessage = progress.message ?: current.cloudBuildMessage,
+                            cloudBuildMessage = localized ?: current.cloudBuildMessage,
                             cloudBuildLogTail = progress.logTail,
                             cloudBuildRunning = progress.status.isActive,
                             cloudBuild = progress.record ?: current.cloudBuild,
                             androidBuildStage = cloudStatusToStage(progress.status),
-                            androidBuildMessage = progress.message ?: current.androidBuildMessage,
+                            androidBuildMessage = localized ?: current.androidBuildMessage,
                         )
                     }
                 }
@@ -4406,6 +4611,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return withChat
     }
 
+    /** Resolves an engine message key to text in the language picked in the app. */
+    private fun localizedCloudMessage(message: String?, key: CloudMessageKey?, args: List<String>): String? {
+        if (key == null) return message
+        return runCatching { str(key.stringRes, *args.toTypedArray()) }.getOrElse { message }
+    }
+
     private fun cloudFailureMessage(outcome: CloudBuildOutcome.Failure): String = when (outcome.reason) {
         UnrecoverableBuildReason.GITHUB_AUTHENTICATION -> str(R.string.cloud_unrecoverable_auth)
         UnrecoverableBuildReason.MISSING_PERMISSIONS -> str(R.string.cloud_unrecoverable_permissions)
@@ -4590,6 +4801,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         githubVerificationUri = null,
                         githubRepositories = emptyList(),
                         githubMessage = str(R.string.vm_signed_out),
+                        cloudRepositoryCanPush = false,
+                        cloudRepositoryChecking = false,
                     )
                 }
             }.onFailure { error ->

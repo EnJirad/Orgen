@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(mobile_harness_native C ASM)
+project(orqen_native C ASM)
 
 if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Orqen currently supports only arm64-v8a")
@@ -10,7 +10,7 @@ set(PROOT_ROOT "${PROJECT_ROOT}/third_party/proot/src")
 set(SHM_ROOT "${PROJECT_ROOT}/third_party/libandroid-shmem")
 set(TALLOC_ROOT "${PROJECT_ROOT}/third_party/talloc")
 
-add_library(pocketspawn SHARED pocket_spawn.c)
+add_library(orqenspawn SHARED orqen_spawn.c)
 
 add_library(talloc SHARED "${TALLOC_ROOT}/talloc.c")
 target_include_directories(talloc PUBLIC "${TALLOC_ROOT}")
@@ -132,6 +132,6 @@ add_custom_command(TARGET prootloader-carrier POST_BUILD
 
 # The loader is copied verbatim into libprootloader.so, so it needs the same
 # flexible-page-size alignment as the shared-library carrier targets.
-foreach(target pocketspawn talloc android-shmem prootloader proot proot-carrier prootloader-carrier)
+foreach(target orqenspawn talloc android-shmem prootloader proot proot-carrier prootloader-carrier)
     target_link_options(${target} PRIVATE "-Wl,-z,max-page-size=16384")
 endforeach()
