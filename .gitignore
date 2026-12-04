@@ -92,3 +92,4 @@ dist/update-test/
 *.key
 .env
 .env.*
+apk/
