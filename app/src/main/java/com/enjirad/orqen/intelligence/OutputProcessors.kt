@@ -56,10 +56,9 @@ internal object Out {
 
     fun isBlank(line: String): Boolean = line.isBlank()
 
-    /** Header that tells the model the text was condensed and how. */
+    /** Header that tells the model the text was condensed and how. Kept short on purpose: it is repeated on every tool result. */
     fun header(id: String, level: OutputLevel, originalLines: Int, keptLines: Int): String {
-        val percent = if (originalLines <= 0) 0 else ((originalLines - keptLines) * 100 / originalLines)
-        return "$MARKER $id/${level.storageId} · $originalLines lines → $keptLines lines (−$percent%) · original available at Full level"
+        return "$MARKER $id/${level.storageId} · $originalLines→$keptLines lines"
     }
 
     fun join(header: String, body: List<String>): String = buildString {
@@ -95,7 +94,10 @@ internal object Out {
 internal object GitStatusProcessor : OutputProcessor {
     override val id = "git-status"
 
-    private val porcelain = Regex("""^([ MARCUD?!]{1,2})\s+(.+)$""")
+    // Porcelain v1 is always "XY path" with the status starting at column 0, so the
+    // regex deliberately does not allow leading indentation. Indented hint lines such
+    // as `  (use "git add <file>..." ...)` must never be mistaken for entries.
+    private val porcelain = Regex("""^([ MARCUD?!]{2})\s(.+)$""")
     private val longEntry = Regex("""^\s*(modified|new file|deleted|renamed|typechange|copied):\s+(.+)$""")
     private val longSection = Regex("""^(Changes to be committed|Changes not staged for commit|Untracked files|Unmerged paths):\s*$""")
 
@@ -119,7 +121,7 @@ internal object GitStatusProcessor : OutputProcessor {
                     else -> "unstaged"
                 }
                 line.startsWith("nothing to commit") || line.contains("working tree clean") -> clean = true
-                line.isBlank() || line.startsWith("(") || line.startsWith("no changes added") -> Unit
+                line.isBlank() || line.trimStart().startsWith("(") || line.startsWith("no changes added") -> Unit
                 else -> {
                     val long = longEntry.find(line)
                     if (long != null) {
@@ -570,11 +572,19 @@ internal object PythonProcessor : OutputProcessor {
 internal object TestProcessor : OutputProcessor {
     override val id = "tests"
 
+    // Aggregate summary lines only. The count-based alternatives are anchored at the
+    // start of the line on purpose: without the anchor a per-test line such as
+    // `case12 PASSED` matches `\d+ (passed|...)`, so every single test would be
+    // promoted to a "summary". That made the rewritten text larger than the original
+    // on ordinary test runs and forced a needless fallback.
     private val summary = Regex(
-        """(Tests:\s.*|Test Suites:\s.*|\d+ (passed|failed|failing|skipped).*|\d+ tests? in .*|ok\s+\d+.*|FAILED\s+.*|[=]+\s+\d+ (passed|failed).*|BUILD (SUCCESSFUL|FAILED))""",
+        """(Tests:\s.*|Test Suites:\s.*|^\s*\d+ (passed|failed|failing|skipped).*|\d+ tests? in \d.*|^\s*ok\s+\d+.*|^FAILED\s+.*|^=+.*\d+ (passed|failed).*|BUILD (SUCCESSFUL|FAILED))""",
         RegexOption.IGNORE_CASE,
     )
-    private val failure = Regex("""(FAILED|✗|✘|×|AssertionError|Expected|Received|Traceback|Error:|Exception|at .+:\d+:\d+)""")
+    // `at .+:\d+` covers JVM/Kotlin frames (`at pkg.Cls.m(File.kt:88)`), JS frames
+    // (`at foo (/src/a.js:12:3)`) and Python frames (`File "x.py", line 3` is
+    // handled by the Traceback branch).
+    private val failure = Regex("""(FAILED|✗|✘|×|AssertionError|Expected|Received|Traceback|Error:|Exception|at .+:\d+)""")
     private val passing = Regex("""(PASSED|✓|✔|^\s*ok\b)""")
 
     override fun process(output: String, level: OutputLevel, role: AgentRole, command: ClassifiedCommand): String? {

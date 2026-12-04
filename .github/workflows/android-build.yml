@@ -207,8 +207,15 @@ jobs:
           "${build_tools}/apksigner" verify --verbose --print-certs "${GITHUB_WORKSPACE}/debug.apk" \
             | tee "${RUNNER_TEMP}/apk-verify.txt"
 
-          grep -q "Verified using v1 scheme (JAR signing): true" "${RUNNER_TEMP}/apk-verify.txt"
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "${RUNNER_TEMP}/apk-verify.txt"
+          # minSdkVersion is 28, so Android 9+ verifies this APK with APK Signature
+          # Scheme v3. apksigner therefore emits a v3 signature and does not add the
+          # v1/v2 schemes that only older platforms need. Require that at least one
+          # scheme verified *and* that the certificate is the persistent Orqen key.
+          if ! grep -qE "Verified using v[123](\.[0-9])? scheme .*: true" "${RUNNER_TEMP}/apk-verify.txt"; then
+            echo "::error::APK carries no verified signature."
+            exit 1
+          fi
+          grep -E "Verified using v[0-9.]+ scheme" "${RUNNER_TEMP}/apk-verify.txt" || true
 
           digest="$(awk -F': ' '/Signer #1 certificate SHA-256 digest/ { print $2; exit }' "${RUNNER_TEMP}/apk-verify.txt" | tr -d '[:space:]:' | tr 'a-f' 'A-F')"
           expected="$(tr -d '[:space:]:' < docs/build/signing-fingerprint.txt | tr 'a-f' 'A-F')"
@@ -224,6 +231,9 @@ jobs:
         run: |
           set -euo pipefail
           apk_size="$(stat -c %s debug.apk)"
+          # Which schemes the produced APK actually carries (derived, not assumed).
+          schemes="$(awk '/^Verified using v[0-9.]+ scheme/ && /: true$/ { print $3 }' \
+            "${RUNNER_TEMP}/apk-verify.txt" | paste -sd+ -)"
           mkdir -p docs/build
           cat > docs/build/build-info.json <<EOF
           {
@@ -237,7 +247,7 @@ jobs:
             "sha256": "$(cut -d' ' -f1 debug.apk.sha256)",
             "minSdk": 28,
             "targetSdk": 28,
-            "signatureScheme": "v1+v2+v3",
+            "signatureScheme": "${schemes}",
             "certificateSha256": "$(tr -d '[:space:]:' < docs/build/signing-fingerprint.txt)"
           }
           EOF
@@ -279,7 +289,7 @@ jobs:
             echo "* Runner: \`${RUNNER_OS}\`"
             echo "* NDK: \`${{ steps.ndk.outputs.version }}\`"
             echo "* Build tools: \`${ORQEN_BUILD_TOOLS}\`"
-            echo "* APK: \`debug.apk\` (v1 + v2 + v3 signatures, persistent key)"
+            echo "* APK: \`debug.apk\` (signed with the persistent Orqen release key)"
             echo ""
             echo "Download the APK from the repository root or from this run's artifacts."
           } >> "$GITHUB_STEP_SUMMARY"
