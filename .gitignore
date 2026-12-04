@@ -85,3 +85,10 @@ dist/update-test/
 # The brand pack is committed as an archive (`.ai/orqen-brand-assets.zip`); the
 # unpacked copy is a working directory, not a second source of truth.
 .ai/orqen-brand-assets/
+# Orqen cloud build exclusions
+.orqen/artifacts/
+*.apk.sha256
+*.pem
+*.key
+.env
+.env.*
