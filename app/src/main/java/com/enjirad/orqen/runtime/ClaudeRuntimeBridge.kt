@@ -216,7 +216,7 @@ class ClaudeRuntimeBridge(
                 add("--model")
                 add(launch.environment["ANTHROPIC_MODEL"] ?: provider.model)
                 add("--max-turns")
-                add("25")
+                add(CLAUDE_MAX_TURNS.toString())
                 addAll(skillSession?.arguments.orEmpty())
             }
             Log.d("ClaudeBridge", "Launching command: $command")
@@ -1151,6 +1151,14 @@ class ClaudeRuntimeBridge(
     private class ProviderSessionException(message: String) : IllegalStateException(message)
 
     companion object {
+        /**
+         * Upper bound on agent turns within a single prompt. The former value (25) was low
+         * enough that ordinary multi-file tasks reached it and the agent stopped on its own
+         * partway through a job, which looked like an unexplained auto-stop. A bound is still
+         * wanted so a runaway loop cannot spend tokens forever, but it must be high enough for
+         * real work to finish in one run.
+         */
+        internal const val CLAUDE_MAX_TURNS = 200
         private const val MAX_DIFF_LINES = 2_000
         private const val MAX_RENDERED_DIFF_LINES = 600
         private const val MAX_DIFF_FILE_BYTES = 1_000_000L

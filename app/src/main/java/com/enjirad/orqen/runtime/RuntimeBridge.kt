@@ -58,6 +58,11 @@ object RuntimeLaunchConfigBuilder {
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" to "1",
             "DISABLE_TELEMETRY" to "1",
             "DISABLE_ERROR_REPORTING" to "1",
+            // Claude Code abandons a provider request once its own API deadline expires and
+            // reports "Request timed out." That default is tuned for a laptop on a fast link.
+            // A phone on mobile data running a long agent turn routinely needs far longer, so
+            // give every request a long explicit budget instead of the built-in default.
+            "API_TIMEOUT_MS" to "600000",
         )
         when (profile.kind.protocol) {
             com.enjirad.orqen.model.ProviderProtocol.CLAUDE_LOGIN -> {

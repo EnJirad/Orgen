@@ -5,6 +5,7 @@ import com.enjirad.orqen.model.ProviderProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RuntimeLaunchConfigBuilderTest {
@@ -134,5 +135,24 @@ class RuntimeLaunchConfigBuilderTest {
         assertEquals("https://opencode.ai/inference/go/anthropic", config.environment["ANTHROPIC_BASE_URL"])
         assertEquals("deepseek-v4.1-flash", config.environment["ANTHROPIC_MODEL"])
         assertEquals("oc_sk_secret", config.environment["ANTHROPIC_AUTH_TOKEN"])
+    }
+
+    @Test
+    fun longRunningRequestsGetAGenerousExplicitTimeout() {
+        // Claude Code gives up on a provider request when its own API deadline expires and
+        // reports "Request timed out." That default assumes a fast desktop link, so a phone
+        // running a long agent turn tripped it. Every launch sets a long explicit budget.
+        val config = RuntimeLaunchConfigBuilder.build(
+            ProviderProfile(ProviderKind.CUSTOM, "https://example.test/anthropic", "custom-model", true),
+        )
+
+        assertEquals("600000", config.environment["API_TIMEOUT_MS"])
+    }
+
+    @Test
+    fun agentTurnCapAllowsMultiFileTasksToFinish() {
+        // A cap of 25 turns ended ordinary multi-file tasks partway through, which users saw as
+        // the agent stopping by itself. The bound must stay, but high enough to finish real work.
+        assertTrue(ClaudeRuntimeBridge.CLAUDE_MAX_TURNS >= 100)
     }
 }
