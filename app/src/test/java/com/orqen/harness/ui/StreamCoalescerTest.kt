@@ -44,12 +44,15 @@ class StreamCoalescerTest {
         val clock = Clock()
         val coalescer = StreamCoalescer(intervalMillis = 40L, clock = { clock.now })
 
-        coalescer.append("a")
-        coalescer.append("b")
-        coalescer.append("c")
+        // The first delta leaves immediately; everything after it waits for the interval.
+        assertEquals("a", coalescer.append("a"))
+        assertNull(coalescer.append("b"))
+        assertNull(coalescer.append("c"))
+        assertTrue(coalescer.hasPending())
 
-        assertEquals("abc", coalescer.drain())
+        assertEquals("bc", coalescer.drain())
         assertEquals("", coalescer.drain())
+        assertFalse(coalescer.hasPending())
     }
 
     @Test

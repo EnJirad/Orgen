@@ -1793,7 +1793,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * the user swipes the app away. The notification's stop action cancels the run itself.
      */
     private fun startAgentRunForegroundService(project: Project) {
-        RuntimeTaskController.stopAction = { stopTask() }
+        // The action must outlive this view model: point it at the process-scoped host.
+        RuntimeTaskController.stopAction = { AgentRunHost.stopRunning() }
         runCatching {
             ContextCompat.startForegroundService(
                 getApplication(),

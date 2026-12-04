@@ -266,6 +266,17 @@ object AgentRunHost {
         scope.launch { runCatching { registry.require(kindOf(request)).runtime.respondToApproval(request, approved) } }
     }
 
+    /**
+     * Stops whatever is running, without needing a screen.
+     *
+     * The foreground notification's Stop action uses this: it must keep working after the
+     * activity is gone, so it cannot capture a view model.
+     */
+    fun stopRunning() {
+        val kind = runningKind ?: return
+        stop(kind)
+    }
+
     fun stop(kind: AgentKind) {
         if (!installed) return
         scope.launch {

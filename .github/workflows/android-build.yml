@@ -151,10 +151,9 @@ jobs:
           echo "Signing key matches the recorded Orqen release certificate."
 
       - name: Run unit tests
-        # Non-blocking on the first pass so a single flaky assertion cannot block a
-        # usable APK; the report is published and the step is promoted to blocking
-        # once the suite is green.
-        continue-on-error: true
+        # Blocking: a red suite must not publish an APK. It used to be
+        # continue-on-error, which silently hid a real compile failure and a
+        # wrong assertion for several runs.
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --stacktrace \
