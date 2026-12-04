@@ -33,6 +33,11 @@ val hasUploadSigning = listOf(
 ).all { !it.isNullOrBlank() }
 val runtimeReleaseBaseUrl =
     "https://github.com/EnJirad/Orgen/releases/download/runtime-2026.09.4"
+// Orqen owns the primary location above. Until the bundles are mirrored into our
+// own release, fall back to the upstream release that hosts the exact same
+// bundle files and checksums so first-run setup never dead-ends on a 404.
+val runtimeReleaseFallbackBaseUrl =
+    "https://github.com/techjarves/Mobile-Harness/releases/download/runtime-2026.09.4"
 val appUpdateManifestUrl =
     "https://github.com/EnJirad/Orgen/releases/latest/download/orqen-update.json"
 val runtimeBundleDir = rootProject.layout.projectDirectory.dir("dist/runtime-bundles")
@@ -111,6 +116,7 @@ android {
             dimension = "runtimeDelivery"
             buildConfigField("boolean", "OFFLINE_RUNTIME_BUNDLES", "false")
             buildConfigField("String", "RUNTIME_RELEASE_BASE_URL", buildConfigString(runtimeReleaseBaseUrl))
+            buildConfigField("String", "RUNTIME_RELEASE_FALLBACK_BASE_URL", buildConfigString(runtimeReleaseFallbackBaseUrl))
             buildConfigField("String", "APP_UPDATE_MANIFEST_URL", buildConfigString(appUpdateManifestUrl))
             buildConfigField("String", "APP_VARIANT", "\"online\"")
         }
@@ -118,6 +124,7 @@ android {
             dimension = "runtimeDelivery"
             buildConfigField("boolean", "OFFLINE_RUNTIME_BUNDLES", "true")
             buildConfigField("String", "RUNTIME_RELEASE_BASE_URL", buildConfigString(runtimeReleaseBaseUrl))
+            buildConfigField("String", "RUNTIME_RELEASE_FALLBACK_BASE_URL", buildConfigString(runtimeReleaseFallbackBaseUrl))
             buildConfigField("String", "APP_UPDATE_MANIFEST_URL", buildConfigString(appUpdateManifestUrl))
             buildConfigField("String", "APP_VARIANT", "\"offline\"")
         }

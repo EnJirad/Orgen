@@ -16,6 +16,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -1075,13 +1076,42 @@ class RuntimeInstaller(private val context: Context) {
         }
 
         val destination = runtimeBundleDownloadFile(downloads, context.noBackupFilesDir, bundle.label, bundle.fileName)
-        val url = "${BuildConfig.RUNTIME_RELEASE_BASE_URL}/${bundle.fileName}"
         val downloadingLabel = str(R.string.rt_install_downloading_bundle, bundle.label)
-        downloadVerified(url, destination, bundle.sha256, expectedBytes = bundle.compressedBytes) { downloaded, total ->
-            val ratio = if (total > 0) downloaded.toFloat() / total else 0f
-            onProgress(RuntimeInstallProgress(downloadingLabel, from + ratio * (to - from), downloaded, total.takeIf { it > 0 }))
+        val candidates = runtimeBundleUrls(bundle.fileName)
+        var failure: Throwable? = null
+        for ((index, url) in candidates.withIndex()) {
+            if (index > 0) {
+                // A missing asset on the primary mirror must not dead-end onboarding:
+                // retry the same verified bundle from the fallback location.
+                onProgress(RuntimeInstallProgress(downloadingLabel, from, indeterminate = true))
+            }
+            try {
+                downloadVerified(url, destination, bundle.sha256, expectedBytes = bundle.compressedBytes) { downloaded, total ->
+                    val ratio = if (total > 0) downloaded.toFloat() / total else 0f
+                    onProgress(RuntimeInstallProgress(downloadingLabel, from + ratio * (to - from), downloaded, total.takeIf { it > 0 }))
+                }
+                return destination
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                failure = error
+            }
         }
-        return destination
+        throw failure ?: IllegalStateException("No download location is configured for the ${bundle.label} bundle")
+    }
+
+    /** Primary Orqen mirror first, then the verified fallback, with duplicates removed. */
+    private fun runtimeBundleUrls(fileName: String): List<String> = buildList {
+        val bases = listOf(
+            BuildConfig.RUNTIME_RELEASE_BASE_URL,
+            BuildConfig.RUNTIME_RELEASE_FALLBACK_BASE_URL,
+        )
+        bases.forEach { base ->
+            if (base.isNotBlank()) {
+                val url = "${base.trimEnd('/')}/$fileName"
+                if (url !in this) add(url)
+            }
+        }
     }
 
     private suspend fun installZipAsset(
