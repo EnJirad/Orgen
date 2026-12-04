@@ -124,7 +124,7 @@ private data class KeyConnectionStatus(
     val label: String = if (successful == true) "Verified" else "Failed",
 )
 
-private enum class ProvidersHubTab { RECOMMENDED, CUSTOM }
+private enum class ProvidersHubTab { RECOMMENDED, CUSTOM, AIPASS }
 
 private const val ENTRY_ANTIGRAVITY = "ANTIGRAVITY"
 
@@ -234,6 +234,11 @@ fun AgentScreen(
     onSetAntigravityModel: (String) -> Unit = {},
     onSetAntigravityEffort: (String) -> Unit = {},
     onOpenMcpServers: () -> Unit = {},
+    onSaveAiPassConfig: (com.orqen.harness.aipass.AiPassProviderConfig, String) -> Unit = { _, _ -> },
+    onActivateAiPass: (com.orqen.harness.aipass.AiPassProviderConfig, String) -> Unit = { _, _ -> },
+    onTestAiPassConnection: suspend (com.orqen.harness.aipass.AiPassProviderConfig, String) -> com.orqen.harness.aipass.AiPassTransportResult = { _, _ ->
+        com.orqen.harness.aipass.AiPassTransportResult.Failure("Not configured")
+    },
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -279,10 +284,10 @@ fun AgentScreen(
 
     var activeHubTab by rememberSaveable {
         mutableStateOf(
-            if (state.agentKind != AgentKind.ANTIGRAVITY && state.provider.kind == ProviderKind.CUSTOM) {
-                ProvidersHubTab.CUSTOM
-            } else {
-                ProvidersHubTab.RECOMMENDED
+            when {
+                state.agentKind == AgentKind.AIPASS -> ProvidersHubTab.AIPASS
+                state.agentKind != AgentKind.ANTIGRAVITY && state.provider.kind == ProviderKind.CUSTOM -> ProvidersHubTab.CUSTOM
+                else -> ProvidersHubTab.RECOMMENDED
             },
         )
     }
@@ -967,10 +972,10 @@ fun AgentScreen(
                         Column {
                             Text(stringResource(R.string.agent_screen_title), fontWeight = FontWeight.Bold, fontSize = 17.sp)
                             Text(
-                                if (isAntigravity) {
-                                    "Antigravity · ${formatAntigravityModelName(state.antigravityModel)}"
-                                } else {
-                                    "${state.provider.kind.localizedTitle()} · ${state.provider.model.ifBlank { state.agentKind.localizedTitle() }}"
+                                when (state.agentKind) {
+                                    AgentKind.ANTIGRAVITY -> "Antigravity · ${formatAntigravityModelName(state.antigravityModel)}"
+                                    AgentKind.AIPASS -> stringResource(R.string.aipass_active_route, state.aiPassConfig.executorDisplayLabel)
+                                    else -> "${state.provider.kind.localizedTitle()} · ${state.provider.model.ifBlank { state.agentKind.localizedTitle() }}"
                                 },
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1027,21 +1032,21 @@ fun AgentScreen(
                 )
             }
 
-            // ── 2. Two-Tab Switcher (Recommended | Custom) ──
+            // ── 2. Tab Switcher (Recommended | Custom | AiPASS) ──
             item(key = "providers-hub-tabs") {
                 ProvidersTwoTabBar(
                     activeTab = activeHubTab,
-                    isCustomActive = !isAntigravity && state.provider.kind == ProviderKind.CUSTOM,
+                    isCustomActive = !isAntigravity && state.agentKind != AgentKind.AIPASS && state.provider.kind == ProviderKind.CUSTOM,
+                    isAiPassActive = state.agentKind == AgentKind.AIPASS,
                     onSelectTab = { tab ->
                         activeHubTab = tab
                         if (tab == ProvidersHubTab.CUSTOM) {
                             if (selectedKind != ProviderKind.CUSTOM) {
                                 selectProviderForEditing(ProviderKind.CUSTOM)
                             }
-                        } else {
-                            // Restore expanded recommended card if none is selected
+                        } else if (tab == ProvidersHubTab.RECOMMENDED) {
                             if (selectedKind == ProviderKind.CUSTOM) {
-                                val fallback = if (state.agentKind == AgentKind.ANTIGRAVITY) null else state.provider.kind.takeUnless { it == ProviderKind.CUSTOM }
+                                val fallback = if (state.agentKind == AgentKind.ANTIGRAVITY || state.agentKind == AgentKind.AIPASS) null else state.provider.kind.takeUnless { it == ProviderKind.CUSTOM }
                                 if (fallback != null) {
                                     selectProviderForEditing(fallback)
                                     expandedEntryId = fallback.name
@@ -1331,6 +1336,20 @@ fun AgentScreen(
                         onDiscover = ::discoverModels,
                         onActivate = ::validateAndActivateCurrentProvider,
                         onTestActive = onPing,
+                    )
+                }
+            } else if (activeHubTab == ProvidersHubTab.AIPASS) {
+                // ── Tab 3: Native AiPASS Composite Provider ──
+                item(key = "aipass-settings") {
+                    AiPassProviderSettingsCard(
+                        state = state,
+                        isActive = state.agentKind == AgentKind.AIPASS,
+                        initialConfig = state.aiPassConfig,
+                        hasSavedAiPassSecret = state.hasSavedAiPassSecret,
+                        hasSavedExecutorKey = { kind -> getSavedApiKeys(kind).isNotEmpty() },
+                        onSaveConfig = onSaveAiPassConfig,
+                        onActivateAiPass = onActivateAiPass,
+                        onTestConnection = onTestAiPassConnection,
                     )
                 }
             } else {
@@ -1848,15 +1867,16 @@ private fun ActiveAiSummaryCard(
     onTest: () -> Unit,
 ) {
     val isAntigravity = state.agentKind == AgentKind.ANTIGRAVITY
-    val activeProviderTitle = if (isAntigravity) {
-        "Antigravity"
-    } else {
-        state.provider.kind.localizedTitle()
+    val isAiPass = state.agentKind == AgentKind.AIPASS
+    val activeProviderTitle = when {
+        isAntigravity -> "Antigravity"
+        isAiPass -> stringResource(R.string.aipass_active_route, state.aiPassConfig.executorDisplayLabel)
+        else -> state.provider.kind.localizedTitle()
     }
-    val activeModelTitle = if (isAntigravity) {
-        formatAntigravityModelName(state.antigravityModel)
-    } else {
-        state.provider.model.ifBlank { stringResource(R.string.agent_select_model) }
+    val activeModelTitle = when {
+        isAntigravity -> formatAntigravityModelName(state.antigravityModel)
+        isAiPass -> state.aiPassConfig.executorModel.ifBlank { state.aiPassConfig.executorDisplayLabel }
+        else -> state.provider.model.ifBlank { stringResource(R.string.agent_select_model) }
     }
     val engineTitle = state.agentKind.localizedTitle()
 
@@ -1988,6 +2008,7 @@ private fun ActiveAiSummaryCard(
 private fun ProvidersTwoTabBar(
     activeTab: ProvidersHubTab,
     isCustomActive: Boolean,
+    isAiPassActive: Boolean = false,
     onSelectTab: (ProvidersHubTab) -> Unit,
 ) {
     Surface(
@@ -2003,6 +2024,7 @@ private fun ProvidersTwoTabBar(
             val tabs = listOf(
                 Triple(ProvidersHubTab.RECOMMENDED, stringResource(R.string.providers_tab_recommended), Icons.Default.AutoAwesome),
                 Triple(ProvidersHubTab.CUSTOM, stringResource(R.string.providers_tab_custom), Icons.Default.Tune),
+                Triple(ProvidersHubTab.AIPASS, stringResource(R.string.providers_tab_aipass), Icons.Default.Psychology),
             )
             tabs.forEach { (tab, title, icon) ->
                 val selected = activeTab == tab
@@ -2015,7 +2037,7 @@ private fun ProvidersTwoTabBar(
                         .clickable { onSelectTab(tab) },
                 ) {
                     Row(
-                        modifier = Modifier.padding(vertical = 11.dp, horizontal = 8.dp),
+                        modifier = Modifier.padding(vertical = 11.dp, horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
@@ -2023,19 +2045,19 @@ private fun ProvidersTwoTabBar(
                             imageVector = icon,
                             contentDescription = null,
                             tint = if (selected) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             title,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (tab == ProvidersHubTab.CUSTOM && isCustomActive) {
-                            Spacer(Modifier.width(5.dp))
+                        if ((tab == ProvidersHubTab.CUSTOM && isCustomActive) || (tab == ProvidersHubTab.AIPASS && isAiPassActive)) {
+                            Spacer(Modifier.width(4.dp))
                             Box(Modifier.size(6.dp).background(OrqenEmerald, CircleShape))
                         }
                     }

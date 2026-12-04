@@ -2647,6 +2647,9 @@ private fun RootScreenHost(
                     onSetAntigravityModel = viewModel::setAntigravityModel,
                     onSetAntigravityEffort = viewModel::setAntigravityEffort,
                     onOpenMcpServers = onOpenMcpServers,
+                    onSaveAiPassConfig = viewModel::saveAiPassConfig,
+                    onActivateAiPass = viewModel::activateAiPass,
+                    onTestAiPassConnection = viewModel::testAiPassConnection,
                 )
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
@@ -4500,8 +4503,16 @@ private fun ReadOnlyProjectScreen(
                 readOnlyBlocked = state.isRunning || state.projectTerminalRunning,
                 onContinueHere = onContinueHere,
                 telemetryDisplayConfig = state.telemetryDisplayConfig,
-                telemetryProvider = if (state.agentKind == AgentKind.ANTIGRAVITY) "Antigravity" else state.provider.kind.title,
-                telemetryModel = if (state.agentKind == AgentKind.ANTIGRAVITY) state.antigravityModel else state.provider.model,
+                telemetryProvider = when (state.agentKind) {
+                    AgentKind.ANTIGRAVITY -> "Antigravity"
+                    AgentKind.AIPASS -> "AiPASS → ${state.aiPassConfig.executorDisplayLabel}"
+                    else -> state.provider.kind.title
+                },
+                telemetryModel = when (state.agentKind) {
+                    AgentKind.ANTIGRAVITY -> state.antigravityModel
+                    AgentKind.AIPASS -> state.aiPassConfig.executorModel
+                    else -> state.provider.model
+                },
             )
         }
     }

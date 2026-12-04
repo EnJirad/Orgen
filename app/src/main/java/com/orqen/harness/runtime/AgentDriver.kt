@@ -45,42 +45,61 @@ class AgentRegistry(drivers: List<AgentDriver>) {
             claude: RuntimeBridge,
             deepSeek: RuntimeBridge,
             antigravity: RuntimeBridge,
+            aiPass: RuntimeBridge? = null,
         ) = AgentRegistry(
-            listOf(
-                BuiltInAgentDriver(
-                    AgentKind.CLAUDE_CODE,
-                    claude,
-                    setOf(
-                        AgentCapability.API_KEY,
-                        AgentCapability.ACCOUNT_LOGIN,
-                        AgentCapability.PROVIDER_PICKER,
-                        AgentCapability.MODEL_PICKER,
-                        AgentCapability.RESUME,
-                        AgentCapability.INTERACTIVE_APPROVALS,
+            buildList {
+                add(
+                    BuiltInAgentDriver(
+                        AgentKind.CLAUDE_CODE,
+                        claude,
+                        setOf(
+                            AgentCapability.API_KEY,
+                            AgentCapability.ACCOUNT_LOGIN,
+                            AgentCapability.PROVIDER_PICKER,
+                            AgentCapability.MODEL_PICKER,
+                            AgentCapability.RESUME,
+                            AgentCapability.INTERACTIVE_APPROVALS,
+                        ),
                     ),
-                ),
-                BuiltInAgentDriver(
-                    AgentKind.DEEPSEEK_HARNESS,
-                    deepSeek,
-                    setOf(
-                        AgentCapability.API_KEY,
-                        AgentCapability.PROVIDER_PICKER,
-                        AgentCapability.MODEL_PICKER,
-                        AgentCapability.RESUME,
-                        AgentCapability.INTERACTIVE_APPROVALS,
+                )
+                add(
+                    BuiltInAgentDriver(
+                        AgentKind.DEEPSEEK_HARNESS,
+                        deepSeek,
+                        setOf(
+                            AgentCapability.API_KEY,
+                            AgentCapability.PROVIDER_PICKER,
+                            AgentCapability.MODEL_PICKER,
+                            AgentCapability.RESUME,
+                            AgentCapability.INTERACTIVE_APPROVALS,
+                        ),
                     ),
-                ),
-                BuiltInAgentDriver(
-                    AgentKind.ANTIGRAVITY,
-                    antigravity,
-                    setOf(
-                        AgentCapability.ACCOUNT_LOGIN,
-                        AgentCapability.MODEL_PICKER,
-                        AgentCapability.REASONING_EFFORT,
-                        AgentCapability.RESUME,
+                )
+                add(
+                    BuiltInAgentDriver(
+                        AgentKind.ANTIGRAVITY,
+                        antigravity,
+                        setOf(
+                            AgentCapability.ACCOUNT_LOGIN,
+                            AgentCapability.MODEL_PICKER,
+                            AgentCapability.REASONING_EFFORT,
+                            AgentCapability.RESUME,
+                        ),
                     ),
-                ),
-            ),
+                )
+                add(
+                    BuiltInAgentDriver(
+                        AgentKind.AIPASS,
+                        aiPass ?: claude,
+                        setOf(
+                            AgentCapability.API_KEY,
+                            AgentCapability.MODEL_PICKER,
+                            AgentCapability.REASONING_EFFORT,
+                            AgentCapability.INTERACTIVE_APPROVALS,
+                        ),
+                    ),
+                )
+            },
         )
     }
 }

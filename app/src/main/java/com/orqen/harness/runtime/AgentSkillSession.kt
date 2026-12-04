@@ -69,16 +69,19 @@ internal class AgentSkillSession private constructor(
                     AgentKind.CLAUDE_CODE -> "/root/.claude/skills"
                     AgentKind.DEEPSEEK_HARNESS -> "/root/.agents/skills"
                     AgentKind.ANTIGRAVITY -> "/root/.gemini/config/skills"
+                    AgentKind.AIPASS -> "/root/.claude/skills"
                 }
                 val competing = when (kind) {
                     AgentKind.CLAUDE_CODE -> listOf(".claude/skills")
                     AgentKind.DEEPSEEK_HARNESS -> listOf(".agents/skills", ".dsh/skills")
                     AgentKind.ANTIGRAVITY -> listOf(".agents/skills", ".agent/skills")
+                    AgentKind.AIPASS -> listOf(".claude/skills")
                 }
                 val legacyPersonal = when (kind) {
                     AgentKind.CLAUDE_CODE -> emptyList()
                     AgentKind.DEEPSEEK_HARNESS -> listOf("root/.dsh/skills")
                     AgentKind.ANTIGRAVITY -> listOf("root/.gemini/antigravity-cli/skills", "root/.gemini/skills")
+                    AgentKind.AIPASS -> emptyList()
                 }
                 for (skill in enabled) {
                     if (skill.name == REA_SKILL && selected != REA_SKILL && !OnDeviceRea(context).skillInstalled()) continue
@@ -142,6 +145,7 @@ internal class AgentSkillSession private constructor(
                         File(staging, "dsh-mcp.yaml").writeText(deepSeekMcpOverlay(servers))
                         listOf("--patch", "$sessionPath/dsh-mcp.yaml")
                     }
+                    AgentKind.AIPASS -> emptyList()
                 }
                 val status = if (reaEnabled) statusFile(context, kind) else null
                 return AgentSkillSession(staging, status, paths, binds, arguments)

@@ -129,6 +129,8 @@ object AgentRunHost {
         private set
     lateinit var antigravity: AntigravityRuntimeBridge
         private set
+    lateinit var aiPass: com.orqen.harness.aipass.AiPassRuntimeBridge
+        private set
     lateinit var registry: AgentRegistry
         private set
 
@@ -163,9 +165,22 @@ object AgentRunHost {
                     }
                 },
             )
-            registry = AgentRegistry.builtIns(claude, deepSeek, antigravity)
+            aiPass = com.orqen.harness.aipass.AiPassRuntimeBridge(
+                context = application,
+                preferences = preferences,
+                vault = vault,
+                bridgeForExecutor = { kind ->
+                    when (com.orqen.harness.aipass.AiPassProviderConfig.sanitizeExecutorAgent(kind)) {
+                        AgentKind.DEEPSEEK_HARNESS -> deepSeek
+                        AgentKind.ANTIGRAVITY -> antigravity
+                        else -> claude
+                    }
+                },
+                activeSessionKey = { "$runProjectId/${activeChatId.orEmpty()}" },
+            )
+            registry = AgentRegistry.builtIns(claude, deepSeek, antigravity, aiPass)
 
-            listOf(claude, deepSeek, antigravity).forEach { bridge ->
+            listOf(claude, deepSeek, antigravity, aiPass).forEach { bridge ->
                 scope.launch {
                     bridge.events.collect { event ->
                         record(event)

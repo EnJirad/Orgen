@@ -491,6 +491,10 @@ data class AppUiState(
     /** Persisted display preferences for minimal chat & collapsible telemetry. */
     val telemetryDisplayConfig: com.orqen.harness.intelligence.TelemetryDisplayConfig =
         com.orqen.harness.intelligence.TelemetryDisplayConfig.DEFAULT,
+    /** Isolated configuration for the native AiPASS composite provider. */
+    val aiPassConfig: com.orqen.harness.aipass.AiPassProviderConfig =
+        com.orqen.harness.aipass.AiPassProviderConfig.DEFAULT,
+    val hasSavedAiPassSecret: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -614,6 +618,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             backupFeatureSeen = preferences.backupFeatureSeen,
             intelligenceConfig = preferences.loadIntelligenceConfig(),
             telemetryDisplayConfig = preferences.loadTelemetryDisplayConfig(),
+            aiPassConfig = preferences.loadAiPassConfig(),
+            hasSavedAiPassSecret = vault.contains(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY),
             githubActionsBuildOnly = cloudStore.buildOnlyEnabled,
         ),
     ).also {
@@ -2303,6 +2309,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setTelemetryDisplayConfig(config: com.orqen.harness.intelligence.TelemetryDisplayConfig) {
         preferences.saveTelemetryDisplayConfig(config)
         _state.update { it.copy(telemetryDisplayConfig = config) }
+    }
+
+    fun saveAiPassConfig(config: com.orqen.harness.aipass.AiPassProviderConfig, secret: String) {
+        val safe = config.sanitized()
+        preferences.saveAiPassConfig(safe)
+        if (secret.isNotBlank()) {
+            vault.put(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY, secret.trim())
+        }
+        val sessionKey = activeTelemetrySessionKey()
+        if (sessionKey.isNotBlank() && sessionKey != "/") {
+            preferences.saveAiPassSessionSnapshot(
+                com.orqen.harness.aipass.AiPassSessionSnapshot(sessionKey, safe),
+            )
+        }
+        _state.update {
+            it.copy(
+                aiPassConfig = safe,
+                hasSavedAiPassSecret = vault.contains(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY),
+            )
+        }
+    }
+
+    fun activateAiPass(config: com.orqen.harness.aipass.AiPassProviderConfig, secret: String) {
+        if (_state.value.isRunning) {
+            _state.update { it.copy(toastMessage = str(R.string.vm_stop_agent_before_switching)) }
+            return
+        }
+        saveAiPassConfig(config, secret)
+        selectAgent(AgentKind.AIPASS)
+    }
+
+    suspend fun testAiPassConnection(
+        config: com.orqen.harness.aipass.AiPassProviderConfig,
+        secret: String,
+    ): com.orqen.harness.aipass.AiPassTransportResult = withContext(Dispatchers.IO) {
+        val effectiveSecret = secret.trim().ifBlank {
+            vault.get(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY).orEmpty()
+        }
+        com.orqen.harness.aipass.HttpAiPassTransport().testConnection(config.sanitized(), effectiveSecret)
     }
 
     /** Live per-session context telemetry map; observed only by the compact context indicator. */

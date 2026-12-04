@@ -536,4 +536,35 @@
     <string name="telemetry_toggle_speed">ความเร็วในการสร้าง</string>
     <string name="telemetry_toggle_duration">ระยะเวลาการทำงาน</string>
     <string name="telemetry_toggle_activity">กิจกรรมของ AI</string>
+
+    <!-- Native AiPASS Composite Provider -->
+    <string name="agent_title_aipass">AiPASS</string>
+    <string name="agent_subtitle_aipass">Planner–Executor · AiPASS สมองหลัก + Executor ที่เลือก</string>
+    <string name="providers_tab_aipass">AiPASS</string>
+    <string name="aipass_brain_section_title">ตั้งค่าสมองหลัก (AiPASS Brain)</string>
+    <string name="aipass_brain_section_desc">AiPASS ทำหน้าที่เป็นสมองหลักแบบคงที่สำหรับวิเคราะห์ วางแผน ออกใบงาน ตรวจสอบ และสรุปคำตอบ</string>
+    <string name="aipass_endpoint_label">URL เอนด์พอยต์ AiPASS ที่ได้รับอนุญาต</string>
+    <string name="aipass_endpoint_placeholder">https://your-authorized-aipass-gateway/v1</string>
+    <string name="aipass_protocol_label">โปรโตคอลการเชื่อมต่อ</string>
+    <string name="aipass_auth_token_label">โทเคน / คีย์ API ของ AiPASS</string>
+    <string name="aipass_auth_token_saved">บันทึกข้อมูลรับรองแบบเข้ารหัสแล้ว</string>
+    <string name="aipass_planner_model_label">โมเดล Planner (หากบริการรองรับ)</string>
+    <string name="aipass_test_connection">ทดสอบการเชื่อมต่อ AiPASS</string>
+    <string name="aipass_connection_ok">เชื่อมต่อ AiPASS สำเร็จ</string>
+    <string name="aipass_executor_section_title">ตั้งค่าตัวลงมือทำ (Executor)</string>
+    <string name="aipass_executor_section_desc">เลือกผู้ให้บริการที่มีอยู่ใน Orqen เป็น Executor สำหรับแก้ไฟล์ รันคำสั่ง บิลด์ และเทสต์ โดยใช้คีย์ที่บันทึกไว้เดิมอัตโนมัติ</string>
+    <string name="aipass_executor_provider_label">ผู้ให้บริการ Executor</string>
+    <string name="aipass_executor_model_label">โมเดลของ Executor</string>
+    <string name="aipass_executor_effort_label">ระดับการคิดของ Executor</string>
+    <string name="aipass_executor_reuses_key">ใช้คีย์/บัญชีที่บันทึกไว้เดิมของผู้ให้บริการนี้</string>
+    <string name="aipass_executor_needs_key">ยังไม่มีคีย์ที่บันทึกไว้สำหรับผู้ให้บริการนี้ (ตั้งค่าได้ในแท็บ แนะนำ/กำหนดเอง)</string>
+    <string name="aipass_advanced_section_title">ขีดจำกัดการทำงานและสิทธิ์</string>
+    <string name="aipass_max_iterations">จำนวนรอบสูงสุด (Max iterations)</string>
+    <string name="aipass_context_policy">นโยบายส่งบริบท (Context policy)</string>
+    <string name="aipass_permission_policy">สิทธิ์การรันคำสั่ง</string>
+    <string name="aipass_perm_require_approval">ขออนุมัติก่อนรัน (แนะนำ)</string>
+    <string name="aipass_perm_allow_safe">อนุญาตเครื่องมืออ่าน/เทสต์ที่ปลอดภัย</string>
+    <string name="aipass_activate_button">บันทึกและเปิดใช้งาน AiPASS</string>
+    <string name="aipass_active_route">AiPASS → %1$s</string>
+    <string name="aipass_two_agents_badge">2 เอเจนต์</string>
 </resources>

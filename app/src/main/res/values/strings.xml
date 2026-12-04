@@ -536,4 +536,35 @@
     <string name="telemetry_toggle_speed">Generation speed</string>
     <string name="telemetry_toggle_duration">Request duration</string>
     <string name="telemetry_toggle_activity">Agent activity</string>
+
+    <!-- Native AiPASS Composite Provider -->
+    <string name="agent_title_aipass">AiPASS</string>
+    <string name="agent_subtitle_aipass">Planner–Executor · AiPASS Brain + Selected Executor</string>
+    <string name="providers_tab_aipass">AiPASS</string>
+    <string name="aipass_brain_section_title">Brain Configuration (AiPASS)</string>
+    <string name="aipass_brain_section_desc">AiPASS is the fixed Primary Brain for planning, task decomposition, review, and final answers.</string>
+    <string name="aipass_endpoint_label">Authorized AiPASS Endpoint URL</string>
+    <string name="aipass_endpoint_placeholder">https://your-authorized-aipass-gateway/v1</string>
+    <string name="aipass_protocol_label">Transport protocol</string>
+    <string name="aipass_auth_token_label">AiPASS Token / API Key</string>
+    <string name="aipass_auth_token_saved">Credential saved securely in Android Keystore</string>
+    <string name="aipass_planner_model_label">Planner model (if supported)</string>
+    <string name="aipass_test_connection">Test AiPASS connection</string>
+    <string name="aipass_connection_ok">AiPASS connection verified</string>
+    <string name="aipass_executor_section_title">Executor Configuration</string>
+    <string name="aipass_executor_section_desc">Choose an existing Orqen provider as the Executor for file edits, commands, builds, and tests. Reuses saved credentials automatically.</string>
+    <string name="aipass_executor_provider_label">Execution Provider</string>
+    <string name="aipass_executor_model_label">Execution Model</string>
+    <string name="aipass_executor_effort_label">Executor Reasoning Effort</string>
+    <string name="aipass_executor_reuses_key">Reuses saved credentials from this provider</string>
+    <string name="aipass_executor_needs_key">No saved key for this provider yet (configure in Recommended/Custom tab)</string>
+    <string name="aipass_advanced_section_title">Workflow Limits &amp; Permissions</string>
+    <string name="aipass_max_iterations">Max iterations</string>
+    <string name="aipass_context_policy">Context sharing policy</string>
+    <string name="aipass_permission_policy">Execution permissions</string>
+    <string name="aipass_perm_require_approval">Require approval (Recommended)</string>
+    <string name="aipass_perm_allow_safe">Allow safe read/test tools</string>
+    <string name="aipass_activate_button">Save &amp; Use AiPASS</string>
+    <string name="aipass_active_route">AiPASS → %1$s</string>
+    <string name="aipass_two_agents_badge">2 Agents</string>
 </resources>
