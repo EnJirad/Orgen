@@ -6568,6 +6568,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeRuntimeRequest = null
             failedApiKeyIds.clear()
             steeringToFollowUp = false
+            // The buffer has already been flushed into the timeline; drop the batching
+            // deadline too, so the next run's first token is written immediately.
+            streamCoalescer.reset()
+            streamingSessionId = null
             if (pendingFollowUps.isNotEmpty()) {
                 viewModelScope.launch {
                     delay(150)
