@@ -137,6 +137,7 @@ class ProjectPublisher(
         val required = listOf(
             "# Orqen cloud build exclusions",
             ".orqen/artifacts/",
+            "apk/",
             "*.apk",
             "*.apk.sha256",
             "*.aab",

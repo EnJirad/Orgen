@@ -576,8 +576,10 @@ class CloudBuildEngine(
         val artifact = artifacts
             .filter { it.archiveDownloadUrl.isNotBlank() }
             .sortedWith(
-                compareByDescending<GitHubArtifact> { it.name.startsWith(AndroidWorkflowTemplate.APK_ARTIFACT_NAME) }
-                    .thenByDescending { it.sizeInBytes },
+                compareByDescending<GitHubArtifact> {
+                    it.name.startsWith("orqen-debug-apk", ignoreCase = true) ||
+                        it.name.startsWith(AndroidWorkflowTemplate.APK_ARTIFACT_NAME, ignoreCase = true)
+                }.thenByDescending { it.sizeInBytes },
             )
             .firstOrNull()
             ?: return null
@@ -592,9 +594,23 @@ class CloudBuildEngine(
                 return DownloadedApk(existing, knownSha, existing.length(), record.apkPackageName, record.apkVersionName)
             }
         }
+
+        // New build update arriving: clear any old APK/ZIP files from the `apk/` folder
+        // and internal artifact folder BEFORE downloading the new artifact archive.
+        val projectApkDir = File(root, "apk").apply { mkdirs() }
+        val directory = File(root, config.artifactDirectory).apply { mkdirs() }
+        clearPreviousApkFiles(projectApkDir)
+        clearPreviousApkFiles(directory)
+
         val bytes = runCatching { api.downloadArtifact(token, artifact.archiveDownloadUrl) }.getOrNull()
             ?: return null
-        val extracted = runCatching { ArtifactExtractor.extractApk(bytes) }.getOrNull() ?: return null
+        val archiveFile = File(projectApkDir, "orqen-debug-apk.zip")
+        val extracted = try {
+            archiveFile.writeBytes(bytes)
+            runCatching { ArtifactExtractor.extractApk(archiveFile.readBytes()) }.getOrNull()
+        } finally {
+            archiveFile.delete()
+        } ?: return null
         val computedSha = ArtifactExtractor.sha256(extracted.apkBytes)
         // Verify against the workflow's own metadata when it is present.
         val metadataSha = runCatching {
@@ -603,35 +619,12 @@ class CloudBuildEngine(
         if (metadataSha != null && !metadataSha.equals(computedSha, ignoreCase = true)) return null
         if (!isValidApk(extracted.apkBytes)) return null
 
-        // Secondary safeguard for records that predate the checksum field.
-        record.apkPath?.let { path ->
-            val existing = File(path)
-            if (record.runId == run.id && existing.isFile &&
-                ArtifactExtractor.sha256(existing).equals(computedSha, ignoreCase = true)
-            ) {
-                return DownloadedApk(existing, computedSha, existing.length(), record.apkPackageName, record.apkVersionName)
-            }
-        }
-
-        val directory = File(root, config.artifactDirectory).apply { mkdirs() }
         val safeName = sanitizeFileName(extracted.apkName.ifBlank { "app-${run.runNumber}.apk" })
             .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
-        // Keep only the latest succeeded APK inside the project's artifacts folder.
-        directory.listFiles()?.forEach { stale ->
-            if (stale.isFile && stale.name != safeName &&
-                (stale.name.endsWith(".apk", ignoreCase = true) || stale.name.endsWith(".apk.sha256", ignoreCase = true))
-            ) {
-                stale.delete()
-            }
-        }
-        val destination = File(directory, safeName)
-        val temporary = File(directory, ".$safeName.tmp")
-        temporary.writeBytes(extracted.apkBytes)
-        if (!temporary.renameTo(destination)) {
-            temporary.copyTo(destination, overwrite = true)
-            temporary.delete()
-        }
+        val projectApkFile = writeAtomicFile(projectApkDir, safeName, extracted.apkBytes)
+        val destination = writeAtomicFile(directory, safeName, extracted.apkBytes)
         File(directory, "$safeName.sha256").writeText("$computedSha  $safeName\n")
+        File(projectApkDir, "$safeName.sha256").writeText("$computedSha  $safeName\n")
         val metadata = runCatching { org.json.JSONObject(extracted.metadataJson.orEmpty()) }
             .getOrDefault(org.json.JSONObject())
         metadata.put("orqenRunId", run.id)
@@ -639,9 +632,34 @@ class CloudBuildEngine(
         metadata.put("orqenCommit", run.headSha)
         metadata.put("orqenRepository", repository.fullName)
         metadata.put("verifiedSha256", computedSha)
+        metadata.put("projectApkPath", projectApkFile.absolutePath)
         metadata.put("downloadedAtMillis", clock())
         File(directory, AndroidWorkflowTemplate.METADATA_FILE).writeText(metadata.toString(2))
         return DownloadedApk(destination, computedSha, destination.length(), null, null, File(directory, AndroidWorkflowTemplate.METADATA_FILE))
+    }
+
+    private fun clearPreviousApkFiles(directory: File) {
+        directory.listFiles()?.forEach { stale ->
+            if (stale.isFile && (
+                    stale.name.endsWith(".apk", ignoreCase = true) ||
+                        stale.name.endsWith(".apk.sha256", ignoreCase = true) ||
+                        stale.name.endsWith(".zip", ignoreCase = true)
+                    )
+            ) {
+                stale.delete()
+            }
+        }
+    }
+
+    private fun writeAtomicFile(directory: File, fileName: String, bytes: ByteArray): File {
+        val destination = File(directory, fileName)
+        val temporary = File(directory, ".$fileName.tmp")
+        temporary.writeBytes(bytes)
+        if (!temporary.renameTo(destination)) {
+            temporary.copyTo(destination, overwrite = true)
+            temporary.delete()
+        }
+        return destination
     }
 
     private fun isValidApk(bytes: ByteArray): Boolean = runCatching {

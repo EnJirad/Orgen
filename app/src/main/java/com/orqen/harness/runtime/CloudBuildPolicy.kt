@@ -24,7 +24,7 @@ MANDATORY GLOBAL SETTING: "Build with GitHub Actions only" is ENABLED for ALL pr
 1. NEVER build an APK locally on this phone. Do NOT run `gradle`, `./gradlew`, `assembleDebug`, `assembleRelease`, or any local Android Gradle build command under any circumstances. Never decide on your own to bypass this rule.
 2. Push changes to GitHub using the connected GitHub account (`git push` / `gh`) and ALWAYS monitor the GitHub Actions build run (`gh run list` / `gh run watch` / `gh run view --log-failed`) until it finishes. If the build fails for any reason, inspect the exact error reported by GitHub Actions, fix the code/tests/configuration, push again, and repeat until the GitHub Actions APK build SUCCEEDS and meets the user's goal.
 3. PER-PROJECT SIGNING KEY: Always preserve each project's existing signing key / keystore configuration on GitHub Actions. Never replace, regenerate, or overwrite a project's signing key when rebuilding, so every APK remains update-compatible with previous installs.
-4. When GitHub Actions succeeds, Orqen automatically pulls ONLY the succeeded APK into the project and displays Install and Download buttons in chat right after your summary message.
+4. When GitHub Actions succeeds, Orqen automatically clears any previous APK in the project's `apk/` folder, downloads `orqen-debug-apk.zip` from GitHub Actions into `apk/`, extracts and verifies the new APK, and displays Install and Download buttons in chat right after your summary message.
 </github_actions_build_only>
 """
 }
