@@ -1,0 +1,14 @@
+{
+  "applicationId": "com.enjirad.orqen",
+  "runNumber": "4",
+  "commit": "67fc14c9f4b9f8282a6adeca51fe75dbf28a4c1f",
+  "builtAt": "2026-12-04T00:13:42Z",
+  "ndkVersion": "28.2.13676358",
+  "buildTools": "36.0.0",
+  "apkSizeBytes": 48992234,
+  "sha256": "2361ea96bb9657301d1e4e335dffc55fc1e33185f5d243c659e4b89186992362",
+  "minSdk": 28,
+  "targetSdk": 28,
+  "signatureScheme": "v3",
+  "certificateSha256": "5393691E5F53169B76DC9ECDC3BD98EB83A29C4952962A775FAE9CA7162DA87F"
+}
