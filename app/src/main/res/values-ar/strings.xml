@@ -58,6 +58,9 @@
     <string name="settings_ai_language_description">اختر اللغة التي يرد بها الوكيل. هذا منفصل عن لغة التطبيق.</string>
     <string name="ai_language_automatic">تلقائي</string>
     <string name="ai_language_automatic_description">يختار الذكاء الاصطناعي اللغة بنفسه</string>
+    <string name="settings_language_tab_app">لغة التطبيق</string>
+    <string name="settings_language_tab_ai">لغة الذكاء الاصطناعي</string>
+    <string name="settings_app_language_description">اختر لغة واجهة التطبيق.</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">الأدوات الأساسية + %1$d سلاسل اختيارية</string>

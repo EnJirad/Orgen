@@ -466,89 +466,86 @@ fun SettingsScreen(
                 }
             }
             item {
+                // Two panes keep this section short. App language and AI reply language
+                // used to sit in one 16-row column, which meant a lot of scrolling to
+                // reach the AI options at the bottom.
+                var aiPane by rememberSaveable { mutableStateOf(false) }
                 val currentLang = AppLanguage.fromCode(state.languageCode)
-                val langSubtitle = if (currentLang == AppLanguage.SYSTEM) {
+                val appLabel = if (currentLang == AppLanguage.SYSTEM) {
                     stringResource(R.string.language_system_default)
                 } else {
                     "${currentLang.displayName} (${currentLang.nativeName})"
                 }
+                val aiLabel = if (state.aiReplyLanguage.isBlank()) {
+                    stringResource(R.string.ai_language_automatic)
+                } else {
+                    com.enjirad.orqen.runtime.AiReplyLanguage.nativeName(state.aiReplyLanguage)
+                        ?: state.aiReplyLanguage
+                }
+                val aiTabLabel = stringResource(R.string.settings_language_tab_ai)
                 SettingsAccordion(
                     title = stringResource(R.string.settings_language),
-                    subtitle = langSubtitle,
+                    subtitle = "$appLabel · $aiTabLabel: $aiLabel",
                     icon = Icons.Default.Language,
                     expanded = expanded == SettingsSection.LANGUAGE,
                     onClick = { toggle(SettingsSection.LANGUAGE) },
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AppLanguage.entries.forEachIndexed { index, lang ->
-                            val isSelected = (state.languageCode == lang.code) ||
-                                (state.languageCode.isBlank() && lang == AppLanguage.SYSTEM)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSetLanguage(lang.code) }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (lang == AppLanguage.SYSTEM) {
-                                            stringResource(R.string.language_system_default)
-                                        } else {
-                                            lang.nativeName
-                                        },
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 14.sp,
-                                    )
-                                    if (lang != AppLanguage.SYSTEM) {
-                                        Text(
-                                            text = lang.displayName,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                SelectionDot(isSelected)
-                            }
-                            if (index != AppLanguage.entries.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                            }
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_ai_language),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                        )
+                    LanguagePaneSelector(
+                        aiSelected = aiPane,
+                        onSelect = { aiPane = it },
+                    )
+                    if (aiPane) {
                         Text(
                             text = stringResource(R.string.settings_ai_language_description),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-
-                        // Automatic keeps the historical behaviour: the model chooses.
-                        val aiAutomatic = state.aiReplyLanguage.isBlank()
-                        AiReplyLanguageRow(
-                            title = stringResource(R.string.ai_language_automatic),
-                            subtitle = stringResource(R.string.ai_language_automatic_description),
-                            selected = aiAutomatic,
-                            onClick = { onSetAiReplyLanguage("") },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        com.enjirad.orqen.runtime.AiReplyLanguage.choices.forEachIndexed { index, code ->
-                            val selected = !aiAutomatic && state.aiReplyLanguage.equals(code, ignoreCase = true)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            // Automatic keeps the historical behaviour: the model chooses.
+                            val aiAutomatic = state.aiReplyLanguage.isBlank()
                             AiReplyLanguageRow(
-                                title = com.enjirad.orqen.runtime.AiReplyLanguage.nativeName(code) ?: code,
-                                subtitle = com.enjirad.orqen.runtime.AiReplyLanguage.languageName(code) ?: code,
-                                selected = selected,
-                                onClick = { onSetAiReplyLanguage(code) },
+                                title = stringResource(R.string.ai_language_automatic),
+                                subtitle = stringResource(R.string.ai_language_automatic_description),
+                                selected = aiAutomatic,
+                                onClick = { onSetAiReplyLanguage("") },
                             )
-                            if (index != com.enjirad.orqen.runtime.AiReplyLanguage.choices.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            com.enjirad.orqen.runtime.AiReplyLanguage.choices.forEachIndexed { index, code ->
+                                val selected = !aiAutomatic && state.aiReplyLanguage.equals(code, ignoreCase = true)
+                                AiReplyLanguageRow(
+                                    title = com.enjirad.orqen.runtime.AiReplyLanguage.nativeName(code) ?: code,
+                                    subtitle = com.enjirad.orqen.runtime.AiReplyLanguage.languageName(code) ?: code,
+                                    selected = selected,
+                                    onClick = { onSetAiReplyLanguage(code) },
+                                )
+                                if (index != com.enjirad.orqen.runtime.AiReplyLanguage.choices.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.settings_app_language_description),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AppLanguage.entries.forEachIndexed { index, lang ->
+                                val isSelected = (state.languageCode == lang.code) ||
+                                    (state.languageCode.isBlank() && lang == AppLanguage.SYSTEM)
+                                AiReplyLanguageRow(
+                                    title = if (lang == AppLanguage.SYSTEM) {
+                                        stringResource(R.string.language_system_default)
+                                    } else {
+                                        lang.nativeName
+                                    },
+                                    subtitle = if (lang == AppLanguage.SYSTEM) null else lang.displayName,
+                                    selected = isSelected,
+                                    onClick = { onSetLanguage(lang.code) },
+                                )
+                                if (index != AppLanguage.entries.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                }
                             }
                         }
                     }
@@ -1274,7 +1271,7 @@ private fun ConnectionSettings(
 @Composable
 private fun AiReplyLanguageRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1291,13 +1288,71 @@ private fun AiReplyLanguageRow(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 fontSize = 14.sp,
             )
-            Text(
-                text = subtitle,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         SelectionDot(selected)
+    }
+}
+
+@Composable
+private fun LanguagePaneSelector(aiSelected: Boolean, onSelect: (Boolean) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(13.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            LanguagePaneTab(
+                title = stringResource(R.string.settings_language_tab_app),
+                selected = !aiSelected,
+                onClick = { onSelect(false) },
+                modifier = Modifier.weight(1f),
+            )
+            LanguagePaneTab(
+                title = stringResource(R.string.settings_language_tab_ai),
+                selected = aiSelected,
+                onClick = { onSelect(true) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LanguagePaneTab(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, OrqenEmerald.copy(alpha = 0.55f)) else null,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -58,6 +58,9 @@
     <string name="settings_ai_language_description">वह भाषा चुनें जिसमें एजेंट उत्तर देगा। यह ऐप की भाषा से अलग है।</string>
     <string name="ai_language_automatic">स्वचालित</string>
     <string name="ai_language_automatic_description">AI स्वयं भाषा चुनता है</string>
+    <string name="settings_language_tab_app">ऐप भाषा</string>
+    <string name="settings_language_tab_ai">AI भाषा</string>
+    <string name="settings_app_language_description">ऐप के इंटरफ़ेस की भाषा चुनें।</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">मूल टूल्स + %1$d वैकल्पिक टूलचेन</string>

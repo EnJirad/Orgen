@@ -58,6 +58,9 @@
     <string name="settings_ai_language_description">Выберите язык, на котором отвечает агент. Он не зависит от языка приложения.</string>
     <string name="ai_language_automatic">Автоматически</string>
     <string name="ai_language_automatic_description">ИИ выбирает язык сам</string>
+    <string name="settings_language_tab_app">Язык приложения</string>
+    <string name="settings_language_tab_ai">Язык ИИ</string>
+    <string name="settings_app_language_description">Выберите язык интерфейса приложения.</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">Основные инструменты + %1$d дополнительных</string>

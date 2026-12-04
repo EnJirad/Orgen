@@ -58,6 +58,9 @@
     <string name="settings_ai_language_description">Elige el idioma en el que responde el agente. Es independiente del idioma de la app.</string>
     <string name="ai_language_automatic">Automático</string>
     <string name="ai_language_automatic_description">La IA elige el idioma por sí misma</string>
+    <string name="settings_language_tab_app">Idioma de la app</string>
+    <string name="settings_language_tab_ai">Idioma de la IA</string>
+    <string name="settings_app_language_description">Elige el idioma de la interfaz de la app.</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">Herramientas base + %1$d cadenas opcionales</string>

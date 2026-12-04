@@ -58,6 +58,9 @@
     <string name="settings_ai_language_description">选择 AI 使用的回复语言，与应用界面语言相互独立。</string>
     <string name="ai_language_automatic">自动</string>
     <string name="ai_language_automatic_description">由 AI 自行决定语言</string>
+    <string name="settings_language_tab_app">应用语言</string>
+    <string name="settings_language_tab_ai">AI 语言</string>
+    <string name="settings_app_language_description">选择应用界面的语言。</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">核心工具 + %1$d 个可选工具链</string>

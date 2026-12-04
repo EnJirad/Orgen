@@ -58,6 +58,9 @@
     <string name="settings_ai_language_description">Επιλέξτε τη γλώσσα στην οποία απαντά ο πράκτορας. Είναι ανεξάρτητη από τη γλώσσα της εφαρμογής.</string>
     <string name="ai_language_automatic">Αυτόματο</string>
     <string name="ai_language_automatic_description">Το AI επιλέγει τη γλώσσα μόνο του</string>
+    <string name="settings_language_tab_app">Γλώσσα εφαρμογής</string>
+    <string name="settings_language_tab_ai">Γλώσσα AI</string>
+    <string name="settings_app_language_description">Επιλέξτε τη γλώσσα της διεπαφής της εφαρμογής.</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">Βασικά εργαλεία + %1$d προαιρετικά toolchains</string>

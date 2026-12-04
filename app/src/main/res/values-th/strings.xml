@@ -58,6 +58,9 @@
     <string name="settings_ai_language_description">เลือกภาษาที่ AI จะใช้ตอบทุกข้อความ แยกจากภาษาของแอป</string>
     <string name="ai_language_automatic">อัตโนมัติ</string>
     <string name="ai_language_automatic_description">ให้ AI เลือกภาษาเอง</string>
+    <string name="settings_language_tab_app">ภาษาแอป</string>
+    <string name="settings_language_tab_ai">ภาษา AI</string>
+    <string name="settings_app_language_description">เลือกภาษาของหน้าจอและเมนูในแอป</string>
 
     <!-- Developer Tools -->
     <string name="tools_subtitle">เครื่องมือหลัก + ชุดเครื่องมือเสริม %1$d ชุด</string>
