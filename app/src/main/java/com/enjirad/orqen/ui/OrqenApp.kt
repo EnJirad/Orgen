@@ -245,6 +245,8 @@ import com.enjirad.orqen.runtime.RuntimeSetupService
 import com.enjirad.orqen.runtime.supportsArm64Runtime
 import com.enjirad.orqen.runtime.AntigravityAuthStatus
 import com.enjirad.orqen.runtime.AndroidAction
+import com.enjirad.orqen.cloud.CloudBuildRecord
+import com.enjirad.orqen.cloud.CloudBuildStatus
 import com.enjirad.orqen.runtime.AndroidBuildIssue
 import com.enjirad.orqen.runtime.AndroidBuildStage
 import com.enjirad.orqen.runtime.AndroidHealthCheck
@@ -492,6 +494,9 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onCancelAndroidBuild = viewModel::cancelAndroidBuild,
                 onCleanAndroid = viewModel::cleanAndroidProject,
                 onInstallAndroidTools = { viewModel.installDevStack(DevStack.ANDROID) },
+                onInstallCloudApk = { viewModel.installCloudBuiltApk(false) },
+                onDownloadCloudApk = viewModel::downloadCloudApk,
+                onOpenCloudRun = viewModel::openCloudRun,
             )
         }
         else -> navigationState.SaveableStateProvider("root") {
@@ -2651,6 +2656,19 @@ private fun RootScreenHost(
                     onRefreshDiagnostics = viewModel::refreshDeveloperDiagnostics,
                     onStopInactiveProcesses = viewModel::stopInactiveDeveloperProcesses,
                     onClearRuntimeCache = viewModel::clearDeveloperRuntimeCache,
+                    onDismissCloudBuildConnectDialog = viewModel::dismissCloudBuildConnectDialog,
+                    onSetBuildOnly = viewModel::setGitHubActionsBuildOnly,
+                    onConnectGitHubForBuild = viewModel::connectGitHubForCloudBuild,
+                    onDisconnectGitHub = viewModel::disconnectGitHub,
+                    onRefreshCloudRepository = viewModel::refreshCloudRepository,
+                    onShowCreateCloudRepository = viewModel::showCloudRepositoryDialog,
+                    onCreateCloudRepository = viewModel::createCloudRepository,
+                    onDismissCloudRepositoryDialog = viewModel::dismissCloudRepositoryDialog,
+                    onStartCloudBuild = viewModel::startCloudBuildOrAskRepository,
+                    onCancelCloudBuild = viewModel::cancelCloudBuild,
+                    onOpenCloudRun = viewModel::openCloudRun,
+                    onInstallCloudApk = { viewModel.installCloudBuiltApk(false) },
+                    onDownloadCloudApk = viewModel::downloadCloudApk,
                 )
             }
         }
@@ -4526,6 +4544,9 @@ private fun WorkspaceScreen(
     onCancelAndroidBuild: () -> Unit,
     onCleanAndroid: () -> Unit,
     onInstallAndroidTools: () -> Unit,
+    onInstallCloudApk: () -> Unit = {},
+    onDownloadCloudApk: () -> Unit = {},
+    onOpenCloudRun: (String) -> Unit = {},
 ) {
     // Leaving while a terminal command runs asks whether to stop it or keep it running.
     var confirmLeaveTerminal by rememberSaveable { mutableStateOf(false) }
@@ -4879,6 +4900,14 @@ private fun WorkspaceScreen(
                     queuedFollowUps = state.queuedFollowUps,
                     onSteerFollowUp = onSteerFollowUp,
                     onRemoveFollowUp = onRemoveFollowUp,
+                    cloudBuildResult = state.cloudBuild?.takeIf {
+                        it.status == CloudBuildStatus.SUCCEEDED && it.apkPath != null &&
+                            (it.chatId == null || it.chatId == state.activeChatId)
+                    },
+                    activeCloudBuild = state.cloudBuild?.takeIf { it.status.isActive },
+                    onInstallCloudApk = onInstallCloudApk,
+                    onDownloadCloudApk = onDownloadCloudApk,
+                    onOpenCloudRun = onOpenCloudRun,
                 )
                 WorkspaceTab.FILES -> FilesTab(
                     files = state.workspaceFiles,
@@ -5023,7 +5052,10 @@ private fun AndroidDashboardScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(stringResource(R.string.android_screen_title), fontWeight = FontWeight.Bold)
+                    Column {
+                        Text(stringResource(R.string.android_screen_title), fontWeight = FontWeight.Bold)
+                        CloudBuildMethodBadge(state)
+                    }
                 },
                 navigationIcon = {
                     IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.close)) }
@@ -6420,6 +6452,11 @@ private fun ChatTab(
     readOnly: Boolean = false,
     readOnlyBlocked: Boolean = false,
     onContinueHere: () -> Unit = {},
+    cloudBuildResult: CloudBuildRecord? = null,
+    activeCloudBuild: CloudBuildRecord? = null,
+    onInstallCloudApk: () -> Unit = {},
+    onDownloadCloudApk: () -> Unit = {},
+    onOpenCloudRun: (String) -> Unit = {},
 ) {
     val view = LocalView.current
     // Keep the screen on while the selected agent is working in this chat. Released automatically
@@ -6429,7 +6466,11 @@ private fun ChatTab(
         onDispose { view.keepScreenOn = false }
     }
     var prompt by rememberSaveable { mutableStateOf("") }
+    var showCloudLogs by rememberSaveable { mutableStateOf(false) }
     val chatScope = rememberCoroutineScope()
+    (cloudBuildResult ?: activeCloudBuild)?.let { record ->
+        if (showCloudLogs) CloudBuildLogDialog(record = record, onDismiss = { showCloudLogs = false })
+    }
     // True while the newest item (message, live panel, or approval card) is on screen.
     val readerAtBottom by remember {
         derivedStateOf {
@@ -6449,6 +6490,28 @@ private fun ChatTab(
                         WorkBlockCard(message)
                     } else {
                         MessageBubble(message, onRunInTerminal, onOpenAttachment)
+                    }
+                }
+                activeCloudBuild?.let { record ->
+                    item(key = "cloud-build-live") {
+                        CloudBuildStatusCard(
+                            record = record,
+                            onOpenRun = onOpenCloudRun,
+                            onInstall = onInstallCloudApk,
+                            onDownload = onDownloadCloudApk,
+                            onOpenLogs = { showCloudLogs = true },
+                        )
+                    }
+                }
+                cloudBuildResult?.let { record ->
+                    item(key = "cloud-build-result") {
+                        CloudBuildChatResultCard(
+                            record = record,
+                            onInstall = onInstallCloudApk,
+                            onDownload = onDownloadCloudApk,
+                            onOpenLogs = { showCloudLogs = true },
+                            onOpenRun = onOpenCloudRun,
+                        )
                     }
                 }
                 if (liveProcess.isNotEmpty() || thinkingActive) {

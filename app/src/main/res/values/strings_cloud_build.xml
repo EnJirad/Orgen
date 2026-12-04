@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GitHub Actions Build Only -->
+    <string name="cloud_build_only_title">GitHub Actions Build Only</string>
+    <string name="cloud_build_only_desc">Build every Android APK on GitHub Actions. Orqen uploads the project, monitors the exact workflow run, and downloads the verified APK back to this device.</string>
+    <string name="cloud_build_only_enabled">GitHub Actions Build Only is enabled</string>
+    <string name="cloud_build_only_on">ON · builds run on GitHub Actions</string>
+    <string name="cloud_build_only_off">OFF · builds run on this device</string>
+    <string name="cloud_verifying_account">Verifying your GitHub account…</string>
+    <string name="cloud_github_unverified">GitHub could not be verified. Sign in again, then enable cloud builds.</string>
+    <string name="cloud_disconnect_github">Disconnect GitHub</string>
+    <string name="cloud_refresh">Refresh</string>
+    <string name="cloud_verify_account">Verify account</string>
+
+    <!-- Connect dialog -->
+    <string name="cloud_connect_dialog_title">Connect GitHub to enable cloud APK builds</string>
+    <string name="cloud_connect_dialog_body">Orqen will upload your project to your GitHub repository, build the APK using GitHub Actions, monitor the build, and automatically download the completed APK back to your device.\n\nThis feature requires GitHub authentication.</string>
+    <string name="cloud_connect_github">Connect GitHub</string>
+    <string name="cloud_cancel">Cancel</string>
+
+    <!-- Repository -->
+    <string name="cloud_repository_title">Repository</string>
+    <string name="cloud_repository_connected">Connected to %1$s</string>
+    <string name="cloud_repository_none">No repository yet. One is created when you start a cloud build.</string>
+    <string name="cloud_repository_unreachable">The GitHub repository could not be reached with the current account. Reconnect GitHub or check repository access.</string>
+    <string name="cloud_repository_created">Repository %1$s created</string>
+    <string name="cloud_repository_name">Repository name</string>
+    <string name="cloud_repository_visibility">Visibility</string>
+    <string name="cloud_repository_private">Private</string>
+    <string name="cloud_repository_public">Public</string>
+    <string name="cloud_repository_default_branch">Default branch: main</string>
+    <string name="cloud_repository_branch">Primary branch</string>
+    <string name="cloud_repository_last_commit">Last pushed commit</string>
+    <string name="cloud_repository_create_title">Create a GitHub repository</string>
+    <string name="cloud_repository_create_body">A GitHub repository is required for cloud building. Orqen creates it with your authenticated account, sets main as the primary branch, installs the Android build workflow, commits the project and pushes it to main.</string>
+    <string name="cloud_create_repository">Create Repository</string>
+    <string name="cloud_creating_repository">Creating repository…</string>
+    <string name="cloud_repository_create_failed">Repository creation failed: %1$s</string>
+    <string name="cloud_repository_exists">A repository with that name already exists. Choose another name.</string>
+
+    <!-- Build method and actions -->
+    <string name="cloud_build_method">Build method</string>
+    <string name="cloud_build_method_actions">GitHub Actions (cloud)</string>
+    <string name="cloud_build_method_local">This device (local Gradle)</string>
+    <string name="cloud_build_method_hint">Cloud builds never run Gradle on this device.</string>
+    <string name="cloud_start_build">Build APK on GitHub Actions</string>
+    <string name="cloud_build_running">Building on GitHub Actions…</string>
+    <string name="cloud_build_already_running">A cloud build is already running</string>
+    <string name="cloud_wait_for_agent">Wait for the AI to finish before building</string>
+    <string name="cloud_not_an_android_project">This project is not an Android project</string>
+    <string name="cloud_cancel_build">Cancel build</string>
+    <string name="cloud_open_run">Open GitHub Actions Run</string>
+    <string name="cloud_view_logs">View Build Logs</string>
+    <string name="cloud_install_apk">Install APK</string>
+    <string name="cloud_download_apk">Download APK</string>
+    <string name="cloud_ai_fixing">AI is fixing the build error…</string>
+    <string name="cloud_apk_missing">The cloud-built APK is no longer available on this device. Run the build again.</string>
+    <string name="cloud_apk_saved">APK saved to %1$s</string>
+    <string name="cloud_apk_export_failed">Could not save the APK to Downloads</string>
+    <string name="cloud_signing_note">Cloud builds use the project\'s own debug signing configuration. Orqen repository secrets are never used.</string>
+    <string name="cloud_project_repository_unavailable">The repository for this project is not configured</string>
+
+    <!-- Status labels -->
+    <string name="cloud_status_idle">Idle</string>
+    <string name="cloud_status_preparing_repository">Preparing Repository</string>
+    <string name="cloud_status_pushing_changes">Pushing Changes</string>
+    <string name="cloud_status_waiting_for_actions">Waiting for GitHub Actions</string>
+    <string name="cloud_status_building_apk">Building APK</string>
+    <string name="cloud_status_running_tests">Running Tests</string>
+    <string name="cloud_status_downloading_apk">Downloading APK</string>
+    <string name="cloud_status_succeeded">Build Successful</string>
+    <string name="cloud_status_failed">Build Failed</string>
+    <string name="cloud_status_ai_fixing">AI Fixing Build Errors</string>
+    <string name="cloud_preparing_repository">Preparing the Git repository…</string>
+    <string name="cloud_build_succeeded">Build Successful · APK downloaded and verified</string>
+    <string name="cloud_build_failed_title">Cloud build failed</string>
+    <string name="cloud_cancelled">Cloud build cancelled</string>
+    <string name="cloud_interrupted">The cloud build was interrupted. Run it again to continue.</string>
+
+    <!-- Unrecoverable failures -->
+    <string name="cloud_unrecoverable_auth">GitHub authentication expired or was revoked. Reconnect GitHub and try again.</string>
+    <string name="cloud_unrecoverable_permissions">The GitHub account does not have permission to publish or run workflows in this repository.</string>
+    <string name="cloud_unrecoverable_quota">GitHub Actions quota or API rate limit is exhausted. Try again later.</string>
+    <string name="cloud_unrecoverable_secrets">The build needs a secret or signing configuration that is not available. Automatic repair cannot fix this.</string>
+    <string name="cloud_unrecoverable_service">GitHub Actions is temporarily unavailable. Try again later.</string>
+    <string name="cloud_unrecoverable_network">The network connection to GitHub failed. Check your connection and try again.</string>
+    <string name="cloud_unrecoverable_timeout">GitHub Actions did not finish in time.</string>
+    <string name="cloud_unrecoverable_repeated">The same build error repeated, so automatic repair stopped to avoid a loop.</string>
+    <string name="cloud_unrecoverable_max_attempts">Automatic repair stopped after the maximum number of attempts.</string>
+    <string name="cloud_unrecoverable_not_actionable">The failure has no source location the AI can repair.</string>
+
+    <!-- Chat result + metadata -->
+    <string name="cloud_chat_result_heading">✅ APK built successfully with GitHub Actions</string>
+    <string name="cloud_chat_result_project">Project: %1$s</string>
+    <string name="cloud_chat_result_build">Build number: #%1$d</string>
+    <string name="cloud_chat_result_commit">Commit: %1$s</string>
+    <string name="cloud_chat_result_size">APK size: %1$s</string>
+    <string name="cloud_chat_result_duration">Build duration: %1$s</string>
+    <string name="cloud_chat_result_time">Built: %1$s</string>
+    <string name="cloud_result_title">APK ready</string>
+    <string name="cloud_result_build_number">Build #%1$d</string>
+    <string name="cloud_result_commit">Commit %1$s</string>
+    <string name="cloud_result_size">%1$s</string>
+    <string name="cloud_result_duration">%1$s</string>
+    <string name="cloud_result_verified">SHA-256 verified</string>
+    <string name="cloud_result_install_hint">Install or download the verified APK below.</string>
+    <string name="cloud_build_logs_title">GitHub Actions build log</string>
+    <string name="cloud_close">Close</string>
+
+    <!-- GitHub and Build settings category -->
+    <string name="settings_category_ai">AI &amp; Intelligence</string>
+    <string name="settings_category_providers">Providers &amp; Models</string>
+    <string name="settings_category_development">Development Environment</string>
+    <string name="settings_category_appearance">Appearance &amp; Language</string>
+    <string name="settings_category_github">GitHub &amp; Build</string>
+    <string name="settings_category_data">Data &amp; Maintenance</string>
+    <string name="settings_providers_summary">Active provider, model and API keys</string>
+    <string name="settings_github_build_summary">Account connection, cloud builds and repositories</string>
+    <string name="settings_github_connected_as">Connected as @%1$s</string>
+    <string name="settings_github_not_connected">Not connected</string>
+    <string name="settings_ai_configuration">AI configuration</string>
+    <string name="settings_provider_active">Active connection</string>
+    <string name="settings_provider_model">Model</string>
+    <string name="settings_provider_key">Active API key</string>
+    <string name="settings_provider_none">Not configured</string>
+    <string name="settings_provider_manage_hint">Provider, model and key management are available from the agent workspace.</string>
+</resources>

@@ -125,6 +125,27 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import com.enjirad.orqen.cloud.AndroidWorkflowTemplate
+import com.enjirad.orqen.cloud.CloudBuildEngine
+import com.enjirad.orqen.cloud.CloudBuildOutcome
+import com.enjirad.orqen.cloud.CloudBuildProgress
+import com.enjirad.orqen.cloud.CloudBuildRecord
+import com.enjirad.orqen.cloud.CloudBuildStatus
+import com.enjirad.orqen.cloud.CloudBuildStore
+import com.enjirad.orqen.cloud.GitCommandResult
+import com.enjirad.orqen.cloud.GitHubApi
+import com.enjirad.orqen.cloud.GitHubCliTokenProvider
+import com.enjirad.orqen.cloud.GitHubRestApi
+import com.enjirad.orqen.cloud.GitRunner
+import com.enjirad.orqen.cloud.ProcessGitRunner
+import com.enjirad.orqen.cloud.ProjectPublisher
+import com.enjirad.orqen.cloud.ProjectRepository
+import com.enjirad.orqen.cloud.RepositoryCreation
+import com.enjirad.orqen.cloud.UnrecoverableBuildReason
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -414,6 +435,19 @@ data class AppUiState(
     val androidHealthChecks: List<AndroidHealthCheck> = emptyList(),
     val androidHealthRunning: Boolean = false,
     val androidLogcat: AndroidLogcatState = AndroidLogcatState(),
+    /** When true every Android APK build runs on GitHub Actions, never local Gradle. */
+    val githubActionsBuildOnly: Boolean = false,
+    val cloudRepository: ProjectRepository? = null,
+    val cloudBuild: CloudBuildRecord? = null,
+    val cloudBuildRunning: Boolean = false,
+    val cloudBuildStatus: CloudBuildStatus = CloudBuildStatus.IDLE,
+    val cloudBuildMessage: String? = null,
+    val cloudBuildLogTail: String = "",
+    val cloudBuildConnectDialogVisible: Boolean = false,
+    val cloudRepositoryDialogVisible: Boolean = false,
+    val cloudRepositoryActionRunning: Boolean = false,
+    val cloudRepositoryDialogMessage: String? = null,
+    val cloudAccountMessage: String? = null,
     val appUpdate: AppUpdateInfo? = null,
     val appUpdateStatus: AppUpdateStatus? = null,
     val appUpdateDownloadedBytes: Long = 0L,
@@ -439,6 +473,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val claudeRuntime = ClaudeRuntimeBridge(application) { profile -> vault.get(profile.kind.name) }
     private val dshRuntime = DshRuntimeBridge(application) { profile -> vault.get(profile.kind.name) }
     private val installer = RuntimeInstaller(application)
+    private val cloudStore = CloudBuildStore.create(application)
+    private val cloudGitHubApi: GitHubApi = GitHubRestApi()
+    private val cloudTokenProvider = GitHubCliTokenProvider { arguments -> runGitHubCli(arguments) }
+    private var cloudBuildJob: Job? = null
+    private var pendingBuildOnlyAfterConnect = false
+    @Volatile private var gitHubCredentialsReady = false
     private val workspaceGit = WorkspaceGit(installer, application.cacheDir)
     private var workspaceGitRefresh = 0L
     private val antigravityRuntime = AntigravityRuntimeBridge(
@@ -538,6 +578,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showWhatsNew = preferences.onboardingComplete && preferences.whatsNewSeenVersionCode < BuildConfig.VERSION_CODE,
             backupFeatureSeen = preferences.backupFeatureSeen,
             intelligenceConfig = preferences.loadIntelligenceConfig(),
+            githubActionsBuildOnly = cloudStore.buildOnlyEnabled,
         ),
     ).also {
         if (!preferences.onboardingComplete) preferences.whatsNewSeenVersionCode = BuildConfig.VERSION_CODE
@@ -1357,6 +1398,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun performAndroidAction(action: AndroidAction) {
+        // GitHub Actions Build Only: never compile an APK on the device.
+        if (cloudStore.buildOnlyEnabled &&
+            action in setOf(AndroidAction.BUILD, AndroidAction.FORCE_BUILD, AndroidAction.BUILD_AND_RUN)
+        ) {
+            startCloudBuildOrAskRepository()
+            return
+        }
         when (action) {
             AndroidAction.BUILD -> {
                 if (!completeFromReusableApk(action, launch = false)) startAndroidGradleTask("assembleDebug", action)
@@ -1508,6 +1556,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startAndroidGradleTask(task: String, action: AndroidAction) {
         val project = _state.value.activeProject ?: return
         if (_state.value.androidBuildRunning) return
+        if (task != "clean" && cloudStore.buildOnlyEnabled) {
+            startCloudBuildOrAskRepository()
+            return
+        }
         if (!installer.isStackInstalled(DevStack.ANDROID)) {
             _state.update {
                 it.copy(toastMessage = str(R.string.vm_android_tools_missing))
@@ -3215,6 +3267,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val saved = preferences.loadMessages(project.id, activeChat.id)
         val msgs = saved.ifEmpty { listOf(ChatMessage(fromUser = false, text = "Hi! Tell me what you want to build or change.")) }
         val androidBuild = loadAndroidBuildRecord(project.id)
+        val cloudRepository = cloudStore.loadRepository(project.id)
+        val cloudRecord = cloudStore.loadRecord(project.id)?.let { recoverInterruptedCloudBuild(it) }
         _state.update {
             it.copy(
                 activeProject = project,
@@ -3257,6 +3311,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 androidBuildApkPath = androidBuild.apkPath,
                 androidBuildApkSizeBytes = androidBuild.apkSizeBytes,
                 androidBuildRecentDurationsMillis = androidBuild.recentDurationsMillis,
+                cloudRepository = cloudRepository,
+                cloudBuild = cloudRecord,
+                cloudBuildStatus = cloudRecord?.status ?: CloudBuildStatus.IDLE,
+                cloudBuildMessage = cloudRecord?.message,
+                cloudBuildLogTail = cloudRecord?.logTail.orEmpty(),
+                cloudBuildRunning = false,
             )
         }
         refreshProjectFiles()
@@ -3813,6 +3873,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             result.onSuccess { login ->
                 preferences.githubLogin = login
+                gitHubCredentialsReady = false
                 _state.update {
                     it.copy(
                         githubAuthStatus = GitHubAuthStatus.CONNECTED,
@@ -3823,7 +3884,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 refreshGitHubRepositories()
+                if (pendingBuildOnlyAfterConnect) verifyAccountAndEnableBuildOnly()
             }.onFailure { error ->
+                pendingBuildOnlyAfterConnect = false
                 _state.update {
                     it.copy(
                         githubAuthStatus = GitHubAuthStatus.ERROR,
@@ -3839,6 +3902,621 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // --- GitHub Actions Build Only ------------------------------------------
+
+    /**
+     * Enables/disables "GitHub Actions Build Only".
+     *
+     * Enabling requires an authenticated GitHub account. When GitHub is not
+     * connected the request is parked and the workspace shows an explanation
+     * dialog; the preference is only persisted after authentication succeeds.
+     */
+    fun setGitHubActionsBuildOnly(enabled: Boolean) {
+        if (!enabled) {
+            cloudStore.buildOnlyEnabled = false
+            pendingBuildOnlyAfterConnect = false
+            _state.update {
+                it.copy(
+                    githubActionsBuildOnly = false,
+                    cloudBuildConnectDialogVisible = false,
+                    cloudAccountMessage = null,
+                )
+            }
+            return
+        }
+        if (_state.value.githubLogin.isNullOrBlank() || _state.value.githubAuthStatus != GitHubAuthStatus.CONNECTED) {
+            _state.update { it.copy(cloudBuildConnectDialogVisible = true) }
+            return
+        }
+        verifyAccountAndEnableBuildOnly()
+    }
+
+    fun dismissCloudBuildConnectDialog() {
+        pendingBuildOnlyAfterConnect = false
+        _state.update { it.copy(cloudBuildConnectDialogVisible = false) }
+    }
+
+    /** Reuses the existing GitHub device sign-in, then verifies and enables the setting. */
+    fun connectGitHubForCloudBuild() {
+        pendingBuildOnlyAfterConnect = true
+        _state.update { it.copy(cloudBuildConnectDialogVisible = false, cloudAccountMessage = null) }
+        startGitHubLogin()
+    }
+
+    private fun verifyAccountAndEnableBuildOnly() {
+        viewModelScope.launch {
+            _state.update { it.copy(cloudAccountMessage = str(R.string.cloud_verifying_account)) }
+            val verified = withContext(Dispatchers.IO) {
+                runCatching {
+                    cloudTokenProvider.token()
+                    cloudGitHubApi.account(cloudTokenProvider.token())
+                    true
+                }.getOrDefault(false)
+            }
+            pendingBuildOnlyAfterConnect = false
+            if (!verified) {
+                cloudTokenProvider.invalidate()
+                cloudStore.buildOnlyEnabled = false
+                _state.update {
+                    it.copy(
+                        githubActionsBuildOnly = false,
+                        cloudAccountMessage = str(R.string.cloud_github_unverified),
+                        toastMessage = str(R.string.cloud_github_unverified),
+                    )
+                }
+                return@launch
+            }
+            cloudStore.buildOnlyEnabled = true
+            _state.update {
+                it.copy(
+                    githubActionsBuildOnly = true,
+                    cloudAccountMessage = null,
+                    cloudBuildConnectDialogVisible = false,
+                    toastMessage = str(R.string.cloud_build_only_enabled),
+                )
+            }
+            refreshCloudRepository()
+        }
+    }
+
+    fun refreshCloudRepository() {
+        val project = _state.value.activeProject ?: return
+        val repository = cloudStore.loadRepository(project.id)
+        _state.update { it.copy(cloudRepository = repository) }
+        if (repository == null || _state.value.githubLogin.isNullOrBlank()) return
+        viewModelScope.launch {
+            val verified = withContext(Dispatchers.IO) {
+                runCatching { cloudGitHubApi.repository(cloudTokenProvider.token(), repository.fullName) != null }
+                    .getOrDefault(false)
+            }
+            _state.update {
+                it.copy(
+                    cloudAccountMessage = if (verified) null else str(R.string.cloud_repository_unreachable),
+                )
+            }
+        }
+    }
+
+    fun showCloudRepositoryDialog() {
+        if (_state.value.activeProject == null) return
+        _state.update { it.copy(cloudRepositoryDialogVisible = true, cloudRepositoryDialogMessage = null) }
+    }
+
+    fun dismissCloudRepositoryDialog() {
+        if (_state.value.cloudRepositoryActionRunning) return
+        _state.update { it.copy(cloudRepositoryDialogVisible = false, cloudRepositoryDialogMessage = null) }
+    }
+
+    /** Creates the project's GitHub repository and starts the first cloud build. */
+    fun createCloudRepository(name: String, private: Boolean) {
+        val project = _state.value.activeProject ?: return
+        if (_state.value.cloudRepositoryActionRunning) return
+        if (_state.value.githubLogin.isNullOrBlank()) {
+            _state.update { it.copy(cloudRepositoryDialogVisible = false, cloudBuildConnectDialogVisible = true) }
+            return
+        }
+        _state.update { it.copy(cloudRepositoryActionRunning = true, cloudRepositoryDialogMessage = null) }
+        viewModelScope.launch {
+            val creation = withContext(Dispatchers.IO) {
+                cloudEngine(project).createRepository(project.id, project.name, name, private)
+            }
+            when (creation) {
+                is RepositoryCreation.Created -> {
+                    _state.update {
+                        it.copy(
+                            cloudRepository = creation.repository,
+                            cloudRepositoryDialogVisible = false,
+                            cloudRepositoryActionRunning = false,
+                            cloudRepositoryDialogMessage = null,
+                            toastMessage = str(R.string.cloud_repository_created, creation.repository.fullName),
+                        )
+                    }
+                    startCloudBuild(project, creation.repository)
+                }
+                is RepositoryCreation.Failed -> _state.update {
+                    it.copy(
+                        cloudRepositoryActionRunning = false,
+                        cloudRepositoryDialogMessage = creation.message,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Entry point used by the workspace and by local build actions. */
+    fun startCloudBuildOrAskRepository() {
+        val project = _state.value.activeProject ?: return
+        if (!cloudStore.buildOnlyEnabled) return
+        if (_state.value.githubLogin.isNullOrBlank()) {
+            _state.update { it.copy(cloudBuildConnectDialogVisible = true) }
+            return
+        }
+        if (cloudBuildJob?.isActive == true) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_build_already_running)) }
+            return
+        }
+        val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id)
+        if (repository == null) {
+            _state.update { it.copy(cloudRepositoryDialogVisible = true, cloudRepositoryDialogMessage = null) }
+            return
+        }
+        startCloudBuild(project, repository)
+    }
+
+    private fun startCloudBuild(project: Project, repository: ProjectRepository) {
+        if (cloudBuildJob?.isActive == true) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_build_already_running)) }
+            return
+        }
+        if (_state.value.isRunning) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_wait_for_agent)) }
+            return
+        }
+        val root = runCatching { projectWorkspaceRoot(project) }.getOrNull()
+        if (root == null || AndroidWorkflowTemplate.detect(root) == null) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_not_an_android_project)) }
+            return
+        }
+        val chatId = _state.value.activeChatId
+        val startedAt = System.currentTimeMillis()
+        _state.update {
+            it.copy(
+                cloudBuildRunning = true,
+                cloudBuildStatus = CloudBuildStatus.PREPARING_REPOSITORY,
+                cloudBuildMessage = str(R.string.cloud_preparing_repository),
+                cloudBuildLogTail = "",
+                cloudRepository = repository,
+                androidBuildRunning = false,
+                androidBuildPhase = AndroidBuildPhase.PREPARING,
+                androidBuildAction = AndroidAction.FORCE_BUILD,
+                androidBuildStage = AndroidBuildStage.PREPARING,
+                androidBuildMessage = str(R.string.cloud_preparing_repository),
+                androidBuildIssues = emptyList(),
+                androidBuildLog = "",
+                androidBuildStartedAtMillis = startedAt,
+                androidBuildFinishedAtMillis = null,
+                androidBuildApkPath = null,
+                androidBuildApkSizeBytes = null,
+                toastMessage = null,
+            )
+        }
+        startAndroidBuildForegroundService(project, "assembleDebug")
+        cloudBuildJob = viewModelScope.launch {
+            var succeeded = false
+            try {
+                withContext(Dispatchers.IO) { ensureGitHubGitCredentials() }
+                val engine = cloudEngine(project) { progress ->
+                    _state.update { current ->
+                        current.copy(
+                            cloudBuildStatus = progress.status,
+                            cloudBuildMessage = progress.message ?: current.cloudBuildMessage,
+                            cloudBuildLogTail = progress.logTail,
+                            cloudBuildRunning = progress.status.isActive,
+                            cloudBuild = progress.record ?: current.cloudBuild,
+                            androidBuildStage = cloudStatusToStage(progress.status),
+                            androidBuildMessage = progress.message ?: current.androidBuildMessage,
+                        )
+                    }
+                }
+                val outcome = withContext(Dispatchers.IO) {
+                    engine.run(
+                        projectId = project.id,
+                        projectName = project.name,
+                        repository = repository,
+                        root = root,
+                        guestPath = projectGuestRoot(project),
+                        plan = requireNotNull(AndroidWorkflowTemplate.detect(root)),
+                        commitMessage = cloudCommitMessage(project),
+                        fixer = { _, prompt, _ -> repairBuildWithAgent(project, prompt) },
+                    )
+                }
+                when (outcome) {
+                    is CloudBuildOutcome.Success -> {
+                        succeeded = true
+                        val saved = attachCloudBuildResult(project, outcome.record, chatId)
+                        val message = str(R.string.cloud_build_succeeded)
+                        _state.update {
+                            it.copy(
+                                cloudBuildRunning = false,
+                                cloudBuildStatus = CloudBuildStatus.SUCCEEDED,
+                                cloudBuildMessage = message,
+                                cloudBuild = saved,
+                                cloudRepository = cloudStore.loadRepository(project.id) ?: it.cloudRepository,
+                                androidBuildRunning = false,
+                                androidBuildPhase = AndroidBuildPhase.SUCCEEDED,
+                                androidBuildStage = AndroidBuildStage.COMPLETE,
+                                androidBuildMessage = message,
+                                androidBuildIssues = emptyList(),
+                                androidBuildLog = outcome.record.logTail,
+                                androidBuildFinishedAtMillis = System.currentTimeMillis(),
+                                androidBuildApkPath = saved.apkPath,
+                                androidBuildApkSizeBytes = saved.apkSizeBytes,
+                                toastMessage = message,
+                            )
+                        }
+                        saveAndroidBuildRecord(project.id)
+                        refreshAndroidApkInfo()
+                    }
+                    is CloudBuildOutcome.Failure -> {
+                        val message = cloudFailureMessage(outcome)
+                        _state.update {
+                            it.copy(
+                                cloudBuildRunning = false,
+                                cloudBuildStatus = CloudBuildStatus.FAILED,
+                                cloudBuildMessage = message,
+                                cloudBuild = outcome.record,
+                                cloudRepository = cloudStore.loadRepository(project.id) ?: it.cloudRepository,
+                                androidBuildRunning = false,
+                                androidBuildPhase = AndroidBuildPhase.FAILED,
+                                androidBuildStage = AndroidBuildStage.FAILED,
+                                androidBuildMessage = message,
+                                androidBuildIssues = listOf(
+                                    AndroidBuildIssue(title = str(R.string.cloud_build_failed_title), detail = message),
+                                ),
+                                androidBuildLog = outcome.record.logTail.ifBlank { message },
+                                androidBuildFinishedAtMillis = System.currentTimeMillis(),
+                                toastMessage = message,
+                            )
+                        }
+                        saveAndroidBuildRecord(project.id)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                _state.update {
+                    it.copy(
+                        cloudBuildRunning = false,
+                        cloudBuildStatus = CloudBuildStatus.FAILED,
+                        cloudBuildMessage = str(R.string.cloud_cancelled),
+                        androidBuildRunning = false,
+                        androidBuildPhase = AndroidBuildPhase.CANCELLED,
+                        androidBuildStage = AndroidBuildStage.CANCELLED,
+                        androidBuildMessage = str(R.string.cloud_cancelled),
+                        androidBuildFinishedAtMillis = System.currentTimeMillis(),
+                    )
+                }
+                throw cancelled
+            } catch (error: Throwable) {
+                val message = error.message?.take(300) ?: str(R.string.cloud_build_failed_title)
+                _state.update {
+                    it.copy(
+                        cloudBuildRunning = false,
+                        cloudBuildStatus = CloudBuildStatus.FAILED,
+                        cloudBuildMessage = message,
+                        androidBuildRunning = false,
+                        androidBuildPhase = AndroidBuildPhase.FAILED,
+                        androidBuildStage = AndroidBuildStage.FAILED,
+                        androidBuildMessage = message,
+                        androidBuildFinishedAtMillis = System.currentTimeMillis(),
+                        toastMessage = message,
+                    )
+                }
+            } finally {
+                cloudBuildJob = null
+                finishAndroidBuildForegroundService(
+                    project,
+                    _state.value.cloudBuildMessage ?: str(R.string.cloud_build_failed_title),
+                    failed = !succeeded,
+                )
+            }
+        }
+    }
+
+    fun cancelCloudBuild() {
+        if (cloudBuildJob == null) return
+        cloudBuildJob?.cancel()
+        cloudBuildJob = null
+        _state.update {
+            it.copy(
+                cloudBuildRunning = false,
+                cloudBuildStatus = CloudBuildStatus.FAILED,
+                cloudBuildMessage = str(R.string.cloud_cancelled),
+                androidBuildRunning = false,
+                androidBuildPhase = AndroidBuildPhase.CANCELLED,
+                androidBuildStage = AndroidBuildStage.CANCELLED,
+                androidBuildMessage = str(R.string.cloud_cancelled),
+                androidBuildFinishedAtMillis = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    /** Installs the verified cloud-built APK through the existing installer. */
+    fun installCloudBuiltApk(launch: Boolean = false) {
+        val apk = currentCloudApk()
+        if (apk == null) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_apk_missing)) }
+            return
+        }
+        beginAndroidInstall(apk, launch, AndroidAction.INSTALL)
+    }
+
+    /** Workspace-relative path of the verified APK, for the "Download" action. */
+    fun cloudBuiltApkRelativePath(): String? {
+        val project = _state.value.activeProject ?: return null
+        val apk = currentCloudApk() ?: return null
+        return runCatching {
+            apk.canonicalFile.toRelativeString(projectWorkspaceRoot(project).canonicalFile)
+        }.getOrNull()
+    }
+
+    /** Saves the verified APK into the device Downloads collection. */
+    fun downloadCloudApk() {
+        val apk = currentCloudApk()
+        if (apk == null) {
+            _state.update { it.copy(toastMessage = str(R.string.cloud_apk_missing)) }
+            return
+        }
+        viewModelScope.launch {
+            val exported = withContext(Dispatchers.IO) {
+                runCatching { exportCloudApk(apk) }
+            }
+            exported.onSuccess { location ->
+                _state.update { it.copy(toastMessage = str(R.string.cloud_apk_saved, location)) }
+            }.onFailure { error ->
+                _state.update { it.copy(toastMessage = error.message ?: str(R.string.cloud_apk_export_failed)) }
+            }
+        }
+    }
+
+    private fun exportCloudApk(apk: File): String {
+        val application = getApplication<Application>()
+        val fileName = apk.name
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = application.contentResolver
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+                put(
+                    android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                    android.os.Environment.DIRECTORY_DOWNLOADS + "/Orqen",
+                )
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error(str(R.string.cloud_apk_export_failed))
+            try {
+                resolver.openOutputStream(uri)?.use { output ->
+                    apk.inputStream().use { input -> input.copyTo(output) }
+                } ?: error(str(R.string.cloud_apk_export_failed))
+                values.clear()
+                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            } catch (error: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw error
+            }
+            return android.os.Environment.DIRECTORY_DOWNLOADS + "/Orqen/" + fileName
+        }
+        val directory = application.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+            ?: error(str(R.string.cloud_apk_export_failed))
+        directory.mkdirs()
+        val destination = File(directory, fileName)
+        apk.copyTo(destination, overwrite = true)
+        return destination.absolutePath
+    }
+
+    fun openCloudRun(url: String) {
+        if (!url.startsWith("https://github.com/")) return
+        openExternalUrl(url)
+    }
+
+    private fun currentCloudApk(): File? {
+        val record = _state.value.cloudBuild ?: return null
+        val path = record.apkPath ?: return null
+        val file = File(path)
+        return file.takeIf { it.isFile && it.length() > 0L }
+    }
+
+    private suspend fun repairBuildWithAgent(project: Project, prompt: String): Boolean {
+        if (_state.value.activeProject?.id != project.id) return false
+        return withContext(Dispatchers.Main) {
+            if (_state.value.isRunning) {
+                withTimeoutOrNull(5 * 60_000L) { _state.first { !it.isRunning } }
+            }
+            if (_state.value.isRunning) return@withContext false
+            _state.update {
+                it.copy(toastMessage = str(R.string.cloud_ai_fixing))
+            }
+            startPrompt(project, prompt, emptyList(), null)
+            withTimeoutOrNull(30 * 60_000L) { _state.first { !it.isRunning } } != null
+        }
+    }
+
+    /**
+     * Publishes a freshly completed Android project when automatic cloud building
+     * is enabled, the project already has a repository, and files really changed.
+     */
+    private fun maybeAutoPublishAndroidProject() {
+        if (!cloudStore.buildOnlyEnabled) return
+        val project = _state.value.activeProject ?: return
+        if (project.type != ProjectType.ANDROID) return
+        if (cloudBuildJob?.isActive == true || _state.value.isRunning) return
+        val repository = cloudStore.loadRepository(project.id) ?: return
+        val root = runCatching { projectWorkspaceRoot(project) }.getOrNull() ?: return
+        if (AndroidWorkflowTemplate.detect(root) == null) return
+        viewModelScope.launch {
+            delay(700)
+            if (_state.value.isRunning || cloudBuildJob?.isActive == true) return@launch
+            val changed = withContext(Dispatchers.IO) {
+                runCatching {
+                    workspaceGit.status(root, projectGuestRoot(project)).isNotEmpty()
+                }.getOrDefault(false)
+            }
+            if (changed && cloudBuildJob?.isActive != true && !_state.value.isRunning) {
+                startCloudBuild(project, repository)
+            }
+        }
+    }
+
+    private fun attachCloudBuildResult(
+        project: Project,
+        record: CloudBuildRecord,
+        chatId: String?,
+    ): CloudBuildRecord {
+        val withChat = record.copy(chatId = chatId ?: record.chatId)
+        cloudStore.saveRecord(withChat)
+        if (chatId == null || _state.value.activeProject?.id != project.id || _state.value.activeChatId != chatId) {
+            return withChat
+        }
+        val duration = withChat.finishedAtMillis?.let { finish ->
+            withChat.startedAtMillis?.let { start -> (finish - start).coerceAtLeast(0L) / 1_000L }
+        } ?: 0L
+        val summary = buildString {
+            append(str(R.string.cloud_chat_result_heading))
+            append('\n')
+            append(str(R.string.cloud_chat_result_project, project.name))
+            append('\n')
+            append(str(R.string.cloud_chat_result_build, withChat.runNumber ?: 0))
+            append('\n')
+            append(str(R.string.cloud_chat_result_commit, withChat.headSha?.take(7) ?: "—"))
+            append('\n')
+            append(str(R.string.cloud_chat_result_size, formatCloudBytes(withChat.apkSizeBytes ?: 0L)))
+            append('\n')
+            append(str(R.string.cloud_chat_result_duration, formatCloudDuration(duration)))
+            append('\n')
+            append(str(R.string.cloud_chat_result_time, formatCloudTimestamp(withChat.finishedAtMillis ?: System.currentTimeMillis())))
+        }
+        _state.update {
+            it.copy(
+                messages = it.messages + ChatMessage(fromUser = false, text = summary),
+                cloudBuild = withChat,
+            )
+        }
+        persistMessages()
+        return withChat
+    }
+
+    private fun cloudFailureMessage(outcome: CloudBuildOutcome.Failure): String = when (outcome.reason) {
+        UnrecoverableBuildReason.GITHUB_AUTHENTICATION -> str(R.string.cloud_unrecoverable_auth)
+        UnrecoverableBuildReason.MISSING_PERMISSIONS -> str(R.string.cloud_unrecoverable_permissions)
+        UnrecoverableBuildReason.EXHAUSTED_QUOTA -> str(R.string.cloud_unrecoverable_quota)
+        UnrecoverableBuildReason.MISSING_SECRETS -> str(R.string.cloud_unrecoverable_secrets)
+        UnrecoverableBuildReason.GITHUB_SERVICE_UNAVAILABLE -> str(R.string.cloud_unrecoverable_service)
+        UnrecoverableBuildReason.NETWORK_UNAVAILABLE -> str(R.string.cloud_unrecoverable_network)
+        UnrecoverableBuildReason.BUILD_TIMEOUT -> str(R.string.cloud_unrecoverable_timeout)
+        UnrecoverableBuildReason.REPEATED_FAILURE -> str(R.string.cloud_unrecoverable_repeated)
+        UnrecoverableBuildReason.MAX_ATTEMPTS -> str(R.string.cloud_unrecoverable_max_attempts)
+        UnrecoverableBuildReason.CANCELLED -> str(R.string.cloud_cancelled)
+        UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE -> outcome.message
+    }
+
+    private fun recoverInterruptedCloudBuild(record: CloudBuildRecord): CloudBuildRecord {
+        if (!record.status.isActive) return record
+        val interrupted = record.copy(
+            status = CloudBuildStatus.FAILED,
+            message = str(R.string.cloud_interrupted),
+            finishedAtMillis = System.currentTimeMillis(),
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        cloudStore.saveRecord(interrupted)
+        return interrupted
+    }
+
+    private fun cloudCommitMessage(project: Project): String =
+        "feat(android): publish ${project.name} from Orqen"
+
+    private fun cloudStatusToStage(status: CloudBuildStatus): AndroidBuildStage = when (status) {
+        CloudBuildStatus.PREPARING_REPOSITORY -> AndroidBuildStage.PREPARING
+        CloudBuildStatus.PUSHING_CHANGES -> AndroidBuildStage.PREPARING
+        CloudBuildStatus.WAITING_FOR_ACTIONS -> AndroidBuildStage.RESOLVING
+        CloudBuildStatus.BUILDING_APK -> AndroidBuildStage.COMPILING
+        CloudBuildStatus.RUNNING_TESTS -> AndroidBuildStage.COMPILING
+        CloudBuildStatus.DOWNLOADING_APK -> AndroidBuildStage.PACKAGING
+        CloudBuildStatus.AI_FIXING -> AndroidBuildStage.COMPILING
+        CloudBuildStatus.SUCCEEDED -> AndroidBuildStage.COMPLETE
+        CloudBuildStatus.FAILED -> AndroidBuildStage.FAILED
+        CloudBuildStatus.IDLE -> AndroidBuildStage.IDLE
+    }
+
+    private fun cloudEngine(
+        project: Project,
+        onProgress: (CloudBuildProgress) -> Unit = {},
+    ): CloudBuildEngine = CloudBuildEngine(
+        api = cloudGitHubApi,
+        tokenProvider = cloudTokenProvider,
+        store = cloudStore,
+        publisherFactory = { root, guestPath -> ProjectPublisher(root, guestPath, cloudGitRunner()) },
+        onProgress = onProgress,
+    )
+
+    private fun cloudGitRunner(): GitRunner = ProcessGitRunner { root, guestPath, arguments, environment ->
+        val runtime = installer.installedRuntime()
+        val outputFile = File(getApplication<Application>().cacheDir, "orqen-git-${System.nanoTime()}.log")
+        try {
+            val process = installer.process(
+                runtime.proot,
+                runtime.rootfs,
+                root,
+                environment + mapOf("GIT_TERMINAL_PROMPT" to "0"),
+                listOf("/usr/bin/git", "--literal-pathspecs", "-c", "core.fsmonitor=false") + arguments,
+                guestWorkspacePath = guestPath,
+                outputFile = outputFile,
+            )
+            process.outputStream.close()
+            val exit = process.waitFor()
+            GitCommandResult(exit, sanitizeTerminalOutput(outputFile.readTailText(MAX_PROCESS_OUTPUT_BYTES)))
+        } finally {
+            outputFile.delete()
+        }
+    }
+
+    /** Makes `git push` use the GitHub CLI credential helper already signed in. */
+    private fun ensureGitHubGitCredentials() {
+        if (gitHubCredentialsReady) return
+        if (!installer.isGitHubCliInstalled()) return
+        val runtime = installer.installedRuntime()
+        val output = File(getApplication<Application>().cacheDir, "orqen-gh-setup-${System.nanoTime()}.log")
+        val workspace = File(getApplication<Application>().filesDir, "workspaces/github-auth").apply { mkdirs() }
+        try {
+            installer.process(
+                runtime.proot,
+                runtime.rootfs,
+                workspace,
+                githubCliEnvironment(),
+                listOf(RuntimeInstaller.GITHUB_CLI_GUEST_PATH, "auth", "setup-git"),
+                guestWorkspacePath = "/workspace/github-auth",
+                outputFile = output,
+            ).waitFor()
+            gitHubCredentialsReady = true
+        } finally {
+            output.delete()
+        }
+    }
+
+    private fun formatCloudBytes(bytes: Long): String = when {
+        bytes >= 1_048_576L -> "%.1f MB".format(bytes / 1_048_576.0)
+        bytes >= 1_024L -> "%.1f KB".format(bytes / 1_024.0)
+        else -> "$bytes B"
+    }
+
+    private fun formatCloudDuration(seconds: Long): String = when {
+        seconds >= 3_600L -> "%dh %dm".format(seconds / 3_600L, (seconds % 3_600L) / 60L)
+        seconds >= 60L -> "%dm %ds".format(seconds / 60L, seconds % 60L)
+        else -> "${seconds}s"
+    }
+
+    private fun formatCloudTimestamp(millis: Long): String =
+        java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(millis))
 
     fun generateNewGitHubCode() {
         githubAuthProcess?.destroy()
@@ -3899,6 +4577,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             result.onSuccess {
                 preferences.githubLogin = ""
+                cloudStore.buildOnlyEnabled = false
+                cloudTokenProvider.invalidate()
+                gitHubCredentialsReady = false
+                pendingBuildOnlyAfterConnect = false
+                _state.update { it.copy(githubActionsBuildOnly = false, cloudBuildConnectDialogVisible = false) }
                 _state.update {
                     it.copy(
                         githubAuthStatus = GitHubAuthStatus.DISCONNECTED,
@@ -5516,6 +6199,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // final results. If Android kills the process, the last displayed timeline
         // is restored as an interrupted work block rather than disappearing.
         persistMessages(includeLiveProcess = true)
+        if (event is RuntimeEvent.SessionCompleted) maybeAutoPublishAndroidProject()
     }
 
     private fun retryWithNextApiKey(event: RuntimeEvent.SessionFailed): Boolean {

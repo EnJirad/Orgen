@@ -1,0 +1,607 @@
+package com.enjirad.orqen.cloud
+
+import java.io.File
+import java.util.zip.ZipFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+data class CloudBuildConfig(
+    val maxRepairAttempts: Int = 3,
+    val runTimeoutMs: Long = 30 * 60_000L,
+    val workflowDiscoveryTimeoutMs: Long = 5 * 60_000L,
+    val initialPollMs: Long = 5_000L,
+    val maxPollMs: Long = 60_000L,
+    val maxIdenticalFailures: Int = 2,
+    val artifactDirectory: String = ".orqen/artifacts/apk",
+)
+
+sealed interface CloudBuildOutcome {
+    data class Success(val record: CloudBuildRecord, val apk: DownloadedApk) : CloudBuildOutcome
+    data class Failure(
+        val record: CloudBuildRecord,
+        val reason: UnrecoverableBuildReason,
+        val message: String,
+    ) : CloudBuildOutcome
+}
+
+sealed interface RepositoryCreation {
+    data class Created(val repository: ProjectRepository) : RepositoryCreation
+    data class Failed(val message: String) : RepositoryCreation
+}
+
+/**
+ * End-to-end GitHub Actions build orchestrator:
+ * publish → monitor the exact run → repair with AI → download and verify the APK.
+ *
+ * All dependencies are injected so the whole flow is unit-testable without a
+ * network, a device or a real GitHub account.
+ */
+class CloudBuildEngine(
+    private val api: GitHubApi,
+    private val tokenProvider: GitHubTokenProvider,
+    private val store: CloudBuildStore,
+    private val publisherFactory: (root: File, guestPath: String) -> ProjectPublisher,
+    private val config: CloudBuildConfig = CloudBuildConfig(),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val sleeper: suspend (Long) -> Unit = { delay(it) },
+    private val onProgress: (CloudBuildProgress) -> Unit = {},
+) {
+
+    // --- repository management ----------------------------------------------
+
+    suspend fun createRepository(
+        projectId: String,
+        projectName: String,
+        repositoryName: String,
+        private: Boolean,
+    ): RepositoryCreation {
+        val token = try {
+            tokenProvider.token()
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            return RepositoryCreation.Failed(error.message ?: "GitHub is not connected")
+        }
+        val name = sanitizeRepositoryName(repositoryName)
+        if (name.isBlank()) return RepositoryCreation.Failed("Enter a valid repository name")
+        return try {
+            val created = api.createRepository(
+                token = token,
+                name = name,
+                private = private,
+                description = "Created by Orqen for $projectName",
+            )
+            val repository = ProjectRepository(
+                projectId = projectId,
+                fullName = created.fullName,
+                htmlUrl = created.htmlUrl,
+                cloneUrl = created.cloneUrl,
+                defaultBranch = created.defaultBranch.ifBlank { ProjectRepository.DEFAULT_BRANCH },
+                private = created.private,
+                createdAtMillis = clock(),
+            )
+            store.saveRepository(repository)
+            RepositoryCreation.Created(repository)
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            val message = when {
+                error is GitHubApiException && (error.unauthorized || error.forbidden) ->
+                    "GitHub rejected repository creation. Reconnect GitHub and grant repository access."
+                error is GitHubApiException && error.conflict ->
+                    "A repository named \"$name\" already exists. Choose another name."
+                error is GitHubApiException -> error.apiMessage
+                else -> error.message ?: "Could not create the repository"
+            }
+            RepositoryCreation.Failed(message)
+        }
+    }
+
+    suspend fun verifyRepositoryAccess(repository: ProjectRepository): Boolean = runCatching {
+        api.repository(tokenProvider.token(), repository.fullName) != null
+    }.getOrDefault(false)
+
+    // --- full build flow -----------------------------------------------------
+
+    /**
+     * Publishes [root] and keeps building until GitHub Actions succeeds, the
+     * failure is not something the AI can fix, or the repair budget is spent.
+     *
+     * [fixer] receives the diagnostics and a prompt, edits the project, and
+     * returns true when it made changes worth publishing.
+     */
+    suspend fun run(
+        projectId: String,
+        projectName: String,
+        repository: ProjectRepository,
+        root: File,
+        guestPath: String,
+        plan: AndroidBuildPlan,
+        commitMessage: String,
+        fixer: (suspend (diagnostics: List<BuildDiagnostic>, prompt: String, attempt: Int) -> Boolean)? = null,
+    ): CloudBuildOutcome {
+        var record = store.loadRecord(projectId)?.copy(projectId = projectId) ?: CloudBuildRecord(projectId = projectId)
+        val startedAt = clock()
+        record = record.copy(
+            status = CloudBuildStatus.PREPARING_REPOSITORY,
+            message = "Preparing the Git repository",
+            repositoryFullName = repository.fullName,
+            startedAtMillis = startedAt,
+            finishedAtMillis = null,
+            attempt = 0,
+            lastError = null,
+            updatedAtMillis = clock(),
+        ).also(::publishRecord)
+
+        try {
+            val workflow = AndroidWorkflowTemplate.render(plan)
+            val workflowProblems = AndroidWorkflowTemplate.validate(workflow)
+            if (workflowProblems.isNotEmpty()) {
+                return fail(
+                    record,
+                    UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE,
+                    "The Android build workflow is invalid: ${workflowProblems.joinToString("; ")}",
+                )
+            }
+            val publisher = publisherFactory(root, guestPath)
+            publisher.prepareRepository(repository.cloneUrl, repository.defaultBranch, workflow)
+
+            record = record.copy(
+                status = CloudBuildStatus.PUSHING_CHANGES,
+                message = "Pushing the project to ${repository.fullName}",
+                updatedAtMillis = clock(),
+            ).also(::publishRecord)
+
+            var repositoryState = repository
+            var (sha, pushed) = publisher.publish(commitMessage, repository.defaultBranch)
+            repositoryState = repositoryState.copy(lastPushedSha = sha)
+            store.saveRepository(repositoryState)
+            record = record.copy(
+                status = CloudBuildStatus.WAITING_FOR_ACTIONS,
+                message = if (pushed) "Waiting for GitHub Actions to start" else "No changes to publish; waiting for the existing build",
+                headSha = sha,
+                updatedAtMillis = clock(),
+            ).also(::publishRecord)
+
+            val token = tokenProvider.token()
+            val workflowId = discoverWorkflowId(token, repositoryState)
+            record = record.copy(workflowId = workflowId).also(::publishRecord)
+
+            var attempt = 0
+            var lastFailureSignature: String? = null
+            var identicalFailures = 0
+
+            while (true) {
+                val run = awaitRun(token, repositoryState, workflowId, sha)
+                    ?: return fail(
+                        record,
+                        UnrecoverableBuildReason.BUILD_TIMEOUT,
+                        "GitHub Actions did not start a workflow run for commit ${sha.take(7)}.",
+                    )
+                record = record.copy(
+                    status = CloudBuildStatus.BUILDING_APK,
+                    message = "GitHub Actions run #${run.runNumber} is building",
+                    runId = run.id,
+                    workflowId = if (run.workflowId > 0L) run.workflowId else workflowId,
+                    runNumber = run.runNumber,
+                    runHtmlUrl = run.htmlUrl,
+                    headSha = sha,
+                    updatedAtMillis = clock(),
+                ).also(::publishRecord)
+                onProgress(CloudBuildProgress(projectId, CloudBuildStatus.BUILDING_APK, record.message, run.id, sha, run.runNumber, run.htmlUrl, attempt, record.logTail, record))
+
+                val completed = awaitCompletion(token, repositoryState, run, projectId)
+                    ?: return fail(
+                        record,
+                        UnrecoverableBuildReason.BUILD_TIMEOUT,
+                        "GitHub Actions did not finish within ${config.runTimeoutMs / 60_000} minutes.",
+                    )
+
+                if (completed.succeeded) {
+                    record = record.copy(
+                        status = CloudBuildStatus.DOWNLOADING_APK,
+                        message = "Downloading and verifying the APK",
+                        finishedAtMillis = clock(),
+                        updatedAtMillis = clock(),
+                    ).also(::publishRecord)
+                    val downloaded = downloadApk(token, repositoryState, completed, record, root)
+                        ?: return fail(
+                            record,
+                            UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE,
+                            "The build succeeded but its APK artifact could not be downloaded or verified.",
+                        )
+                    record = record.copy(
+                        status = CloudBuildStatus.SUCCEEDED,
+                        message = "APK built successfully",
+                        runId = completed.id,
+                        runNumber = completed.runNumber,
+                        runHtmlUrl = completed.htmlUrl,
+                        headSha = completed.headSha,
+                        apkPath = downloaded.file.absolutePath,
+                        apkSha256 = downloaded.sha256,
+                        apkSizeBytes = downloaded.sizeBytes,
+                        apkPackageName = downloaded.packageName,
+                        apkVersionName = downloaded.versionName,
+                        finishedAtMillis = clock(),
+                        lastError = null,
+                        updatedAtMillis = clock(),
+                    ).also(::publishRecord)
+                    return CloudBuildOutcome.Success(record, downloaded)
+                }
+
+                // --- failure path -------------------------------------------
+                val failureLog = collectFailureLog(token, repositoryState, completed)
+                val diagnostics = BuildLogParser.extract(failureLog)
+                val signature = BuildLogParser.failureSignature(diagnostics, failureLog)
+                identicalFailures = if (signature == lastFailureSignature) identicalFailures + 1 else 1
+                lastFailureSignature = signature
+
+                val logFile = persistLog(root, completed, failureLog)
+                record = record.copy(
+                    status = CloudBuildStatus.FAILED,
+                    message = "GitHub Actions run #${completed.runNumber} failed",
+                    lastError = BuildLogParser.excerpt(failureLog, 4_000),
+                    logTail = BuildLogParser.excerpt(failureLog, 12_000),
+                    logFile = logFile?.absolutePath,
+                    updatedAtMillis = clock(),
+                ).also(::publishRecord)
+
+                val infrastructure = BuildLogParser.unrecoverableReason(failureLog)
+                if (infrastructure != null) {
+                    return fail(record, infrastructure, BuildLogParser.excerpt(failureLog, 1_500))
+                }
+                if (identityFailuresExceeded(identicalFailures)) {
+                    return fail(
+                        record,
+                        UnrecoverableBuildReason.REPEATED_FAILURE,
+                        "The same build error repeated $identicalFailures times; automatic repair was stopped.",
+                    )
+                }
+                if (fixer == null) {
+                    return fail(record, UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE, "The build failed and automatic repair is unavailable.")
+                }
+                if (BuildLogParser.actionable(diagnostics).isEmpty()) {
+                    return fail(
+                        record,
+                        UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE,
+                        "The build failed without a source location that the AI can fix.",
+                    )
+                }
+                if (attempt >= config.maxRepairAttempts) {
+                    return fail(
+                        record,
+                        UnrecoverableBuildReason.MAX_ATTEMPTS,
+                        "Automatic repair stopped after ${config.maxRepairAttempts} attempts.",
+                    )
+                }
+
+                attempt += 1
+                val prompt = BuildLogParser.repairPrompt(
+                    projectName = projectName,
+                    branch = repositoryState.defaultBranch,
+                    commitSha = completed.headSha,
+                    diagnostics = diagnostics,
+                    logExcerpt = BuildLogParser.excerpt(failureLog, 8_000),
+                    attempt = attempt,
+                )
+                record = record.copy(
+                    status = CloudBuildStatus.AI_FIXING,
+                    message = "AI is fixing the build error (attempt $attempt)",
+                    attempt = attempt,
+                    repairAttempts = record.repairAttempts + BuildRepairAttempt(
+                        attempt = attempt,
+                        sha = completed.headSha,
+                        summary = diagnostics.firstOrNull()?.message?.take(200) ?: "Build failed",
+                        diagnostics = diagnostics.take(12),
+                        atMillis = clock(),
+                    ),
+                    updatedAtMillis = clock(),
+                ).also(::publishRecord)
+                onProgress(CloudBuildProgress(projectId, CloudBuildStatus.AI_FIXING, record.message, completed.id, completed.headSha, completed.runNumber, completed.htmlUrl, attempt, record.logTail, record))
+
+                val fixed = try {
+                    fixer(diagnostics, prompt, attempt)
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    false
+                }
+                if (!fixed) {
+                    return fail(record, UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE, "The AI could not produce a verified fix for this failure.")
+                }
+
+                record = record.copy(
+                    status = CloudBuildStatus.PUSHING_CHANGES,
+                    message = "Pushing the AI fix",
+                    updatedAtMillis = clock(),
+                ).also(::publishRecord)
+                val fixMessage = "fix(android): repair GitHub Actions build failure\n\n" +
+                    "Attempt $attempt: " + (diagnostics.firstOrNull()?.message ?: "build failure").take(180)
+                sha = try {
+                    val (resultSha, _) = publisher.publish(fixMessage, repositoryState.defaultBranch)
+                    resultSha
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    return fail(
+                        record.copy(lastError = error.message),
+                        UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE,
+                        error.message ?: "Could not push the AI fix",
+                    )
+                }
+                if (sha == completed.headSha) {
+                    return fail(
+                        record,
+                        UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE,
+                        "The AI reported a fix but no project files changed, so the failed build was not retried.",
+                    )
+                }
+                repositoryState = repositoryState.copy(lastPushedSha = sha)
+                store.saveRepository(repositoryState)
+                record = record.copy(
+                    status = CloudBuildStatus.WAITING_FOR_ACTIONS,
+                    message = "Waiting for GitHub Actions to build the fix",
+                    headSha = sha,
+                    updatedAtMillis = clock(),
+                ).also(::publishRecord)
+            }
+        } catch (error: CancellationException) {
+            store.saveRecord(
+                record.copy(
+                    status = CloudBuildStatus.FAILED,
+                    message = "Cloud build cancelled",
+                    finishedAtMillis = clock(),
+                    updatedAtMillis = clock(),
+                ),
+            )
+            throw error
+        } catch (error: Throwable) {
+            return fail(
+                record,
+                classificationFor(error),
+                error.message ?: "Cloud build failed",
+            )
+        }
+    }
+
+    // --- monitoring ----------------------------------------------------------
+
+    private suspend fun discoverWorkflowId(token: String, repository: ProjectRepository): Long? {
+        val deadline = clock() + config.workflowDiscoveryTimeoutMs
+        var delayMs = config.initialPollMs
+        while (clock() < deadline) {
+            runCatching { api.workflowId(token, repository.fullName, AndroidWorkflowTemplate.WORKFLOW_PATH) }
+                .getOrNull()?.let { return it }
+            sleeper(delayMs)
+            delayMs = nextDelay(delayMs)
+        }
+        return null
+    }
+
+    private suspend fun awaitRun(
+        token: String,
+        repository: ProjectRepository,
+        workflowId: Long?,
+        sha: String,
+    ): GitHubWorkflowRun? {
+        val deadline = clock() + config.workflowDiscoveryTimeoutMs
+        var delayMs = config.initialPollMs
+        while (clock() < deadline) {
+            val runs = runCatching { api.workflowRuns(token, repository.fullName, workflowId, sha) }
+                .getOrElse { error ->
+                    if (error is GitHubApiException && (error.unauthorized || error.forbidden)) throw error
+                    emptyList()
+                }
+            val match = runs
+                .filter { it.headSha == sha }
+                .filter { workflowId == null || it.workflowId == workflowId }
+                .maxByOrNull { it.id }
+            if (match != null) return match
+            sleeper(delayMs)
+            delayMs = nextDelay(delayMs)
+        }
+        return null
+    }
+
+    private suspend fun awaitCompletion(
+        token: String,
+        repository: ProjectRepository,
+        run: GitHubWorkflowRun,
+        projectId: String,
+    ): GitHubWorkflowRun? {
+        val deadline = clock() + config.runTimeoutMs
+        var delayMs = config.initialPollMs
+        var current = run
+        while (clock() < deadline) {
+            if (current.completed) return current
+            val jobs = runCatching { api.jobs(token, repository.fullName, current.id) }.getOrDefault(emptyList())
+            val runningStep = jobs.asSequence()
+                .flatMap { it.steps.asSequence() }
+                .firstOrNull { it.status.equals("in_progress", ignoreCase = true) }
+            val stage = when {
+                runningStep?.name?.contains("test", ignoreCase = true) == true -> CloudBuildStatus.RUNNING_TESTS
+                current.inProgress -> CloudBuildStatus.BUILDING_APK
+                else -> CloudBuildStatus.WAITING_FOR_ACTIONS
+            }
+            onProgress(
+                CloudBuildProgress(
+                    projectId = projectId,
+                    status = stage,
+                    message = runningStep?.name?.let { "GitHub Actions: $it" },
+                    runId = current.id,
+                    headSha = current.headSha,
+                    runNumber = current.runNumber,
+                    runHtmlUrl = current.htmlUrl,
+                ),
+            )
+            sleeper(delayMs)
+            delayMs = nextDelay(delayMs)
+            current = runCatching { api.workflowRun(token, repository.fullName, current.id) }
+                .getOrElse { error ->
+                    if (error is GitHubApiException && (error.unauthorized || error.forbidden)) throw error
+                    current
+                }
+        }
+        return current.takeIf { it.completed }
+    }
+
+    private suspend fun collectFailureLog(token: String, repository: ProjectRepository, run: GitHubWorkflowRun): String {
+        val jobs = runCatching { api.jobs(token, repository.fullName, run.id) }.getOrDefault(emptyList())
+        val failed = jobs.filter { it.failed }.ifEmpty { jobs }
+        val logs = failed.take(3).mapNotNull { job ->
+            runCatching { api.jobLog(token, repository.fullName, job.id) }.getOrNull()
+        }
+        if (logs.isNotEmpty()) return logs.joinToString("\n\n")
+        // Fall back to the run's job names so the UI still explains what failed.
+        return jobs.joinToString("\n") { "Job ${it.name}: ${it.conclusion ?: it.status}" }
+    }
+
+    // --- artifacts -----------------------------------------------------------
+
+    private fun downloadApk(
+        token: String,
+        repository: ProjectRepository,
+        run: GitHubWorkflowRun,
+        record: CloudBuildRecord,
+        root: File,
+    ): DownloadedApk? {
+        val artifacts = runCatching { api.artifacts(token, repository.fullName, run.id) }
+            .getOrDefault(emptyList())
+            .filterNot { it.expired }
+        val artifact = artifacts
+            .filter { it.archiveDownloadUrl.isNotBlank() }
+            .sortedWith(
+                compareByDescending<GitHubArtifact> { it.name.startsWith(AndroidWorkflowTemplate.APK_ARTIFACT_NAME) }
+                    .thenByDescending { it.sizeInBytes },
+            )
+            .firstOrNull()
+            ?: return null
+        // Never download the same artifact twice: reuse the APK already stored for
+        // this exact run when its checksum still matches.
+        record.apkPath?.let { path ->
+            val existing = File(path)
+            val knownSha = record.apkSha256
+            if (record.runId == run.id && existing.isFile && !knownSha.isNullOrBlank() &&
+                ArtifactExtractor.sha256(existing).equals(knownSha, ignoreCase = true)
+            ) {
+                return DownloadedApk(existing, knownSha, existing.length(), record.apkPackageName, record.apkVersionName)
+            }
+        }
+        val bytes = runCatching { api.downloadArtifact(token, artifact.archiveDownloadUrl) }.getOrNull()
+            ?: return null
+        val extracted = runCatching { ArtifactExtractor.extractApk(bytes) }.getOrNull() ?: return null
+        val computedSha = ArtifactExtractor.sha256(extracted.apkBytes)
+        // Verify against the workflow's own metadata when it is present.
+        val metadataSha = runCatching {
+            extracted.metadataJson?.let { org.json.JSONObject(it).optString("sha256") }
+        }.getOrNull()?.takeIf(String::isNotBlank)
+        if (metadataSha != null && !metadataSha.equals(computedSha, ignoreCase = true)) return null
+        if (!isValidApk(extracted.apkBytes)) return null
+
+        // Secondary safeguard for records that predate the checksum field.
+        record.apkPath?.let { path ->
+            val existing = File(path)
+            if (record.runId == run.id && existing.isFile &&
+                ArtifactExtractor.sha256(existing).equals(computedSha, ignoreCase = true)
+            ) {
+                return DownloadedApk(existing, computedSha, existing.length(), record.apkPackageName, record.apkVersionName)
+            }
+        }
+
+        val directory = File(root, config.artifactDirectory).apply { mkdirs() }
+        val safeName = sanitizeFileName(extracted.apkName.ifBlank { "app-${run.runNumber}.apk" })
+            .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+        val destination = File(directory, safeName)
+        val temporary = File(directory, ".$safeName.tmp")
+        temporary.writeBytes(extracted.apkBytes)
+        if (!temporary.renameTo(destination)) {
+            temporary.copyTo(destination, overwrite = true)
+            temporary.delete()
+        }
+        File(directory, "$safeName.sha256").writeText("$computedSha  $safeName\n")
+        val metadata = runCatching { org.json.JSONObject(extracted.metadataJson.orEmpty()) }
+            .getOrDefault(org.json.JSONObject())
+        metadata.put("orqenRunId", run.id)
+        metadata.put("orqenRunNumber", run.runNumber)
+        metadata.put("orqenCommit", run.headSha)
+        metadata.put("orqenRepository", repository.fullName)
+        metadata.put("verifiedSha256", computedSha)
+        metadata.put("downloadedAtMillis", clock())
+        File(directory, AndroidWorkflowTemplate.METADATA_FILE).writeText(metadata.toString(2))
+        return DownloadedApk(destination, computedSha, destination.length(), null, null, File(directory, AndroidWorkflowTemplate.METADATA_FILE))
+    }
+
+    private fun isValidApk(bytes: ByteArray): Boolean = runCatching {
+        val temporary = File.createTempFile("orqen-apk-verify", ".apk")
+        try {
+            temporary.writeBytes(bytes)
+            ZipFile(temporary).use { zip -> zip.getEntry("AndroidManifest.xml") != null }
+        } finally {
+            temporary.delete()
+        }
+    }.getOrDefault(false)
+
+    // --- persistence helpers -------------------------------------------------
+
+    private fun publishRecord(record: CloudBuildRecord) {
+        store.saveRecord(record)
+        onProgress(
+            CloudBuildProgress(
+                projectId = record.projectId,
+                status = record.status,
+                message = record.message,
+                runId = record.runId,
+                headSha = record.headSha,
+                runNumber = record.runNumber,
+                runHtmlUrl = record.runHtmlUrl,
+                attempt = record.attempt,
+                logTail = record.logTail,
+                record = record,
+            ),
+        )
+    }
+
+    private fun persistLog(root: File, run: GitHubWorkflowRun, log: String): File? = runCatching {
+        val directory = File(root, ".orqen/artifacts/logs").apply { mkdirs() }
+        File(directory, "run-${run.id}.log").apply { writeText(log) }
+    }.getOrNull()
+
+    private fun fail(record: CloudBuildRecord, reason: UnrecoverableBuildReason, message: String): CloudBuildOutcome.Failure {
+        val failed = record.copy(
+            status = CloudBuildStatus.FAILED,
+            message = message,
+            lastError = message,
+            finishedAtMillis = clock(),
+            updatedAtMillis = clock(),
+        ).also(::publishRecord)
+        return CloudBuildOutcome.Failure(failed, reason, message)
+    }
+
+    private fun classificationFor(error: Throwable): UnrecoverableBuildReason = when (error) {
+        is GitHubApiException -> when {
+            error.unauthorized -> UnrecoverableBuildReason.GITHUB_AUTHENTICATION
+            error.forbidden || error.notFound -> UnrecoverableBuildReason.MISSING_PERMISSIONS
+            error.rateLimited || error.statusCode == 429 -> UnrecoverableBuildReason.EXHAUSTED_QUOTA
+            error.statusCode in 500..599 -> UnrecoverableBuildReason.GITHUB_SERVICE_UNAVAILABLE
+            else -> UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE
+        }
+        is java.net.UnknownHostException, is java.net.SocketTimeoutException,
+        is java.net.ConnectException -> UnrecoverableBuildReason.NETWORK_UNAVAILABLE
+        else -> UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE
+    }
+
+    private fun nextDelay(current: Long): Long = (current * 2).coerceAtMost(config.maxPollMs)
+
+    private fun identityFailuresExceeded(count: Int): Boolean = count >= config.maxIdenticalFailures
+
+    companion object {
+        fun sanitizeRepositoryName(raw: String): String = raw.trim()
+            .replace(Regex("\\s+"), "-")
+            .replace(Regex("[^A-Za-z0-9._-]"), "-")
+            .replace(Regex("-{2,}"), "-")
+            .trim('-', '.', '_')
+            .take(100)
+
+        fun sanitizeFileName(raw: String): String = raw
+            .substringAfterLast('/')
+            .replace(Regex("[^A-Za-z0-9._-]"), "-")
+            .trim('-', '.')
+            .ifBlank { "app.apk" }
+    }
+}

@@ -1,0 +1,581 @@
+package com.enjirad.orqen.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.enjirad.orqen.R
+import com.enjirad.orqen.cloud.CloudBuildRecord
+import com.enjirad.orqen.cloud.CloudBuildStatus
+import com.enjirad.orqen.cloud.ProjectRepository
+import com.enjirad.orqen.ui.theme.OrqenEmerald
+import androidx.compose.ui.res.stringResource
+
+private fun cloudStatusLabel(status: CloudBuildStatus): Int = when (status) {
+    CloudBuildStatus.IDLE -> R.string.cloud_status_idle
+    CloudBuildStatus.PREPARING_REPOSITORY -> R.string.cloud_status_preparing_repository
+    CloudBuildStatus.PUSHING_CHANGES -> R.string.cloud_status_pushing_changes
+    CloudBuildStatus.WAITING_FOR_ACTIONS -> R.string.cloud_status_waiting_for_actions
+    CloudBuildStatus.BUILDING_APK -> R.string.cloud_status_building_apk
+    CloudBuildStatus.RUNNING_TESTS -> R.string.cloud_status_running_tests
+    CloudBuildStatus.DOWNLOADING_APK -> R.string.cloud_status_downloading_apk
+    CloudBuildStatus.SUCCEEDED -> R.string.cloud_status_succeeded
+    CloudBuildStatus.FAILED -> R.string.cloud_status_failed
+    CloudBuildStatus.AI_FIXING -> R.string.cloud_status_ai_fixing
+}
+
+@Composable
+private fun CloudStatusDot(status: CloudBuildStatus) {
+    val color = when (status) {
+        CloudBuildStatus.SUCCEEDED -> OrqenEmerald
+        CloudBuildStatus.FAILED -> MaterialTheme.colorScheme.error
+        CloudBuildStatus.AI_FIXING -> MaterialTheme.colorScheme.tertiary
+        CloudBuildStatus.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Box(Modifier.size(9.dp).background(color, CircleShape))
+}
+
+@Composable
+private fun CloudSectionCard(content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    }
+}
+
+/**
+ * Content of the Settings → GitHub & Build category: account connection, the
+ * GitHub Actions Build Only toggle, repository integration and build controls.
+ */
+@Composable
+fun GitHubBuildSettingsSection(
+    state: AppUiState,
+    onSetBuildOnly: (Boolean) -> Unit,
+    onConnectGitHub: () -> Unit,
+    onDisconnectGitHub: () -> Unit,
+    onRefreshRepository: () -> Unit,
+    onShowCreateRepository: () -> Unit,
+    onStartBuild: () -> Unit,
+    onCancelBuild: () -> Unit,
+    onOpenRun: (String) -> Unit,
+    onInstallApk: () -> Unit,
+    onDownloadApk: () -> Unit,
+    onOpenLogs: () -> Unit,
+) {
+    val connected = state.githubLogin != null && state.githubAuthStatus == GitHubAuthStatus.CONNECTED
+    CloudSectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Cloud, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (connected) stringResource(R.string.settings_github_connected_as, state.githubLogin.orEmpty())
+                    else stringResource(R.string.settings_github_not_connected),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    state.cloudAccountMessage ?: if (connected) state.githubMessage.orEmpty() else stringResource(R.string.settings_github_build_summary),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (connected) {
+                OutlinedButton(onClick = onDisconnectGitHub) { Text(stringResource(R.string.cloud_disconnect_github), fontSize = 11.sp) }
+            } else {
+                Button(onClick = onConnectGitHub) { Text(stringResource(R.string.cloud_connect_github), fontSize = 11.sp) }
+            }
+        }
+    }
+
+    CloudSectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Build, null, Modifier.size(20.dp), tint = OrqenEmerald)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.cloud_build_only_title), fontWeight = FontWeight.SemiBold)
+                Text(
+                    stringResource(R.string.cloud_build_only_desc),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = state.githubActionsBuildOnly,
+                onCheckedChange = onSetBuildOnly,
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.cloud_build_method), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Text(
+                if (state.githubActionsBuildOnly) stringResource(R.string.cloud_build_method_actions)
+                else stringResource(R.string.cloud_build_method_local),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (state.githubActionsBuildOnly) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (state.githubActionsBuildOnly) {
+            Text(stringResource(R.string.cloud_build_method_hint), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    if (state.githubActionsBuildOnly) {
+        CloudRepositoryCard(
+            repository = state.cloudRepository,
+            onRefresh = onRefreshRepository,
+            onCreate = onShowCreateRepository,
+        )
+        CloudSectionCard {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onStartBuild, enabled = !state.cloudBuildRunning, modifier = Modifier.weight(1f)) {
+                    if (state.cloudBuildRunning) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (state.cloudBuildRunning) stringResource(R.string.cloud_build_running) else stringResource(R.string.cloud_start_build), fontSize = 12.sp)
+                }
+                if (state.cloudBuildRunning) {
+                    OutlinedButton(onClick = onCancelBuild) { Text(stringResource(R.string.cloud_cancel_build), fontSize = 12.sp) }
+                }
+            }
+            Text(stringResource(R.string.cloud_signing_note), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        state.cloudBuild?.let { record ->
+            CloudBuildStatusCard(
+                record = record,
+                onOpenRun = onOpenRun,
+                onInstall = onInstallApk,
+                onDownload = onDownloadApk,
+                onOpenLogs = onOpenLogs,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CloudRepositoryCard(
+    repository: ProjectRepository?,
+    onRefresh: () -> Unit,
+    onCreate: () -> Unit,
+) {
+    CloudSectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Storage, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.cloud_repository_title), fontWeight = FontWeight.SemiBold)
+                Text(
+                    repository?.let { stringResource(R.string.cloud_repository_connected, it.fullName) }
+                        ?: stringResource(R.string.cloud_repository_none),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            OutlinedButton(onClick = onRefresh) { Text(stringResource(R.string.cloud_refresh), fontSize = 11.sp) }
+        }
+        if (repository != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.cloud_repository_branch), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(repository.defaultBranch, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.cloud_repository_last_commit), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(repository.lastPushedSha?.take(7) ?: "—", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+        } else {
+            OutlinedButton(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.cloud_create_repository), fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+/** Compact live status card used in the project workspace and in settings. */
+@Composable
+fun CloudBuildStatusCard(
+    record: CloudBuildRecord,
+    onOpenRun: (String) -> Unit,
+    onInstall: () -> Unit,
+    onDownload: () -> Unit,
+    onOpenLogs: () -> Unit,
+) {
+    CloudSectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CloudStatusDot(record.status)
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(cloudStatusLabel(record.status)), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                record.message?.let {
+                    Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (record.status in listOf(
+                    CloudBuildStatus.PREPARING_REPOSITORY, CloudBuildStatus.PUSHING_CHANGES,
+                    CloudBuildStatus.WAITING_FOR_ACTIONS, CloudBuildStatus.BUILDING_APK,
+                    CloudBuildStatus.RUNNING_TESTS, CloudBuildStatus.DOWNLOADING_APK,
+                    CloudBuildStatus.AI_FIXING,
+                )
+            ) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+        }
+        if (record.status in listOf(
+                CloudBuildStatus.PREPARING_REPOSITORY, CloudBuildStatus.PUSHING_CHANGES,
+                CloudBuildStatus.WAITING_FOR_ACTIONS, CloudBuildStatus.BUILDING_APK,
+                CloudBuildStatus.RUNNING_TESTS, CloudBuildStatus.DOWNLOADING_APK,
+                CloudBuildStatus.AI_FIXING,
+            )
+        ) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        if (record.status == CloudBuildStatus.SUCCEEDED && record.apkPath != null) {
+            CloudApkSummary(record)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onInstall, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.InstallMobile, null, Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.cloud_install_apk), fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = onDownload, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Download, null, Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.cloud_download_apk), fontSize = 12.sp)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            record.runHtmlUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                TextButton(onClick = { onOpenRun(url) }) {
+                    Icon(Icons.Default.OpenInNew, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(stringResource(R.string.cloud_open_run), fontSize = 11.sp)
+                }
+            }
+            if (record.logTail.isNotBlank() || record.logFile != null) {
+                TextButton(onClick = onOpenLogs) {
+                    Text(stringResource(R.string.cloud_view_logs), fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudApkSummary(record: CloudBuildRecord) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        record.runNumber?.let { build ->
+            Text(stringResource(R.string.cloud_result_build_number, build), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        record.headSha?.let { sha ->
+            Text(stringResource(R.string.cloud_result_commit, sha.take(7)), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = FontFamily.Monospace)
+        }
+    }
+    record.apkSizeBytes?.let { bytes ->
+        Text(
+            stringResource(R.string.cloud_result_size, formatCloudBuildBytes(bytes)),
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (record.apkSha256 != null) {
+        Text(stringResource(R.string.cloud_result_verified), fontSize = 11.sp, color = OrqenEmerald, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** The dedicated build result card posted into the project chat. */
+@Composable
+fun CloudBuildChatResultCard(
+    record: CloudBuildRecord,
+    onInstall: () -> Unit,
+    onDownload: () -> Unit,
+    onOpenLogs: () -> Unit,
+    onOpenRun: (String) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = OrqenEmerald.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, OrqenEmerald.copy(alpha = 0.4f)),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CheckCircle, null, Modifier.size(20.dp), tint = OrqenEmerald)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.cloud_result_title), fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                record.runNumber?.let {
+                    Text(stringResource(R.string.cloud_result_build_number, it), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                record.headSha?.let {
+                    Text(stringResource(R.string.cloud_result_commit, it.take(7)), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                record.apkSizeBytes?.let {
+                    Text(stringResource(R.string.cloud_result_size, formatCloudBuildBytes(it)), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val duration = record.finishedAtMillis?.let { finish ->
+                    record.startedAtMillis?.let { start -> (finish - start).coerceAtLeast(0L) / 1_000L }
+                }
+                duration?.let {
+                    Text(stringResource(R.string.cloud_result_duration, formatCloudBuildDuration(it)), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (record.apkSha256 != null) {
+                Text(stringResource(R.string.cloud_result_verified), fontSize = 10.sp, color = OrqenEmerald)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onInstall, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.InstallMobile, null, Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.cloud_install_apk), fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = onDownload, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Download, null, Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.cloud_download_apk), fontSize = 12.sp)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onOpenLogs) { Text(stringResource(R.string.cloud_view_logs), fontSize = 11.sp) }
+                record.runHtmlUrl?.takeIf(String::isNotBlank)?.let { url ->
+                    TextButton(onClick = { onOpenRun(url) }) { Text(stringResource(R.string.cloud_open_run), fontSize = 11.sp) }
+                }
+            }
+        }
+    }
+}
+
+/** Explains why GitHub must be connected before cloud builds can be enabled. */
+@Composable
+fun CloudBuildConnectDialog(
+    onConnect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.cloud_connect_dialog_title)) },
+        text = { Text(stringResource(R.string.cloud_connect_dialog_body)) },
+        confirmButton = {
+            Button(onClick = onConnect) { Text(stringResource(R.string.cloud_connect_github)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cloud_cancel)) }
+        },
+    )
+}
+
+/** Repository name + visibility dialog shown when a project has no GitHub remote. */
+@Composable
+fun CreateCloudRepositoryDialog(
+    suggestedName: String,
+    busy: Boolean,
+    errorMessage: String?,
+    onCreate: (String, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by rememberSaveable(suggestedName) { mutableStateOf(suggestedName) }
+    var private by rememberSaveable { mutableStateOf(true) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(stringResource(R.string.cloud_repository_create_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.cloud_repository_create_body), fontSize = 13.sp)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.cloud_repository_name)) },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(stringResource(R.string.cloud_repository_visibility), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VisibilityChoice(
+                        label = stringResource(R.string.cloud_repository_private),
+                        selected = private,
+                        enabled = !busy,
+                        onClick = { private = true },
+                        modifier = Modifier.weight(1f),
+                    )
+                    VisibilityChoice(
+                        label = stringResource(R.string.cloud_repository_public),
+                        selected = !private,
+                        enabled = !busy,
+                        onClick = { private = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(stringResource(R.string.cloud_repository_default_branch), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                errorMessage?.let {
+                    Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                }
+                if (busy) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.cloud_creating_repository), fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(name, private) },
+                enabled = !busy && name.isNotBlank(),
+            ) { Text(stringResource(R.string.cloud_create_repository)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.cloud_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun VisibilityChoice(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) OrqenEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) OrqenEmerald else MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            label,
+            Modifier.padding(vertical = 10.dp),
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+
+/** Full build log dialog opened from the workspace and the chat card. */
+@Composable
+fun CloudBuildLogDialog(
+    record: CloudBuildRecord,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.cloud_build_logs_title)) },
+        text = {
+            Column(Modifier.height(320.dp)) {
+                Text(
+                    record.logTail.ifBlank { record.message.orEmpty() },
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cloud_close)) }
+        },
+    )
+}
+
+/** Compact build-method indicator for the project workspace header. */
+@Composable
+fun CloudBuildMethodBadge(state: AppUiState) {
+    val active = state.cloudBuildRunning || state.cloudBuild?.status?.isActive == true
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (state.githubActionsBuildOnly) Icons.Default.Cloud else Icons.Default.Build,
+            contentDescription = null,
+            modifier = Modifier.size(13.dp),
+            tint = if (state.githubActionsBuildOnly) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = if (state.githubActionsBuildOnly) {
+                if (active) stringResource(R.string.cloud_status_building_apk) else stringResource(R.string.cloud_build_method_actions)
+            } else {
+                stringResource(R.string.cloud_build_method_local)
+            },
+            fontSize = 10.sp,
+            color = if (state.githubActionsBuildOnly) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private fun formatCloudBuildBytes(bytes: Long): String = when {
+    bytes >= 1_048_576L -> "%.1f MB".format(bytes / 1_048_576.0)
+    bytes >= 1_024L -> "%.1f KB".format(bytes / 1_024.0)
+    else -> "$bytes B"
+}
+
+private fun formatCloudBuildDuration(seconds: Long): String = when {
+    seconds >= 3_600L -> "%dh %dm".format(seconds / 3_600L, (seconds % 3_600L) / 60L)
+    seconds >= 60L -> "%dm %ds".format(seconds / 60L, seconds % 60L)
+    else -> "${seconds}s"
+}

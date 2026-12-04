@@ -1,5 +1,7 @@
 package com.enjirad.orqen.ui
 
+import androidx.annotation.StringRes
+import androidx.compose.material.icons.filled.Cloud
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -115,7 +117,7 @@ import com.enjirad.orqen.ui.theme.AppThemeMode
 import com.enjirad.orqen.ui.theme.OrqenEmerald
 import kotlinx.coroutines.launch
 
-private enum class SettingsSection { APPEARANCE, LANGUAGE, INTELLIGENCE, TOOLS, RUNTIME, DIAGNOSTICS, BACKUP, UPDATE_CHANNEL }
+private enum class SettingsSection { APPEARANCE, LANGUAGE, INTELLIGENCE, TOOLS, RUNTIME, DIAGNOSTICS, BACKUP, UPDATE_CHANNEL, GITHUB }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,12 +157,26 @@ fun SettingsScreen(
     onOpenSkills: () -> Unit,
     onOpenMcpServers: () -> Unit,
     onOpenIntelligence: () -> Unit = {},
+    onDismissCloudBuildConnectDialog: () -> Unit = {},
+    onSetBuildOnly: (Boolean) -> Unit = {},
+    onConnectGitHubForBuild: () -> Unit = {},
+    onDisconnectGitHub: () -> Unit = {},
+    onRefreshCloudRepository: () -> Unit = {},
+    onShowCreateCloudRepository: () -> Unit = {},
+    onCreateCloudRepository: (String, Boolean) -> Unit = { _, _ -> },
+    onDismissCloudRepositoryDialog: () -> Unit = {},
+    onStartCloudBuild: () -> Unit = {},
+    onCancelCloudBuild: () -> Unit = {},
+    onOpenCloudRun: (String) -> Unit = {},
+    onInstallCloudApk: () -> Unit = {},
+    onDownloadCloudApk: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var terminalCleared by remember { mutableStateOf(false) }
     var showReliabilityHelp by rememberSaveable { mutableStateOf(false) }
     var stackPendingRemoval by remember { mutableStateOf<DevStack?>(null) }
+    var showCloudLogs by rememberSaveable { mutableStateOf(false) }
 
     stackPendingRemoval?.let { stack ->
         AlertDialog(
@@ -228,46 +244,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                SettingsAccordion(
-                    title = stringResource(R.string.skills_title),
-                    subtitle = stringResource(R.string.skills_settings_summary),
-                    icon = Icons.Default.Extension,
-                    expanded = false,
-                    onClick = onOpenSkills,
-                    opensScreen = true,
-                ) {}
-            }
-            item {
-                SettingsAccordion(
-                    title = stringResource(R.string.mcp_title),
-                    subtitle = stringResource(R.string.mcp_settings_summary),
-                    icon = Icons.Default.Link,
-                    expanded = false,
-                    onClick = onOpenMcpServers,
-                    opensScreen = true,
-                ) {}
-            }
-            item {
-                SettingsAccordion(
-                    title = stringResource(R.string.settings_appearance),
-                    subtitle = when (state.themeMode) {
-                        AppThemeMode.DARK -> stringResource(R.string.theme_dark_subtitle)
-                        AppThemeMode.LIGHT -> stringResource(R.string.theme_light_subtitle)
-                        AppThemeMode.SYSTEM -> stringResource(R.string.theme_system_subtitle)
-                    },
-                    icon = Icons.Default.Tune,
-                    expanded = expanded == SettingsSection.APPEARANCE,
-                    onClick = { toggle(SettingsSection.APPEARANCE) },
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ModernThemeChoice(stringResource(R.string.theme_dark), Icons.Default.DarkMode, state.themeMode == AppThemeMode.DARK, { onSetThemeMode(AppThemeMode.DARK) }, Modifier.weight(1f))
-                        ModernThemeChoice(stringResource(R.string.theme_light), Icons.Default.LightMode, state.themeMode == AppThemeMode.LIGHT, { onSetThemeMode(AppThemeMode.LIGHT) }, Modifier.weight(1f))
-                        ModernThemeChoice(stringResource(R.string.theme_system), Icons.Default.PhoneAndroid, state.themeMode == AppThemeMode.SYSTEM, { onSetThemeMode(AppThemeMode.SYSTEM) }, Modifier.weight(1f))
-                    }
-                }
-            }
-
+            item { SettingsCategoryHeader(R.string.settings_category_ai) }
             item {
                 SettingsAccordion(
                     title = stringResource(R.string.settings_intelligence),
@@ -293,99 +270,30 @@ fun SettingsScreen(
                 }
             }
 
+            item { SettingsCategoryHeader(R.string.settings_category_providers) }
+            item { ProviderOverviewCard(state) }
+
+            item { SettingsCategoryHeader(R.string.settings_category_development) }
             item {
                 SettingsAccordion(
-                    title = stringResource(R.string.backup_title),
-                    subtitle = stringResource(R.string.backup_subtitle),
-                    icon = Icons.Default.Backup,
-                    expanded = expanded == SettingsSection.BACKUP,
-                    onClick = {
-                        toggle(SettingsSection.BACKUP)
-                        onBackupOpened()
-                    },
-                    showDot = showBackupDot,
-                ) {
-                    BackupRestoreSection(
-                        busy = state.isRunning || state.projectTerminalRunning || state.androidBuildRunning ||
-                            state.projectExportRunning || state.agentInstalling != null || state.devStackInstalling != null,
-                    )
-                }
+                    title = stringResource(R.string.skills_title),
+                    subtitle = stringResource(R.string.skills_settings_summary),
+                    icon = Icons.Default.Extension,
+                    expanded = false,
+                    onClick = onOpenSkills,
+                    opensScreen = true,
+                ) {}
             }
-
             item {
                 SettingsAccordion(
-                    title = stringResource(R.string.diagnostics_title),
-                    subtitle = stringResource(R.string.diagnostics_subtitle),
-                    icon = Icons.Default.Memory,
-                    expanded = expanded == SettingsSection.DIAGNOSTICS,
-                    onClick = {
-                        val opening = expanded != SettingsSection.DIAGNOSTICS
-                        toggle(SettingsSection.DIAGNOSTICS)
-                        if (opening) onRefreshDiagnostics()
-                    },
-                ) {
-                    DeveloperDiagnosticsContent(
-                        state = state,
-                        onRefresh = onRefreshDiagnostics,
-                        onStopInactiveProcesses = onStopInactiveProcesses,
-                        onClearRuntimeCache = onClearRuntimeCache,
-                    )
-                }
+                    title = stringResource(R.string.mcp_title),
+                    subtitle = stringResource(R.string.mcp_settings_summary),
+                    icon = Icons.Default.Link,
+                    expanded = false,
+                    onClick = onOpenMcpServers,
+                    opensScreen = true,
+                ) {}
             }
-
-            item {
-                val currentLang = AppLanguage.fromCode(state.languageCode)
-                val langSubtitle = if (currentLang == AppLanguage.SYSTEM) {
-                    stringResource(R.string.language_system_default)
-                } else {
-                    "${currentLang.displayName} (${currentLang.nativeName})"
-                }
-                SettingsAccordion(
-                    title = stringResource(R.string.settings_language),
-                    subtitle = langSubtitle,
-                    icon = Icons.Default.Language,
-                    expanded = expanded == SettingsSection.LANGUAGE,
-                    onClick = { toggle(SettingsSection.LANGUAGE) },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AppLanguage.entries.forEachIndexed { index, lang ->
-                            val isSelected = (state.languageCode == lang.code) ||
-                                (state.languageCode.isBlank() && lang == AppLanguage.SYSTEM)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSetLanguage(lang.code) }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (lang == AppLanguage.SYSTEM) {
-                                            stringResource(R.string.language_system_default)
-                                        } else {
-                                            lang.nativeName
-                                        },
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 14.sp,
-                                    )
-                                    if (lang != AppLanguage.SYSTEM) {
-                                        Text(
-                                            text = lang.displayName,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                SelectionDot(isSelected)
-                            }
-                            if (index != AppLanguage.entries.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                            }
-                        }
-                    }
-                }
-            }
-
             item {
                 val installedCount = state.installedDevStacks.count { it != DevStack.WEB }
                 SettingsAccordion(
@@ -470,7 +378,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
             item {
                 SettingsAccordion(
                     title = stringResource(R.string.settings_runtime),
@@ -535,6 +442,148 @@ fun SettingsScreen(
                 }
             }
 
+            item { SettingsCategoryHeader(R.string.settings_category_appearance) }
+            item {
+                SettingsAccordion(
+                    title = stringResource(R.string.settings_appearance),
+                    subtitle = when (state.themeMode) {
+                        AppThemeMode.DARK -> stringResource(R.string.theme_dark_subtitle)
+                        AppThemeMode.LIGHT -> stringResource(R.string.theme_light_subtitle)
+                        AppThemeMode.SYSTEM -> stringResource(R.string.theme_system_subtitle)
+                    },
+                    icon = Icons.Default.Tune,
+                    expanded = expanded == SettingsSection.APPEARANCE,
+                    onClick = { toggle(SettingsSection.APPEARANCE) },
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModernThemeChoice(stringResource(R.string.theme_dark), Icons.Default.DarkMode, state.themeMode == AppThemeMode.DARK, { onSetThemeMode(AppThemeMode.DARK) }, Modifier.weight(1f))
+                        ModernThemeChoice(stringResource(R.string.theme_light), Icons.Default.LightMode, state.themeMode == AppThemeMode.LIGHT, { onSetThemeMode(AppThemeMode.LIGHT) }, Modifier.weight(1f))
+                        ModernThemeChoice(stringResource(R.string.theme_system), Icons.Default.PhoneAndroid, state.themeMode == AppThemeMode.SYSTEM, { onSetThemeMode(AppThemeMode.SYSTEM) }, Modifier.weight(1f))
+                    }
+                }
+            }
+            item {
+                val currentLang = AppLanguage.fromCode(state.languageCode)
+                val langSubtitle = if (currentLang == AppLanguage.SYSTEM) {
+                    stringResource(R.string.language_system_default)
+                } else {
+                    "${currentLang.displayName} (${currentLang.nativeName})"
+                }
+                SettingsAccordion(
+                    title = stringResource(R.string.settings_language),
+                    subtitle = langSubtitle,
+                    icon = Icons.Default.Language,
+                    expanded = expanded == SettingsSection.LANGUAGE,
+                    onClick = { toggle(SettingsSection.LANGUAGE) },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AppLanguage.entries.forEachIndexed { index, lang ->
+                            val isSelected = (state.languageCode == lang.code) ||
+                                (state.languageCode.isBlank() && lang == AppLanguage.SYSTEM)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSetLanguage(lang.code) }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (lang == AppLanguage.SYSTEM) {
+                                            stringResource(R.string.language_system_default)
+                                        } else {
+                                            lang.nativeName
+                                        },
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 14.sp,
+                                    )
+                                    if (lang != AppLanguage.SYSTEM) {
+                                        Text(
+                                            text = lang.displayName,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                SelectionDot(isSelected)
+                            }
+                            if (index != AppLanguage.entries.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { SettingsCategoryHeader(R.string.settings_category_github) }
+            item {
+                SettingsAccordion(
+                    title = stringResource(R.string.cloud_build_only_title),
+                    subtitle = if (state.githubActionsBuildOnly) {
+                        stringResource(R.string.cloud_build_only_on)
+                    } else {
+                        stringResource(R.string.cloud_build_only_off)
+                    },
+                    icon = Icons.Default.Cloud,
+                    expanded = expanded == SettingsSection.GITHUB,
+                    onClick = { toggle(SettingsSection.GITHUB) },
+                ) {
+                    GitHubBuildSettingsSection(
+                        state = state,
+                        onSetBuildOnly = onSetBuildOnly,
+                        onConnectGitHub = onConnectGitHubForBuild,
+                        onDisconnectGitHub = onDisconnectGitHub,
+                        onRefreshRepository = onRefreshCloudRepository,
+                        onShowCreateRepository = onShowCreateCloudRepository,
+                        onStartBuild = onStartCloudBuild,
+                        onCancelBuild = onCancelCloudBuild,
+                        onOpenRun = onOpenCloudRun,
+                        onInstallApk = onInstallCloudApk,
+                        onDownloadApk = onDownloadCloudApk,
+                        onOpenLogs = { showCloudLogs = true },
+                    )
+                }
+            }
+
+            item { SettingsCategoryHeader(R.string.settings_category_data) }
+            item {
+                SettingsAccordion(
+                    title = stringResource(R.string.backup_title),
+                    subtitle = stringResource(R.string.backup_subtitle),
+                    icon = Icons.Default.Backup,
+                    expanded = expanded == SettingsSection.BACKUP,
+                    onClick = {
+                        toggle(SettingsSection.BACKUP)
+                        onBackupOpened()
+                    },
+                    showDot = showBackupDot,
+                ) {
+                    BackupRestoreSection(
+                        busy = state.isRunning || state.projectTerminalRunning || state.androidBuildRunning ||
+                            state.projectExportRunning || state.agentInstalling != null || state.devStackInstalling != null,
+                    )
+                }
+            }
+            item {
+                SettingsAccordion(
+                    title = stringResource(R.string.diagnostics_title),
+                    subtitle = stringResource(R.string.diagnostics_subtitle),
+                    icon = Icons.Default.Memory,
+                    expanded = expanded == SettingsSection.DIAGNOSTICS,
+                    onClick = {
+                        val opening = expanded != SettingsSection.DIAGNOSTICS
+                        toggle(SettingsSection.DIAGNOSTICS)
+                        if (opening) onRefreshDiagnostics()
+                    },
+                ) {
+                    DeveloperDiagnosticsContent(
+                        state = state,
+                        onRefresh = onRefreshDiagnostics,
+                        onStopInactiveProcesses = onStopInactiveProcesses,
+                        onClearRuntimeCache = onClearRuntimeCache,
+                    )
+                }
+            }
             if (BuildConfig.DEBUG) {
                 item {
                     DebugUpdateChannelSection(
@@ -544,7 +593,6 @@ fun SettingsScreen(
                     )
                 }
             }
-
             item {
                 Surface(
                     color = Color.Transparent,
@@ -597,6 +645,83 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(18.dp))
             }
+        }
+    }
+
+    if (state.cloudBuildConnectDialogVisible) {
+        CloudBuildConnectDialog(
+            onConnect = onConnectGitHubForBuild,
+            onDismiss = onDismissCloudBuildConnectDialog,
+        )
+    }
+    if (state.cloudRepositoryDialogVisible) {
+        val suggested = state.activeProject?.name
+            ?.trim()
+            ?.lowercase()
+            ?.replace(Regex("[^a-z0-9._-]+"), "-")
+            ?.trim('-', '.', '_')
+            ?.ifBlank { null }
+            ?: "orqen-android-app"
+        CreateCloudRepositoryDialog(
+            suggestedName = suggested,
+            busy = state.cloudRepositoryActionRunning,
+            errorMessage = state.cloudRepositoryDialogMessage,
+            onCreate = onCreateCloudRepository,
+            onDismiss = onDismissCloudRepositoryDialog,
+        )
+    }
+    if (showCloudLogs) {
+        state.cloudBuild?.let { record ->
+            CloudBuildLogDialog(record = record, onDismiss = { showCloudLogs = false })
+        }
+    }
+}
+
+
+@Composable
+private fun SettingsCategoryHeader(@StringRes titleRes: Int) {
+    Text(
+        stringResource(titleRes),
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+private fun ProviderOverviewCard(state: AppUiState) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.SmartToy, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_provider_active), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${state.provider.kind.localizedTitle()} · ${state.provider.model}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.settings_provider_key), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    state.activeApiKeyName ?: stringResource(R.string.settings_provider_none),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(stringResource(R.string.settings_provider_manage_hint), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

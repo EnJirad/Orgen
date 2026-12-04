@@ -1,0 +1,197 @@
+name: Android Build
+
+# Orqen's reusable Android build workflow template.
+#
+# Orqen installs this file into a generated project as
+# `.github/workflows/android-build.yml`, substituting ORQEN_MODULE and
+# ORQEN_VARIANT below with the values detected from the project's Gradle files.
+# When left empty, both are detected at runtime.
+#
+# The workflow runs on GitHub-hosted Ubuntu runners only. It never uses Orqen's
+# private signing secrets: projects are built with their own Gradle debug
+# signing configuration, so nothing secret has to be configured per repository.
+
+on:
+  push:
+    branches: [ "main" ]
+    paths-ignore:
+      - "**.md"
+      - ".orqen/artifacts/**"
+      - "**/*.apk"
+      - "**/*.apk.sha256"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ORQEN_MODULE: ""
+  ORQEN_VARIANT: "debug"
+  ORQEN_GRADLE_VERSION: "8.14.3"
+  ORQEN_BUILD_TOOLS: "35.0.0"
+  ORQEN_APK_DIR: "orqen-artifacts"
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Locate the preinstalled Android SDK
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$sdk" ]; then
+            echo "::error::No Android SDK found at $sdk."
+            exit 1
+          fi
+          sdkmanager_bin="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager_bin" ]; then
+            sdkmanager_bin="$(ls -1 "$sdk"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [ -z "$sdkmanager_bin" ]; then
+            echo "::error::sdkmanager was not found in the Android SDK."
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=$sdk"
+            echo "ANDROID_SDK_ROOT=$sdk"
+            echo "SDKMANAGER=$sdkmanager_bin"
+          } >> "$GITHUB_ENV"
+
+      - name: Install Android platform and build tools
+        run: |
+          set -euo pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-36" "build-tools;${ORQEN_BUILD_TOOLS}"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.ORQEN_GRADLE_VERSION }}
+
+      - name: Ensure the Gradle wrapper is usable
+        run: |
+          set -euo pipefail
+          if [ ! -f ./gradlew ]; then
+            echo "Project has no Gradle wrapper; generating one for ${ORQEN_GRADLE_VERSION}."
+            gradle wrapper --gradle-version "${ORQEN_GRADLE_VERSION}" --distribution-type bin
+          fi
+          chmod +x ./gradlew
+
+      - name: Resolve build module and variant
+        id: plan
+        run: |
+          set -euo pipefail
+          module="${ORQEN_MODULE}"
+          if [ -z "$module" ]; then
+            for candidate in $(grep -rhoE 'include\s*\(?\s*"[^"]+"' settings.gradle* 2>/dev/null \
+              | sed -E 's/.*"([^"]+)".*/\1/' | tr ':' '/'); do
+              if [ -f "$candidate/src/main/AndroidManifest.xml" ]; then
+                module="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$module" ]; then
+            module="$(find . -maxdepth 4 -path '*/src/main/AndroidManifest.xml' -print -quit | cut -d/ -f2)"
+          fi
+          if [ -z "$module" ]; then
+            echo "::error::Could not detect an Android application module."
+            exit 1
+          fi
+          variant="${ORQEN_VARIANT:-debug}"
+          variant_task="$(echo "${variant:0:1}" | tr '[:lower:]' '[:upper:]')${variant:1}"
+          echo "module=$module" >> "$GITHUB_OUTPUT"
+          echo "variant=$variant" >> "$GITHUB_OUTPUT"
+          echo "build_task=:${module}:assemble${variant_task}" >> "$GITHUB_OUTPUT"
+          echo "test_task=:${module}:test${variant_task}UnitTest" >> "$GITHUB_OUTPUT"
+          echo "apk_dir=${module}/build/outputs/apk/${variant}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace --console=plain "${{ steps.plan.outputs.test_task }}"
+
+      - name: Build APK
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace --console=plain "${{ steps.plan.outputs.build_task }}"
+
+      - name: Verify APK and record metadata
+        run: |
+          set -euo pipefail
+          mkdir -p "${ORQEN_APK_DIR}"
+          apk="$(find "${{ steps.plan.outputs.apk_dir }}" -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+          if [ -z "$apk" ]; then
+            echo "::error::No APK was produced in ${{ steps.plan.outputs.apk_dir }}."
+            find . -path '*/outputs/apk/*' -name '*.apk' -print || true
+            exit 1
+          fi
+          if [ ! -s "$apk" ]; then
+            echo "::error::The produced APK is empty."
+            exit 1
+          fi
+          apk_file="${ORQEN_APK_DIR}/app-${{ steps.plan.outputs.variant }}.apk"
+          cp "$apk" "$apk_file"
+          apk_size="$(stat -c %s "$apk_file")"
+          apk_sha="$(sha256sum "$apk_file" | cut -d' ' -f1)"
+          cat > "${ORQEN_APK_DIR}/build-metadata.json" <<EOF
+          {
+            "project": "${GITHUB_REPOSITORY}",
+            "module": "${{ steps.plan.outputs.module }}",
+            "variant": "${{ steps.plan.outputs.variant }}",
+            "gradleTask": "${{ steps.plan.outputs.build_task }}",
+            "runId": "${GITHUB_RUN_ID}",
+            "runNumber": "${GITHUB_RUN_NUMBER}",
+            "runAttempt": "${GITHUB_RUN_ATTEMPT}",
+            "commit": "${GITHUB_SHA}",
+            "ref": "${GITHUB_REF}",
+            "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "apkFile": "app-${{ steps.plan.outputs.variant }}.apk",
+            "apkSizeBytes": $apk_size,
+            "sha256": "$apk_sha",
+            "workflow": "${GITHUB_WORKFLOW}",
+            "runner": "${RUNNER_OS}"
+          }
+          EOF
+          cat "${ORQEN_APK_DIR}/build-metadata.json"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orqen-apk-${{ github.run_number }}
+          path: |
+            orqen-artifacts/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summarise build
+        if: always()
+        run: |
+          {
+            echo "### Orqen Android build"
+            echo ""
+            echo "* Repository: \`${GITHUB_REPOSITORY}\`"
+            echo "* Commit: \`${GITHUB_SHA}\`"
+            echo "* Module: \`${{ steps.plan.outputs.module }}\`"
+            echo "* Variant: \`${{ steps.plan.outputs.variant }}\`"
+            echo "* Artifact: \`orqen-apk-${{ github.run_number }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
