@@ -23,8 +23,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.InstallMobile
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
@@ -307,7 +307,7 @@ fun CloudBuildStatusCard(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             record.runHtmlUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 TextButton(onClick = { onOpenRun(url) }) {
-                    Icon(Icons.Default.OpenInNew, null, Modifier.size(15.dp))
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(15.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(stringResource(R.string.cloud_open_run), fontSize = 11.sp)
                 }
