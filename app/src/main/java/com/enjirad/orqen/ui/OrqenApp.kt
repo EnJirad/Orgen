@@ -4655,6 +4655,7 @@ private fun WorkspaceScreen(
     var userScrolledUp by rememberSaveable { mutableStateOf(false) }
 
     val chatItemCount = state.messages.size +
+        (if (state.liveAnswer.isNotBlank()) 1 else 0) +
         (if (state.liveProcess.isNotEmpty() || state.liveThinking) 1 else 0) +
         (if (state.pendingApproval != null) 1 else 0)
 
@@ -4683,6 +4684,7 @@ private fun WorkspaceScreen(
     LaunchedEffect(
         state.messages.size,
         state.messages.lastOrNull()?.text?.length,
+        state.liveAnswer.length,
         state.liveProcess.size,
         state.liveProcess.lastOrNull()?.detail,
         state.pendingApproval,
@@ -4919,6 +4921,8 @@ private fun WorkspaceScreen(
                     onInstallCloudApk = onInstallCloudApk,
                     onDownloadCloudApk = onDownloadCloudApk,
                     onOpenCloudRun = onOpenCloudRun,
+                    liveAnswer = state.liveAnswer,
+                    liveAnswerId = state.liveAnswerId,
                 )
                 WorkspaceTab.FILES -> FilesTab(
                     files = state.workspaceFiles,
@@ -6468,6 +6472,8 @@ private fun ChatTab(
     onInstallCloudApk: () -> Unit = {},
     onDownloadCloudApk: () -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
+    liveAnswer: String = "",
+    liveAnswerId: String = "",
 ) {
     val view = LocalView.current
     // Keep the screen on while the selected agent is working in this chat. Released automatically
@@ -6501,6 +6507,17 @@ private fun ChatTab(
                         WorkBlockCard(message)
                     } else {
                         MessageBubble(message, onRunInTerminal, onOpenAttachment)
+                    }
+                }
+                // The answer still arriving. It carries the id it will be committed with, so the
+                // row is reused instead of being torn down and re-added when the run ends.
+                if (liveAnswer.isNotBlank()) {
+                    item(key = liveAnswerId.ifEmpty { "live-answer" }) {
+                        MessageBubble(
+                            ChatMessage(id = liveAnswerId, fromUser = false, text = liveAnswer),
+                            onRunInTerminal,
+                            onOpenAttachment,
+                        )
                     }
                 }
                 activeCloudBuild?.let { record ->

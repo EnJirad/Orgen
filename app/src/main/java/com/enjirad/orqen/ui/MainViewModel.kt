@@ -375,6 +375,15 @@ data class AppUiState(
     val activity: List<ActivityItem> = emptyList(),
     val liveProcess: List<ActivityItem> = emptyList(),
     val liveThinking: Boolean = false,
+    /**
+     * Text of the answer that is still arriving. It is deliberately kept out of [messages]:
+     * appending every token to the timeline copied the whole conversation per token and made
+     * the list recompose end to end. Only the live row reads these two fields, so a delta
+     * costs one string copy and one row.
+     */
+    val liveAnswer: String = "",
+    /** Identity of [liveAnswer]; reused verbatim when the answer is committed, so the row never flickers. */
+    val liveAnswerId: String = "",
     val activeThinkingBlockId: Long? = null,
     val lastFinishedThinkingBlockId: Long? = null,
     val taskStartedAtMillis: Long? = null,
@@ -508,6 +517,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         },
     )
     private val agentRegistry = AgentRegistry.builtIns(claudeRuntime, dshRuntime, antigravityRuntime)
+    /** Batches provider deltas so a long answer does not recompose once per token. */
+    private val streamCoalescer = StreamCoalescer()
+    private var streamFlushJob: Job? = null
+    private var streamingSessionId: String? = null
     private fun activeRuntime(): com.enjirad.orqen.runtime.RuntimeBridge = agentRegistry.require(_state.value.agentKind).runtime
     private val providerApi = ProviderApiClient(application)
     private fun appUpdater(): AppUpdater = AppUpdater(
@@ -6124,23 +6137,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Appends the buffered live answer to the timeline under the id it streamed with, then
+     * clears the live fields. Committing before the work card keeps the reading order the
+     * agent actually produced: answer, then what it did next.
+     */
+    private fun commitLiveAnswer(current: AppUiState): AppUiState {
+        if (current.liveAnswer.isBlank()) {
+            return if (current.liveAnswer.isEmpty() && current.liveAnswerId.isEmpty()) {
+                current
+            } else {
+                current.copy(liveAnswer = "", liveAnswerId = "")
+            }
+        }
+        val message = ChatMessage(id = current.liveAnswerId, fromUser = false, text = current.liveAnswer)
+        return current.copy(
+            messages = current.messages + message,
+            liveAnswer = "",
+            liveAnswerId = "",
+        )
+    }
+
+    /** Grows the live answer; starts a fresh stream id when none is open. */
+    private fun appendLiveAnswer(current: AppUiState, text: String): AppUiState =
+        current.copy(
+            liveAnswer = current.liveAnswer + text,
+            liveAnswerId = current.liveAnswerId.ifEmpty { UUID.randomUUID().toString() },
+        )
+
+    /**
+     * Applies a delta to the live answer. The coalescer decides whether this delta is written
+     * now or batched; the first delta of an answer is always written immediately.
+     */
+    private fun queueAnswerDelta(sessionId: String, text: String) {
+        streamingSessionId = sessionId
+        val chunk = streamCoalescer.append(text) ?: run {
+            scheduleStreamFlush()
+            return
+        }
+        applyAnswerChunk(sessionId, chunk)
+        // Anything still buffered keeps its own deadline.
+        if (streamCoalescer.hasPending()) scheduleStreamFlush()
+    }
+
+    private fun applyAnswerChunk(sessionId: String, chunk: String) {
+        if (chunk.isEmpty()) return
+        _state.update { current ->
+            if (!current.isRunning) return@update current
+            if (current.activeSessionId != null && current.activeSessionId != sessionId) return@update current
+            val timeline = if (current.liveThinking || current.liveProcess.any { !isNoisyRuntimeItem(it) }) {
+                finishWorkSegment(current)
+            } else {
+                current
+            }
+            appendLiveAnswer(timeline, chunk)
+        }
+    }
+
+    private fun scheduleStreamFlush() {
+        if (streamFlushJob?.isActive == true) return
+        val wait = streamCoalescer.millisUntilDue() ?: return
+        streamFlushJob = viewModelScope.launch {
+            delay(wait)
+            flushAnswerNow()
+        }
+    }
+
+    /** Writes whatever the coalescer still holds, in order, right now. */
+    private fun flushAnswerNow() {
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        if (!streamCoalescer.hasPending()) return
+        val chunk = streamCoalescer.drain()
+        streamingSessionId?.let { applyAnswerChunk(it, chunk) }
+    }
+
     private fun finishWorkSegment(current: AppUiState, finishedAt: Long = System.currentTimeMillis()): AppUiState {
-        val meaningfulItems = current.liveProcess.filterNot(::isNoisyRuntimeItem)
+        val withAnswer = commitLiveAnswer(current)
+        val meaningfulItems = withAnswer.liveProcess.filterNot(::isNoisyRuntimeItem)
             .map(::boundedActivityItem)
             .map { if (it.isComplete) it else it.copy(isComplete = true) }
             .takeLast(MAX_VISIBLE_WORK_ITEMS)
-        if (!current.liveThinking && meaningfulItems.isEmpty()) {
-            return current.copy(liveProcess = emptyList(), workSegmentStartedAtMillis = null)
+        if (!withAnswer.liveThinking && meaningfulItems.isEmpty()) {
+            return withAnswer.copy(liveProcess = emptyList(), workSegmentStartedAtMillis = null)
         }
-        val startedAt = current.workSegmentStartedAtMillis ?: current.taskStartedAtMillis ?: finishedAt
+        val startedAt = withAnswer.workSegmentStartedAtMillis ?: withAnswer.taskStartedAtMillis ?: finishedAt
         val block = ChatMessage(
             fromUser = false,
             text = "",
             workItems = meaningfulItems,
             workedMillis = (finishedAt - startedAt).coerceAtLeast(0L),
         )
-        return current.copy(
-            messages = current.messages + block,
+        return withAnswer.copy(
+            messages = withAnswer.messages + block,
             liveProcess = emptyList(),
             liveThinking = false,
             activeThinkingBlockId = null,
@@ -6245,6 +6334,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             antigravityAuthController.invalidateSession(event.reason)
         }
         if (event is RuntimeEvent.SessionFailed && retryWithNextApiKey(event)) return
+        if (event is RuntimeEvent.AssistantDelta) {
+            queueAnswerDelta(event.sessionId, event.text)
+            return
+        }
+        // Every other event must observe the text that has already arrived, in order.
+        flushAnswerNow()
         _state.update { current ->
             if (!current.isRunning) {
                 current
@@ -6256,17 +6351,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     activity = current.activity.mapIndexed { index, item -> if (index == 0) item.copy(isComplete = true) else item },
                 )
                 is RuntimeEvent.AssistantDelta -> {
+                    // A tool call between two answers closes the current segment: the work it
+                    // did is committed as its own card, and the next delta starts a new answer.
                     val timeline = if (current.liveThinking || current.liveProcess.any { !isNoisyRuntimeItem(it) }) {
                         finishWorkSegment(current)
                     } else {
                         current
                     }
-                    val lastMessage = timeline.messages.lastOrNull()
-                    if (lastMessage != null && !lastMessage.fromUser && lastMessage.workItems.isEmpty() && lastMessage.workedMillis == 0L) {
-                        timeline.copy(messages = timeline.messages.dropLast(1) + lastMessage.copy(text = lastMessage.text + event.text))
-                    } else {
-                        timeline.copy(messages = timeline.messages + ChatMessage(fromUser = false, text = event.text))
-                    }
+                    appendLiveAnswer(timeline, event.text)
                 }
                 is RuntimeEvent.ReasoningProgress -> {
                     val existingIndex = current.liveProcess.indexOfLast { it.title == "Think" }
