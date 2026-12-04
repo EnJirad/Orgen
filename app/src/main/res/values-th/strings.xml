@@ -430,4 +430,51 @@
     <string name="intelligence_empty">ยังไม่มีข้อมูล เริ่มใช้งานเอเจนต์แล้วระบบจะบันทึกสิ่งที่ปรับให้</string>
     <string name="intelligence_estimator_note">วิธีประมาณ: %1$s</string>
     <string name="intelligence_bytes">%1$s ไบต์</string>
+
+    <!-- Redesigned Providers Tab -->
+    <string name="providers_tab_recommended">แนะนำ</string>
+    <string name="providers_tab_custom">กำหนดเอง (Custom)</string>
+    <string name="providers_active_label">AI ที่กำลังใช้งานอยู่</string>
+    <string name="providers_active_badge">กำลังใช้งาน</string>
+    <string name="providers_use_this_ai">เลือกใช้ AI ตัวนี้</string>
+    <string name="providers_test_and_activate">ทดสอบและเปิดใช้งาน</string>
+    <string name="providers_save_and_activate">บันทึกและเปิดใช้งาน</string>
+    <string name="providers_cat_accounts">บัญชีและแพ็กเกจสมาชิก</string>
+    <string name="providers_cat_direct_api">ผู้ให้บริการ API โดยตรง</string>
+    <string name="providers_cat_gateways">เกตเวย์รวมหลายโมเดล</string>
+    <string name="providers_badge_google">บัญชี Google</string>
+    <string name="providers_badge_subscription">แพ็กเกจสมาชิก</string>
+    <string name="providers_badge_api_key">คีย์ API</string>
+    <string name="providers_badge_gateway">เกตเวย์</string>
+    <string name="providers_badge_custom">เชื่อมต่ออิสระ</string>
+    <string name="providers_key_saved_short">มีคีย์แล้ว</string>
+    <string name="providers_no_key_short">ต้องใส่คีย์</string>
+    <string name="providers_signed_in_short">ลงชื่อเข้าใช้แล้ว</string>
+    <string name="providers_not_signed_in_short">ยังไม่ลงชื่อเข้าใช้</string>
+    <string name="providers_engine_label">เอเจนต์ที่ใช้รัน</string>
+    <string name="providers_engine_not_installed">ยังไม่ติดตั้ง</string>
+    <string name="providers_engine_install_needed">ต้องติดตั้ง %1$s ก่อนใช้งานผู้ให้บริการนี้</string>
+    <string name="providers_custom_hero_title">เชื่อมต่อ API แบบกำหนดเอง</string>
+    <string name="providers_custom_hero_desc">เชื่อมต่อกับเซิร์ฟเวอร์ใดก็ได้ เช่น OpenAI-compatible, Anthropic-compatible, Ollama, LM Studio หรือ Proxy ส่วนตัว</string>
+    <string name="providers_custom_presets">ค่าตั้งต้นด่วน</string>
+    <string name="providers_preset_openai">OpenAI Compatible</string>
+    <string name="providers_preset_anthropic">Anthropic Compatible</string>
+    <string name="providers_preset_ollama">Ollama (ในเครื่อง)</string>
+    <string name="providers_preset_lmstudio">LM Studio</string>
+    <string name="providers_protocol_openai_chat">OpenAI Chat (/v1)</string>
+    <string name="providers_protocol_openai_responses">OpenAI Responses</string>
+    <string name="providers_protocol_anthropic">Anthropic Messages</string>
+    <string name="providers_claude_anthropic_note">Claude Code ใช้รูปแบบ Anthropic Messages และรองรับ Custom HTTP Headers</string>
+    <string name="providers_dsh_protocol_note">DeepSeek Harness รองรับทั้ง OpenAI Chat, OpenAI Responses และ Anthropic Messages</string>
+    <string name="providers_custom_key_optional">ไม่บังคับสำหรับเซิร์ฟเวอร์ในเครื่อง (เช่น Ollama / LM Studio)</string>
+    <string name="providers_via_engine">รันผ่าน %1$s</string>
+    <string name="providers_quick_key_placeholder">วางคีย์ API ที่นี่…</string>
+    <string name="providers_endpoint_label">เอนด์พอยต์</string>
+
+    <!-- GitHub Actions Build Only simplified settings -->
+    <string name="cloud_guide_title">คำอธิบายและวิธีการใช้งาน</string>
+    <string name="cloud_guide_step_1">1. เชื่อมต่อบัญชี GitHub ของคุณด้านบน แล้วเปิดสวิตช์ “สร้างด้วย GitHub Actions เท่านั้น”</string>
+    <string name="cloud_guide_step_2">2. เมื่อเปิดไว้ AI ในทุกโปรเจกต์จะตรวจสอบการตั้งค่านี้ก่อนเสมอ และจะไม่บิลด์ APK บนเครื่องเด็ดขาด แต่จะส่งโค้ดขึ้น GitHub Actions เพื่อบิลด์และตรวจสอบผลลัพธ์แก้ไขจนกว่าจะผ่าน</string>
+    <string name="cloud_guide_step_3">3. แต่ละโปรเจกต์จะใช้ Signing Key เดิมของตัวเองเสมอทุกครั้งที่บิลด์บน GitHub Actions เพื่อให้ติดตั้งอัปเดตทับเวอร์ชันเดิมได้ตลอด</string>
+    <string name="cloud_guide_step_4">4. เมื่อบิลด์สำเร็จ ระบบจะดึงเฉพาะไฟล์ APK ที่สำเร็จมาเก็บไว้ในโปรเจกต์ และแสดงปุ่มติดตั้งกับปุ่มดาวน์โหลดในหน้าแชททันทีต่อจากข้อความสรุปของ AI</string>
 </resources>

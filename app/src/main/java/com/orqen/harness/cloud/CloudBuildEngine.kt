@@ -616,6 +616,14 @@ class CloudBuildEngine(
         val directory = File(root, config.artifactDirectory).apply { mkdirs() }
         val safeName = sanitizeFileName(extracted.apkName.ifBlank { "app-${run.runNumber}.apk" })
             .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+        // Keep only the latest succeeded APK inside the project's artifacts folder.
+        directory.listFiles()?.forEach { stale ->
+            if (stale.isFile && stale.name != safeName &&
+                (stale.name.endsWith(".apk", ignoreCase = true) || stale.name.endsWith(".apk.sha256", ignoreCase = true))
+            ) {
+                stale.delete()
+            }
+        }
         val destination = File(directory, safeName)
         val temporary = File(directory, ".$safeName.tmp")
         temporary.writeBytes(extracted.apkBytes)

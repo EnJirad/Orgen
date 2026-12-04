@@ -108,8 +108,9 @@ private fun CloudSectionCard(content: @Composable () -> Unit) {
 }
 
 /**
- * Content of the Settings → GitHub & Build category: account connection, the
- * GitHub Actions Build Only toggle, repository integration and build controls.
+ * Content of the Settings → GitHub Actions Build Only section:
+ * account connection, the global build-only toggle, and usage instructions.
+ * Per-project builds are triggered automatically by the AI inside each project.
  */
 @Composable
 fun GitHubBuildSettingsSection(
@@ -117,18 +118,20 @@ fun GitHubBuildSettingsSection(
     onSetBuildOnly: (Boolean) -> Unit,
     onConnectGitHub: () -> Unit,
     onDisconnectGitHub: () -> Unit,
-    onRefreshRepository: () -> Unit,
-    onShowCreateRepository: () -> Unit,
-    onStartBuild: () -> Unit,
-    onCancelBuild: () -> Unit,
-    onOpenRun: (String) -> Unit,
-    onInstallApk: () -> Unit,
-    onDownloadApk: () -> Unit,
-    onOpenLogs: () -> Unit,
-    onPushRepository: () -> Unit,
-    onOpenRepository: () -> Unit,
+    onRefreshRepository: () -> Unit = {},
+    onShowCreateRepository: () -> Unit = {},
+    onStartBuild: () -> Unit = {},
+    onCancelBuild: () -> Unit = {},
+    onOpenRun: (String) -> Unit = {},
+    onInstallApk: () -> Unit = {},
+    onDownloadApk: () -> Unit = {},
+    onOpenLogs: () -> Unit = {},
+    onPushRepository: () -> Unit = {},
+    onOpenRepository: () -> Unit = {},
 ) {
     val connected = state.githubLogin != null && state.githubAuthStatus == GitHubAuthStatus.CONNECTED
+
+    // 1. GitHub Account Connection
     CloudSectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Cloud, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
@@ -157,21 +160,7 @@ fun GitHubBuildSettingsSection(
         }
     }
 
-    // The repository link is shown even when cloud builds are off: it answers
-    // "which GitHub repository does this project belong to?" as soon as it opens.
-    CloudRepositoryCard(
-        repository = state.cloudRepository,
-        detected = state.cloudRepositoryDetected,
-        canPush = state.cloudRepositoryCanPush,
-        checking = state.cloudRepositoryChecking,
-        pushRunning = state.cloudPushRunning,
-        message = state.cloudAccountMessage,
-        onRefresh = onRefreshRepository,
-        onCreate = onShowCreateRepository,
-        onPush = onPushRepository,
-        onOpen = onOpenRepository,
-    )
-
+    // 2. Global Toggle: Build with GitHub Actions Only
     CloudSectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Build, null, Modifier.size(20.dp), tint = OrqenEmerald)
@@ -201,36 +190,40 @@ fun GitHubBuildSettingsSection(
                 color = if (state.githubActionsBuildOnly) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (state.githubActionsBuildOnly) {
-            Text(stringResource(R.string.cloud_build_method_hint), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 
-    if (state.githubActionsBuildOnly) {
-        CloudSectionCard {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onStartBuild, enabled = !state.cloudBuildRunning, modifier = Modifier.weight(1f)) {
-                    if (state.cloudBuildRunning) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(if (state.cloudBuildRunning) stringResource(R.string.cloud_build_running) else stringResource(R.string.cloud_start_build), fontSize = 12.sp)
-                }
-                if (state.cloudBuildRunning) {
-                    OutlinedButton(onClick = onCancelBuild) { Text(stringResource(R.string.cloud_cancel_build), fontSize = 12.sp) }
-                }
-            }
-            Text(stringResource(R.string.cloud_signing_note), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        state.cloudBuild?.let { record ->
-            CloudBuildStatusCard(
-                record = record,
-                onOpenRun = onOpenRun,
-                onInstall = onInstallApk,
-                onDownload = onDownloadApk,
-                onOpenLogs = onOpenLogs,
-            )
-        }
+    // 3. Description & How-to Guide
+    CloudSectionCard {
+        Text(
+            stringResource(R.string.cloud_guide_title),
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            stringResource(R.string.cloud_guide_step_1),
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.cloud_guide_step_2),
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.cloud_guide_step_3),
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.cloud_guide_step_4),
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

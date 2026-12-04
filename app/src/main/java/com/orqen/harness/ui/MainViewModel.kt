@@ -4772,17 +4772,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Publishes a freshly completed Android project when automatic cloud building
-     * is enabled, the project already has a repository, and files really changed.
+     * Publishes any completed Android project when "Build with GitHub Actions only"
+     * is enabled and files really changed. Applies to EVERY project (regardless of
+     * how it was created) as long as an Android Gradle app module is detected.
      */
     private fun maybeAutoPublishAndroidProject() {
         if (!cloudStore.buildOnlyEnabled) return
         val project = _state.value.activeProject ?: return
-        if (project.type != ProjectType.ANDROID) return
         if (cloudBuildJob?.isActive == true || _state.value.isRunning) return
-        val repository = cloudStore.loadRepository(project.id) ?: return
         val root = runCatching { projectWorkspaceRoot(project) }.getOrNull() ?: return
         if (AndroidWorkflowTemplate.detect(root) == null) return
+        val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id)
         viewModelScope.launch {
             delay(700)
             if (_state.value.isRunning || cloudBuildJob?.isActive == true) return@launch
@@ -4792,7 +4792,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrDefault(false)
             }
             if (changed && cloudBuildJob?.isActive != true && !_state.value.isRunning) {
-                startCloudBuild(project, repository)
+                if (repository != null) {
+                    startCloudBuild(project, repository)
+                } else {
+                    startCloudBuildOrAskRepository()
+                }
             }
         }
     }

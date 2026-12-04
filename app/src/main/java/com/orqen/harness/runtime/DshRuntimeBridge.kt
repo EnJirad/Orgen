@@ -641,7 +641,9 @@ class DshRuntimeBridge(
             sb.appendLine("Create and edit project files directly in this directory. Do not create another outer project folder unless the user explicitly asks for one.")
             sb.appendLine("When giving commands to the user, make them runnable from this project root.")
         }
-        if (installer.isStackInstalled(DevStack.ANDROID)) {
+        if (CloudBuildPolicy.isBuildOnlyEnabled(context)) {
+            sb.appendLine(CloudBuildPolicy.MANDATORY_DIRECTIVE.trimIndent())
+        } else if (installer.isStackInstalled(DevStack.ANDROID)) {
             sb.appendLine("If this is an Android project, the phone already provides JDK 17, Android SDK 36, ARM64 Build Tools 35.0.0, Gradle 8.14.3, and an offline Maven repository.")
             sb.appendLine("For newly created Android projects, use AGP 8.11.0, Kotlin 1.9.22, compileSdk 36, and Java 17 so the preinstalled offline toolchain can build immediately.")
             sb.appendLine("The bundled Maven cache handles the base toolchain; Gradle may download project-specific libraries normally. Set android.useAndroidX=true for AndroidX or Compose projects.")

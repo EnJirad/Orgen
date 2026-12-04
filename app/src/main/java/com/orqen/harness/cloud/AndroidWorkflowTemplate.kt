@@ -227,6 +227,12 @@ $nativeSteps
           echo "Task: ${plan.buildTask}"
           echo "APK output: ${plan.apkOutputDir}"
 $testStep
+      - name: Restore per-project debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: orqen-debug-keystore-${D}{{ github.repository_id }}-v1
+
       - name: Build ${plan.variant} APK
         run: |
           set -euo pipefail

@@ -430,4 +430,51 @@
     <string name="intelligence_empty">No measurements yet. Start an agent turn and the engine records what it changes.</string>
     <string name="intelligence_estimator_note">Estimation method: %1$s</string>
     <string name="intelligence_bytes">%1$s B</string>
+
+    <!-- Redesigned Providers Tab -->
+    <string name="providers_tab_recommended">Recommended</string>
+    <string name="providers_tab_custom">Custom</string>
+    <string name="providers_active_label">Active AI</string>
+    <string name="providers_active_badge">Active</string>
+    <string name="providers_use_this_ai">Use this AI</string>
+    <string name="providers_test_and_activate">Test &amp; Activate</string>
+    <string name="providers_save_and_activate">Save &amp; Activate</string>
+    <string name="providers_cat_accounts">Accounts &amp; Subscriptions</string>
+    <string name="providers_cat_direct_api">Direct API Providers</string>
+    <string name="providers_cat_gateways">Multi-Model Gateways</string>
+    <string name="providers_badge_google">Google Account</string>
+    <string name="providers_badge_subscription">Subscription</string>
+    <string name="providers_badge_api_key">API Key</string>
+    <string name="providers_badge_gateway">Gateway</string>
+    <string name="providers_badge_custom">Any Endpoint</string>
+    <string name="providers_key_saved_short">Key saved</string>
+    <string name="providers_no_key_short">Needs key</string>
+    <string name="providers_signed_in_short">Signed in</string>
+    <string name="providers_not_signed_in_short">Sign in needed</string>
+    <string name="providers_engine_label">Coding engine</string>
+    <string name="providers_engine_not_installed">Not installed</string>
+    <string name="providers_engine_install_needed">Install %1$s to run this provider.</string>
+    <string name="providers_custom_hero_title">Connect Any AI Endpoint</string>
+    <string name="providers_custom_hero_desc">Connect OpenAI-compatible, Anthropic-compatible, Ollama, LM Studio, or any custom proxy server.</string>
+    <string name="providers_custom_presets">Quick presets</string>
+    <string name="providers_preset_openai">OpenAI Compatible</string>
+    <string name="providers_preset_anthropic">Anthropic Compatible</string>
+    <string name="providers_preset_ollama">Ollama (Local)</string>
+    <string name="providers_preset_lmstudio">LM Studio</string>
+    <string name="providers_protocol_openai_chat">OpenAI Chat (/v1)</string>
+    <string name="providers_protocol_openai_responses">OpenAI Responses</string>
+    <string name="providers_protocol_anthropic">Anthropic Messages</string>
+    <string name="providers_claude_anthropic_note">Claude Code uses Anthropic Messages format and supports custom HTTP headers.</string>
+    <string name="providers_dsh_protocol_note">DeepSeek Harness supports OpenAI Chat, OpenAI Responses, and Anthropic Messages endpoints.</string>
+    <string name="providers_custom_key_optional">Optional for local servers (e.g. Ollama / LM Studio)</string>
+    <string name="providers_via_engine">via %1$s</string>
+    <string name="providers_quick_key_placeholder">Paste API key…</string>
+    <string name="providers_endpoint_label">Endpoint</string>
+
+    <!-- GitHub Actions Build Only simplified settings -->
+    <string name="cloud_guide_title">How it works</string>
+    <string name="cloud_guide_step_1">1. Connect your GitHub account above and turn on “Build with GitHub Actions only”.</string>
+    <string name="cloud_guide_step_2">2. When enabled, AI in every project checks this setting first and will never build APKs locally on your phone. It pushes changes to GitHub Actions and verifies the remote build until it passes.</string>
+    <string name="cloud_guide_step_3">3. Each project keeps and reuses its own signing key on every GitHub Actions build so new APKs can always install over previous versions.</string>
+    <string name="cloud_guide_step_4">4. Once the build succeeds, Orqen pulls only the succeeded APK into the project and posts Install &amp; Download buttons right after the AI’s summary in chat.</string>
 </resources>
