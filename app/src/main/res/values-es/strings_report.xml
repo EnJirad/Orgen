@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Summary shown in the chat after a run finishes: what changed, area by area. -->
+<resources>
+    <string name="wr_title">Informe del trabajo</string>
+    <string name="wr_summary_files_one">1 archivo modificado</string>
+    <string name="wr_summary_files_many">%1$d archivos modificados</string>
+    <string name="wr_section_summary_one">1 archivo · +%1$d −%2$d</string>
+    <string name="wr_section_summary_many">%1$d archivos · +%2$d −%3$d</string>
+    <string name="wr_show_all">Mostrar los %1$d archivos</string>
+    <string name="wr_show_less">Mostrar menos archivos</string>
+    <string name="wr_commands_title">Comandos ejecutados</string>
+    <string name="wr_kind_added">Añadido</string>
+    <string name="wr_kind_modified">Modificado</string>
+    <string name="wr_kind_deleted">Eliminado</string>
+    <string name="wr_area_interface">Interfaz</string>
+    <string name="wr_area_code">Código</string>
+    <string name="wr_area_tests">Pruebas</string>
+    <string name="wr_area_docs">Documentación</string>
+    <string name="wr_area_build">Configuración de compilación</string>
+    <string name="wr_area_resources">Recursos</string>
+    <string name="wr_area_native">Código nativo</string>
+    <string name="wr_area_config">Configuración</string>
+    <string name="wr_area_other">Otros archivos</string>
+    <string name="wr_duration_label">Duró %1$s</string>
+    <string name="wr_finished_with_changes">%1$s terminó · %2$d archivos (+%3$d −%4$d)</string>
+</resources>

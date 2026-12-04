@@ -112,7 +112,7 @@ class CloudBuildEngineTest {
         private fun ok(output: String = "") = GitCommandResult(0, output)
     }
 
-    private class FakeApi(
+    private open class FakeApi(
         private val runsBySha: Map<String, GitHubWorkflowRun>,
         private val jobsByRun: Map<Long, List<GitHubWorkflowJob>> = emptyMap(),
         private val logsByJob: Map<Long, String> = emptyMap(),

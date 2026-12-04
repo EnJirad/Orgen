@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Summary shown in the chat after a run finishes: what changed, area by area. -->
+<resources>
+    <string name="wr_title">Отчёт о работе</string>
+    <string name="wr_summary_files_one">Изменён 1 файл</string>
+    <string name="wr_summary_files_many">Изменено файлов: %1$d</string>
+    <string name="wr_section_summary_one">1 файл · +%1$d −%2$d</string>
+    <string name="wr_section_summary_many">Файлов: %1$d · +%2$d −%3$d</string>
+    <string name="wr_show_all">Показать все файлы (%1$d)</string>
+    <string name="wr_show_less">Показать меньше файлов</string>
+    <string name="wr_commands_title">Выполненные команды</string>
+    <string name="wr_kind_added">Добавлен</string>
+    <string name="wr_kind_modified">Изменён</string>
+    <string name="wr_kind_deleted">Удалён</string>
+    <string name="wr_area_interface">Интерфейс</string>
+    <string name="wr_area_code">Код</string>
+    <string name="wr_area_tests">Тесты</string>
+    <string name="wr_area_docs">Документация</string>
+    <string name="wr_area_build">Сборка</string>
+    <string name="wr_area_resources">Ресурсы</string>
+    <string name="wr_area_native">Нативный код</string>
+    <string name="wr_area_config">Конфигурация</string>
+    <string name="wr_area_other">Прочие файлы</string>
+    <string name="wr_duration_label">Заняло %1$s</string>
+    <string name="wr_finished_with_changes">%1$s завершил работу · файлов: %2$d (+%3$d −%4$d)</string>
+</resources>

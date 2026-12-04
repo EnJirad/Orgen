@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Summary shown in the chat after a run finishes: what changed, area by area. -->
+<resources>
+    <string name="wr_title">工作摘要</string>
+    <string name="wr_summary_files_one">已修改 1 个文件</string>
+    <string name="wr_summary_files_many">已修改 %1$d 个文件</string>
+    <string name="wr_section_summary_one">1 个文件 · +%1$d −%2$d</string>
+    <string name="wr_section_summary_many">%1$d 个文件 · +%2$d −%3$d</string>
+    <string name="wr_show_all">显示全部 %1$d 个文件</string>
+    <string name="wr_show_less">收起文件列表</string>
+    <string name="wr_commands_title">运行的命令</string>
+    <string name="wr_kind_added">新增</string>
+    <string name="wr_kind_modified">修改</string>
+    <string name="wr_kind_deleted">删除</string>
+    <string name="wr_area_interface">界面</string>
+    <string name="wr_area_code">代码</string>
+    <string name="wr_area_tests">测试</string>
+    <string name="wr_area_docs">文档</string>
+    <string name="wr_area_build">构建配置</string>
+    <string name="wr_area_resources">资源</string>
+    <string name="wr_area_native">原生代码</string>
+    <string name="wr_area_config">配置文件</string>
+    <string name="wr_area_other">其他文件</string>
+    <string name="wr_duration_label">耗时 %1$s</string>
+    <string name="wr_finished_with_changes">%1$s 已完成 · %2$d 个文件（+%3$d −%4$d）</string>
+</resources>

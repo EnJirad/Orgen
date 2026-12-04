@@ -7,6 +7,12 @@ import com.enjirad.orqen.intelligence.OutputLevel
 import com.enjirad.orqen.model.AgentKind
 import com.enjirad.orqen.model.ChatMessage
 import com.enjirad.orqen.model.ChatAttachment
+import com.enjirad.orqen.model.ChangeStatus
+import com.enjirad.orqen.model.WorkArea
+import com.enjirad.orqen.model.WorkReport
+import com.enjirad.orqen.model.WorkReportFile
+import com.enjirad.orqen.model.WorkReportSection
+import com.enjirad.orqen.model.WorkReportStep
 import com.enjirad.orqen.model.Project
 import com.enjirad.orqen.model.ProjectKind
 import com.enjirad.orqen.model.ProjectType
@@ -607,6 +613,7 @@ class AppPreferences(private val context: Context) {
                         })
                     }
                 })
+                m.workReport?.let { report -> put("workReport", report.toJson()) }
             })
         }
         val projectDir = File(chatsDir, projectId).also { it.mkdirs() }
@@ -671,6 +678,9 @@ class AppPreferences(private val context: Context) {
                             }.getOrNull()
                         }
                     }.orEmpty(),
+                    workReport = obj.optJSONObject("workReport")?.let { report ->
+                        runCatching { report.toWorkReport() }.getOrNull()
+                    },
                 )
             }.getOrNull() }
         }.getOrElse {
@@ -684,6 +694,82 @@ class AppPreferences(private val context: Context) {
         val clean = replace(Regex("\\s+"), " ").trim()
         return if (clean.length <= 42) clean else clean.take(39).trimEnd() + "…"
     }
+
+    private fun WorkReport.toJson(): JSONObject = JSONObject().apply {
+        put("durationMillis", durationMillis)
+        put("createdAtMillis", createdAtMillis)
+        put("sections", JSONArray().apply {
+            sections.forEach { section ->
+                put(JSONObject().apply {
+                    put("area", section.area.name)
+                    put("files", JSONArray().apply {
+                        section.files.forEach { file ->
+                            put(JSONObject().apply {
+                                put("path", file.path)
+                                put("kind", file.kind.name)
+                                put("additions", file.additions)
+                                put("deletions", file.deletions)
+                            })
+                        }
+                    })
+                })
+            }
+        })
+        put("steps", JSONArray().apply {
+            steps.forEach { step ->
+                put(JSONObject().apply {
+                    put("command", step.command)
+                    put("succeeded", step.succeeded)
+                })
+            }
+        })
+    }
+
+    private fun JSONObject.toWorkReport(): WorkReport = WorkReport(
+        durationMillis = optLong("durationMillis", 0L),
+        createdAtMillis = optLong("createdAtMillis", 0L),
+        sections = optJSONArray("sections")?.let { sections ->
+            (0 until sections.length()).mapNotNull { index ->
+                runCatching {
+                    sections.getJSONObject(index).let { section ->
+                        WorkReportSection(
+                            area = runCatching {
+                                WorkArea.valueOf(section.optString("area"))
+                            }.getOrDefault(WorkArea.OTHER),
+                            files = section.optJSONArray("files")?.let { files ->
+                                (0 until files.length()).mapNotNull { fileIndex ->
+                                    runCatching {
+                                        files.getJSONObject(fileIndex).let { file ->
+                                            WorkReportFile(
+                                                path = file.optString("path"),
+                                                kind = runCatching {
+                                                    ChangeStatus.valueOf(file.optString("kind"))
+                                                }.getOrDefault(ChangeStatus.MODIFIED),
+                                                additions = file.optInt("additions", 0),
+                                                deletions = file.optInt("deletions", 0),
+                                            )
+                                        }
+                                    }.getOrNull()
+                                }
+                            }.orEmpty(),
+                        )
+                    }
+                }.getOrNull()
+            }
+        }.orEmpty(),
+        steps = optJSONArray("steps")?.let { steps ->
+            (0 until steps.length()).mapNotNull { index ->
+                runCatching {
+                    steps.getJSONObject(index).let { step ->
+                        WorkReportStep(
+                            command = step.optString("command"),
+                            succeeded = step.optBoolean("succeeded", true),
+                        )
+                    }
+                }.getOrNull()
+            }
+        }.orEmpty(),
+    )
 
     companion object {
         /** Install and update state that describes this phone, not the user's work. */

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Summary shown in the chat after a run finishes: what changed, area by area. -->
+<resources>
+    <string name="wr_title">कार्य रिपोर्ट</string>
+    <string name="wr_summary_files_one">1 फ़ाइल बदली</string>
+    <string name="wr_summary_files_many">%1$d फ़ाइलें बदलीं</string>
+    <string name="wr_section_summary_one">1 फ़ाइल · +%1$d −%2$d</string>
+    <string name="wr_section_summary_many">%1$d फ़ाइलें · +%2$d −%3$d</string>
+    <string name="wr_show_all">सभी %1$d फ़ाइलें दिखाएँ</string>
+    <string name="wr_show_less">कम फ़ाइलें दिखाएँ</string>
+    <string name="wr_commands_title">चलाए गए कमांड</string>
+    <string name="wr_kind_added">जोड़ा गया</string>
+    <string name="wr_kind_modified">बदला गया</string>
+    <string name="wr_kind_deleted">हटाया गया</string>
+    <string name="wr_area_interface">इंटरफ़ेस</string>
+    <string name="wr_area_code">कोड</string>
+    <string name="wr_area_tests">टेस्ट</string>
+    <string name="wr_area_docs">दस्तावेज़</string>
+    <string name="wr_area_build">बिल्ड सेटअप</string>
+    <string name="wr_area_resources">संसाधन</string>
+    <string name="wr_area_native">नेटिव कोड</string>
+    <string name="wr_area_config">कॉन्फ़िगरेशन</string>
+    <string name="wr_area_other">अन्य फ़ाइलें</string>
+    <string name="wr_duration_label">%1$s लगा</string>
+    <string name="wr_finished_with_changes">%1$s पूरा हुआ · %2$d फ़ाइलें (+%3$d −%4$d)</string>
+</resources>

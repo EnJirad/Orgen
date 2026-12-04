@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Summary shown in the chat after a run finishes: what changed, area by area. -->
+<resources>
+    <string name="wr_title">Work report</string>
+    <string name="wr_summary_files_one">1 file changed</string>
+    <string name="wr_summary_files_many">%1$d files changed</string>
+    <string name="wr_section_summary_one">1 file · +%1$d −%2$d</string>
+    <string name="wr_section_summary_many">%1$d files · +%2$d −%3$d</string>
+    <string name="wr_show_all">Show all %1$d files</string>
+    <string name="wr_show_less">Show fewer files</string>
+    <string name="wr_commands_title">Commands run</string>
+    <string name="wr_kind_added">Added</string>
+    <string name="wr_kind_modified">Modified</string>
+    <string name="wr_kind_deleted">Deleted</string>
+    <string name="wr_area_interface">Interface</string>
+    <string name="wr_area_code">Code</string>
+    <string name="wr_area_tests">Tests</string>
+    <string name="wr_area_docs">Documentation</string>
+    <string name="wr_area_build">Build setup</string>
+    <string name="wr_area_resources">Resources</string>
+    <string name="wr_area_native">Native code</string>
+    <string name="wr_area_config">Configuration</string>
+    <string name="wr_area_other">Other files</string>
+    <string name="wr_duration_label">Took %1$s</string>
+    <string name="wr_finished_with_changes">%1$s finished · %2$d files (+%3$d −%4$d)</string>
+</resources>

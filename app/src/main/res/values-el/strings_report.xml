@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Summary shown in the chat after a run finishes: what changed, area by area. -->
+<resources>
+    <string name="wr_title">Αναφορά εργασίας</string>
+    <string name="wr_summary_files_one">Άλλαξε 1 αρχείο</string>
+    <string name="wr_summary_files_many">Άλλαξαν %1$d αρχεία</string>
+    <string name="wr_section_summary_one">1 αρχείο · +%1$d −%2$d</string>
+    <string name="wr_section_summary_many">%1$d αρχεία · +%2$d −%3$d</string>
+    <string name="wr_show_all">Εμφάνιση όλων των αρχείων (%1$d)</string>
+    <string name="wr_show_less">Εμφάνιση λιγότερων αρχείων</string>
+    <string name="wr_commands_title">Εντολές που εκτελέστηκαν</string>
+    <string name="wr_kind_added">Προστέθηκε</string>
+    <string name="wr_kind_modified">Τροποποιήθηκε</string>
+    <string name="wr_kind_deleted">Διαγράφηκε</string>
+    <string name="wr_area_interface">Διεπαφή</string>
+    <string name="wr_area_code">Κώδικας</string>
+    <string name="wr_area_tests">Δοκιμές</string>
+    <string name="wr_area_docs">Τεκμηρίωση</string>
+    <string name="wr_area_build">Ρύθμιση build</string>
+    <string name="wr_area_resources">Πόροι</string>
+    <string name="wr_area_native">Native κώδικας</string>
+    <string name="wr_area_config">Διαμόρφωση</string>
+    <string name="wr_area_other">Άλλα αρχεία</string>
+    <string name="wr_duration_label">Διάρκεια %1$s</string>
+    <string name="wr_finished_with_changes">Ολοκληρώθηκε: %1$s · %2$d αρχεία (+%3$d −%4$d)</string>
+</resources>

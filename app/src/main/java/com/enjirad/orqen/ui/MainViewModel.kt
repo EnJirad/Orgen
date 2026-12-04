@@ -43,6 +43,9 @@ import com.enjirad.orqen.model.ProviderProfile
 import com.enjirad.orqen.model.RuntimeEvent
 import com.enjirad.orqen.model.ToolRequest
 import com.enjirad.orqen.model.WorkspaceEntry
+import com.enjirad.orqen.model.WorkReport
+import com.enjirad.orqen.model.WorkReportBuilder
+import com.enjirad.orqen.model.WorkReportStep
 import com.enjirad.orqen.model.projectSlug
 import com.enjirad.orqen.model.generateQuickChatIdentity
 import com.enjirad.orqen.model.providerProtocolForAgent
@@ -6159,6 +6162,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return current.copy(messages = updated)
     }
 
+    /**
+     * Summarises a finished run from what actually changed on disk plus the commands that ran.
+     * The activity list already scrolls past while the agent works; this survives in the chat as
+     * a readable account of every part that was touched.
+     */
+    private fun buildWorkReport(current: AppUiState, finishedAtMillis: Long): WorkReport {
+        val startedAt = current.taskStartedAtMillis
+        val duration = startedAt?.let { (finishedAtMillis - it).coerceAtLeast(0L) } ?: 0L
+        val commands = current.liveProcess
+            .filter { it.isCommand }
+            .mapNotNull { item -> workReportCommand(item.detail) }
+        return WorkReportBuilder.build(
+            changes = current.changes,
+            commands = commands,
+            durationMillis = duration,
+            createdAtMillis = finishedAtMillis,
+        )
+    }
+
+    /** Reduced to the first meaningful line so a multiline shell script stays readable. */
+    private fun workReportCommand(detail: String): WorkReportStep? {
+        val command = detail.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotBlank() && !it.startsWith("…") }
+            ?.removePrefix("\$")
+            ?.trim()
+            .orEmpty()
+        return command.takeIf(String::isNotBlank)?.let { WorkReportStep(it) }
+    }
+
+    private fun attachWorkReport(current: AppUiState, report: WorkReport): AppUiState {
+        if (report.isEmpty) return current
+        val lastUserIndex = current.messages.indexOfLast { it.fromUser }
+        val responseIndex = current.messages.indices.lastOrNull { index ->
+            index > lastUserIndex && !current.messages[index].fromUser && current.messages[index].text.isNotBlank()
+        }
+        if (responseIndex == null) {
+            return current.copy(
+                messages = current.messages + ChatMessage(fromUser = false, text = "", workReport = report),
+            )
+        }
+        val updated = current.messages.toMutableList()
+        updated[responseIndex] = updated[responseIndex].copy(workReport = report)
+        return current.copy(messages = updated)
+    }
+
+    /** The one-line confirmation that tells the user how much the finished run changed. */
+    private fun taskCompletedDetail(current: AppUiState, report: WorkReport): String {
+        val agent = current.agentKind.localizedTitle(getApplication())
+        if (report.fileCount == 0) return str(R.string.vm_agent_finished, agent)
+        return str(
+            R.string.wr_finished_with_changes,
+            agent,
+            report.fileCount,
+            report.additions,
+            report.deletions,
+        )
+    }
+
     private fun appendWorkItem(current: AppUiState, item: ActivityItem): AppUiState {
         val boundedItem = boundedActivityItem(item)
         if (isNoisyRuntimeItem(boundedItem)) return current
@@ -6368,11 +6430,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 is RuntimeEvent.SessionCompleted -> {
                     val finishedAt = System.currentTimeMillis()
-                    attachTaskDuration(finishWorkSegment(current, finishedAt), finishedAt).copy(
+                    val report = buildWorkReport(current, finishedAt)
+                    attachWorkReport(
+                        attachTaskDuration(finishWorkSegment(current, finishedAt), finishedAt),
+                        report,
+                    ).copy(
                         isRunning = false,
                         activeSessionId = null,
-                        activity = listOf(ActivityItem(str(R.string.vm_task_completed), str(R.string.vm_agent_finished, current.agentKind.localizedTitle(getApplication())))) +
-                            current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
+                        activity = listOf(
+                            ActivityItem(
+                                str(R.string.vm_task_completed),
+                                taskCompletedDetail(current, report),
+                            ),
+                        ) + current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
                         taskFinishedAtMillis = finishedAt,
                         currentTaskRequest = null,
                     )

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Summary shown in the chat after a run finishes: what changed, area by area. -->
+<resources>
+    <string name="wr_title">สรุปงานที่ทำ</string>
+    <string name="wr_summary_files_one">เปลี่ยน 1 ไฟล์</string>
+    <string name="wr_summary_files_many">เปลี่ยน %1$d ไฟล์</string>
+    <string name="wr_section_summary_one">1 ไฟล์ · +%1$d −%2$d</string>
+    <string name="wr_section_summary_many">%1$d ไฟล์ · +%2$d −%3$d</string>
+    <string name="wr_show_all">ดูทั้ง %1$d ไฟล์</string>
+    <string name="wr_show_less">ย่อรายการไฟล์</string>
+    <string name="wr_commands_title">คำสั่งที่รัน</string>
+    <string name="wr_kind_added">เพิ่มไฟล์</string>
+    <string name="wr_kind_modified">แก้ไข</string>
+    <string name="wr_kind_deleted">ลบไฟล์</string>
+    <string name="wr_area_interface">หน้าจอและอินเทอร์เฟซ</string>
+    <string name="wr_area_code">โค้ดโปรแกรม</string>
+    <string name="wr_area_tests">การทดสอบ</string>
+    <string name="wr_area_docs">เอกสาร</string>
+    <string name="wr_area_build">การตั้งค่าบิลด์</string>
+    <string name="wr_area_resources">ทรัพยากรและรูปภาพ</string>
+    <string name="wr_area_native">โค้ดเนทีฟ</string>
+    <string name="wr_area_config">ไฟล์กำหนดค่า</string>
+    <string name="wr_area_other">ไฟล์อื่น ๆ</string>
+    <string name="wr_duration_label">ใช้เวลา %1$s</string>
+    <string name="wr_finished_with_changes">%1$s ทำงานเสร็จ · %2$d ไฟล์ (+%3$d −%4$d)</string>
+</resources>

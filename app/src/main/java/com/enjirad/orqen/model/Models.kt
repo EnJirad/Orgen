@@ -374,6 +374,8 @@ data class ChatMessage(
     val attachments: List<ChatAttachment> = emptyList(),
     val workItems: List<ActivityItem> = emptyList(),
     val workedMillis: Long = 0L,
+    /** Filled in when the run finishes, so the chat keeps a durable record of what changed. */
+    val workReport: WorkReport? = null,
 )
 
 data class ChatAttachment(
@@ -400,6 +402,9 @@ data class DiffLine(
     val newLine: Int? = null,
 )
 
+/** How a file differs from the baseline captured before the run started. */
+enum class ChangeStatus { ADDED, MODIFIED, DELETED }
+
 data class ChangeItem(
     val path: String,
     val additions: Int,
@@ -407,6 +412,7 @@ data class ChangeItem(
     val diffLines: List<DiffLine> = emptyList(),
     val binary: Boolean = false,
     val accepted: Boolean? = null,
+    val status: ChangeStatus = ChangeStatus.MODIFIED,
 )
 
 data class ActivityItem(

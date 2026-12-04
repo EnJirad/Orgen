@@ -89,6 +89,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.BugReport
@@ -213,6 +214,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -221,6 +224,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.enjirad.orqen.model.ActivityItem
 import com.enjirad.orqen.model.AgentKind
 import com.enjirad.orqen.model.ChangeItem
+import com.enjirad.orqen.model.ChangeStatus
+import com.enjirad.orqen.model.WorkArea
+import com.enjirad.orqen.model.WorkReport
+import com.enjirad.orqen.model.WorkReportFile
 import com.enjirad.orqen.model.ChatMessage
 import com.enjirad.orqen.model.ChatAttachment
 import com.enjirad.orqen.model.DevStack
@@ -7233,6 +7240,184 @@ private fun formatDuration(totalSeconds: Long): String = when {
     else -> stringResource(R.string.ws_duration_s, totalSeconds)
 }
 
+/**
+ * The end-of-run account of what changed, grouped by the part of the project it belongs to.
+ *
+ * The activity list above scrolls past while the agent works; this card stays in the chat so the
+ * result can be read later without replaying the whole run.
+ */
+@Composable
+private fun WorkReportCard(report: WorkReport, modifier: Modifier = Modifier) {
+    var expanded by remember(report) { mutableStateOf(false) }
+    val sections = if (expanded) report.sections else report.sections.take(REPORT_COLLAPSED_SECTIONS)
+    val filesPerSection = if (expanded) Int.MAX_VALUE else REPORT_COLLAPSED_FILES
+    val steps = if (expanded) report.steps else report.steps.take(REPORT_COLLAPSED_STEPS)
+    val visibleFiles = sections.sumOf { minOf(it.files.size, filesPerSection) }
+    val hasMore = report.fileCount > visibleFiles || report.steps.size > steps.size
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Assignment,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.wr_title),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (report.durationMillis > 0L) {
+                    Text(
+                        text = stringResource(
+                            R.string.wr_duration_label,
+                            formatDuration((report.durationMillis / 1_000L).coerceAtLeast(1L)),
+                        ),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            if (report.fileCount > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (report.fileCount == 1) {
+                            stringResource(R.string.wr_summary_files_one)
+                        } else {
+                            stringResource(R.string.wr_summary_files_many, report.fileCount)
+                        },
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(text = "+${report.additions}", fontSize = 11.sp, color = Color(0xFF83E6B8))
+                    Text(text = "−${report.deletions}", fontSize = 11.sp, color = Color(0xFFFFA4A4))
+                }
+            }
+            sections.forEach { section ->
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = workAreaLabel(section.area),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = if (section.files.size == 1) {
+                            stringResource(R.string.wr_section_summary_one, section.additions, section.deletions)
+                        } else {
+                            stringResource(R.string.wr_section_summary_many, section.files.size, section.additions, section.deletions)
+                        },
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                section.files.take(filesPerSection).forEach { file -> WorkReportFileRow(file) }
+            }
+            if (steps.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.wr_commands_title),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                steps.forEach { step ->
+                    Text(
+                        text = "$ ${step.command}",
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (hasMore) {
+                Text(
+                    text = if (expanded) {
+                        stringResource(R.string.wr_show_less)
+                    } else {
+                        stringResource(R.string.wr_show_all, report.fileCount)
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .clickable { expanded = !expanded },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkReportFileRow(file: WorkReportFile) {
+    val (letter, color, label) = when (file.kind) {
+        ChangeStatus.ADDED -> Triple("A", Color(0xFF83E6B8), stringResource(R.string.wr_kind_added))
+        ChangeStatus.DELETED -> Triple("D", Color(0xFFFFA4A4), stringResource(R.string.wr_kind_deleted))
+        ChangeStatus.MODIFIED -> Triple("M", Color(0xFFFFD48A), stringResource(R.string.wr_kind_modified))
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 2.dp, top = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = letter,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = file.path,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (file.additions > 0) {
+            Text(text = "+${file.additions}", fontSize = 10.sp, color = Color(0xFF83E6B8))
+        }
+        if (file.deletions > 0) {
+            Spacer(Modifier.width(4.dp))
+            Text(text = "−${file.deletions}", fontSize = 10.sp, color = Color(0xFFFFA4A4))
+        }
+    }
+}
+
+@Composable
+private fun workAreaLabel(area: WorkArea): String = stringResource(
+    when (area) {
+        WorkArea.INTERFACE -> R.string.wr_area_interface
+        WorkArea.CODE -> R.string.wr_area_code
+        WorkArea.TESTS -> R.string.wr_area_tests
+        WorkArea.DOCS -> R.string.wr_area_docs
+        WorkArea.BUILD -> R.string.wr_area_build
+        WorkArea.RESOURCES -> R.string.wr_area_resources
+        WorkArea.NATIVE -> R.string.wr_area_native
+        WorkArea.CONFIG -> R.string.wr_area_config
+        WorkArea.OTHER -> R.string.wr_area_other
+    },
+)
+
+private const val REPORT_COLLAPSED_SECTIONS = 3
+private const val REPORT_COLLAPSED_FILES = 3
+private const val REPORT_COLLAPSED_STEPS = 2
+
 @Composable
 private fun MessageBubble(message: ChatMessage, onRunInTerminal: (String) -> Unit, onOpenAttachment: (ChatAttachment) -> Unit) {
     val displayedText = if (!message.fromUser && message.text == "Hi! Tell me what you want to build or change.") {
@@ -7280,6 +7465,14 @@ private fun MessageBubble(message: ChatMessage, onRunInTerminal: (String) -> Uni
                         message.attachments.forEach { attachment ->
                             AttachmentChip(attachment = attachment, onOpen = { onOpenAttachment(attachment) }, onRemove = null)
                         }
+                    }
+                }
+                message.workReport?.let { report ->
+                    if (!report.isEmpty) {
+                        WorkReportCard(
+                            report = report,
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                        )
                     }
                 }
                 Spacer(Modifier.height(4.dp))

@@ -3,6 +3,7 @@ package com.enjirad.orqen.runtime
 import android.content.Context
 import com.enjirad.orqen.R
 import com.enjirad.orqen.model.ChangeItem
+import com.enjirad.orqen.model.ChangeStatus
 import com.enjirad.orqen.ui.AppStrings
 import com.enjirad.orqen.model.DiffLine
 import com.enjirad.orqen.model.DiffLineType
@@ -115,6 +116,7 @@ class WorkspaceCheckpoints(
                     path = path,
                     additions = 0,
                     deletions = 0,
+                    status = statusOf(beforeFile, afterFile),
                     diffLines = listOf(
                         DiffLine(
                             DiffLineType.INFO,
@@ -133,8 +135,15 @@ class WorkspaceCheckpoints(
                 deletions = deletions,
                 diffLines = buildDiffLines(before, after),
                 binary = binary,
+                status = statusOf(beforeFile, afterFile),
             )
         }
+    }
+
+    private fun statusOf(beforeFile: File?, afterFile: File?): ChangeStatus = when {
+        beforeFile == null -> ChangeStatus.ADDED
+        afterFile == null -> ChangeStatus.DELETED
+        else -> ChangeStatus.MODIFIED
     }
 
     fun buildDiffLines(beforeBytes: ByteArray, afterBytes: ByteArray): List<DiffLine> {

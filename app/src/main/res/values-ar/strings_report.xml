@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Summary shown in the chat after a run finishes: what changed, area by area. -->
+<resources>
+    <string name="wr_title">تقرير العمل</string>
+    <string name="wr_summary_files_one">تم تغيير ملف واحد</string>
+    <string name="wr_summary_files_many">تم تغيير %1$d ملفات</string>
+    <string name="wr_section_summary_one">ملف واحد · +%1$d −%2$d</string>
+    <string name="wr_section_summary_many">%1$d ملفات · +%2$d −%3$d</string>
+    <string name="wr_show_all">عرض كل الملفات (%1$d)</string>
+    <string name="wr_show_less">عرض ملفات أقل</string>
+    <string name="wr_commands_title">الأوامر التي تم تشغيلها</string>
+    <string name="wr_kind_added">مضاف</string>
+    <string name="wr_kind_modified">معدّل</string>
+    <string name="wr_kind_deleted">محذوف</string>
+    <string name="wr_area_interface">الواجهة</string>
+    <string name="wr_area_code">الشيفرة</string>
+    <string name="wr_area_tests">الاختبارات</string>
+    <string name="wr_area_docs">التوثيق</string>
+    <string name="wr_area_build">إعداد البناء</string>
+    <string name="wr_area_resources">الموارد</string>
+    <string name="wr_area_native">شيفرة أصلية</string>
+    <string name="wr_area_config">ملفات التهيئة</string>
+    <string name="wr_area_other">ملفات أخرى</string>
+    <string name="wr_duration_label">استغرق %1$s</string>
+    <string name="wr_finished_with_changes">انتهى %1$s · %2$d ملفات (+%3$d −%4$d)</string>
+</resources>
