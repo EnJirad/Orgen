@@ -117,7 +117,7 @@ import com.orqen.harness.ui.theme.AppThemeMode
 import com.orqen.harness.ui.theme.OrqenEmerald
 import kotlinx.coroutines.launch
 
-private enum class SettingsSection { APPEARANCE, LANGUAGE, INTELLIGENCE, TOOLS, RUNTIME, DIAGNOSTICS, BACKUP, UPDATE_CHANNEL, GITHUB }
+private enum class SettingsSection { APPEARANCE, LANGUAGE, INTELLIGENCE, TELEMETRY, TOOLS, RUNTIME, DIAGNOSTICS, BACKUP, UPDATE_CHANNEL, GITHUB }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -157,6 +157,7 @@ fun SettingsScreen(
     onOpenSkills: () -> Unit,
     onOpenMcpServers: () -> Unit,
     onOpenIntelligence: () -> Unit = {},
+    onSetTelemetryDisplayConfig: (com.orqen.harness.intelligence.TelemetryDisplayConfig) -> Unit = {},
     onDismissCloudBuildConnectDialog: () -> Unit = {},
     onSetBuildOnly: (Boolean) -> Unit = {},
     onConnectGitHubForBuild: () -> Unit = {},
@@ -270,6 +271,26 @@ fun SettingsScreen(
                             Text(stringResource(R.string.intelligence_open))
                         }
                     }
+                }
+            }
+            item {
+                val telemetryModeLabel = when (state.telemetryDisplayConfig.mode) {
+                    com.orqen.harness.intelligence.UsageDisplayMode.MINIMAL -> stringResource(R.string.telemetry_mode_minimal)
+                    com.orqen.harness.intelligence.UsageDisplayMode.COMPACT -> stringResource(R.string.telemetry_mode_compact)
+                    com.orqen.harness.intelligence.UsageDisplayMode.DETAILED -> stringResource(R.string.telemetry_mode_detailed)
+                    com.orqen.harness.intelligence.UsageDisplayMode.DEVELOPER -> stringResource(R.string.telemetry_mode_developer)
+                }
+                SettingsAccordion(
+                    title = stringResource(R.string.telemetry_settings_title),
+                    subtitle = telemetryModeLabel,
+                    icon = Icons.Default.Tune,
+                    expanded = expanded == SettingsSection.TELEMETRY,
+                    onClick = { toggle(SettingsSection.TELEMETRY) },
+                ) {
+                    TelemetryDisplaySettingsContent(
+                        config = state.telemetryDisplayConfig,
+                        onUpdate = onSetTelemetryDisplayConfig,
+                    )
                 }
             }
 

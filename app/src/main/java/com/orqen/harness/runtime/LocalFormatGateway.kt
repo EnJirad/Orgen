@@ -84,19 +84,31 @@ internal class LocalFormatGateway(
             return
         }
         runCatching {
+            val startedAt = System.currentTimeMillis()
             val anthropic = JSONObject(bodyBytes.decodeToString())
             // Orqen intelligence engine: condense the tool results already in this
             // conversation before the request leaves the device. Everything else in
             // the body is forwarded untouched.
             val optimized = ToolContextOptimizer.optimizeAnthropicRequest(anthropic, intelligenceSession)
             val upstream = callProvider(toOpenAi(optimized))
+            val durationMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
             if (upstream.first !in 200..299) {
                 Log.w("FormatGateway", "Provider returned HTTP ${upstream.first}: ${providerError(upstream.second)}")
+                OrqenIntelligence.telemetry.recordApiRequest(
+                    provider = profile.kind.title,
+                    model = optimized.optString("model", profile.model),
+                    httpStatus = upstream.first,
+                    durationMs = durationMs,
+                    dataSource = com.orqen.harness.intelligence.UsageDataSource.GATEWAY_REPORTED,
+                    recoveredError = providerError(upstream.second).take(200),
+                )
                 writeJson(output, upstream.first, errorJson("api_error", providerError(upstream.second)))
             } else {
-                val translated = fromOpenAi(JSONObject(upstream.second), optimized.optString("model", profile.model))
+                val rawJson = JSONObject(upstream.second)
+                val modelName = optimized.optString("model", profile.model)
+                val translated = fromOpenAi(rawJson, modelName)
                 OrqenIntelligence.metrics.recordRequest()
-                recordProviderUsage(translated)
+                recordProviderUsage(rawJson, translated, upstream.first, durationMs, modelName)
                 if (optimized.optBoolean("stream", false)) writeStream(output, translated) else writeJson(output, 200, translated.toString())
             }
         }.onFailure { error ->
@@ -193,11 +205,35 @@ internal class LocalFormatGateway(
      * Records only numbers the provider actually reported, so the analytics screen
      * can separate real usage from Orqen's local estimate.
      */
-    private fun recordProviderUsage(message: JSONObject) {
+    private fun recordProviderUsage(
+        rawOpenAi: JSONObject,
+        message: JSONObject,
+        httpStatus: Int,
+        durationMs: Long,
+        model: String,
+    ) {
         val usage = message.optJSONObject("usage") ?: return
+        val rawUsage = rawOpenAi.optJSONObject("usage")
+        val promptDetails = rawUsage?.optJSONObject("prompt_tokens_details")
+        val completionDetails = rawUsage?.optJSONObject("completion_tokens_details")
+        val inputTokens = usage.optInt("input_tokens")
+        val outputTokens = usage.optInt("output_tokens")
+        val cacheRead = promptDetails?.optLong("cached_tokens", 0L) ?: 0L
+        val reasoning = completionDetails?.optLong("reasoning_tokens", 0L) ?: 0L
         OrqenIntelligence.metrics.recordProviderUsage(
-            inputTokens = usage.optInt("input_tokens"),
-            outputTokens = usage.optInt("output_tokens"),
+            inputTokens = inputTokens,
+            outputTokens = outputTokens,
+        )
+        OrqenIntelligence.telemetry.recordApiRequest(
+            provider = profile.kind.title,
+            model = model,
+            httpStatus = httpStatus,
+            inputTokens = (inputTokens.toLong() - cacheRead).coerceAtLeast(0L),
+            outputTokens = outputTokens.toLong(),
+            reasoningTokens = reasoning,
+            cacheReadTokens = cacheRead,
+            durationMs = durationMs,
+            dataSource = com.orqen.harness.intelligence.UsageDataSource.GATEWAY_REPORTED,
         )
     }
 

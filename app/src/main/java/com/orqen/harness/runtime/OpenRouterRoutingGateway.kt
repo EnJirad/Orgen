@@ -104,9 +104,11 @@ internal class OpenRouterRoutingGateway(
                 connection.setRequestProperty("Authorization", "Bearer $apiKey")
                 connection.setRequestProperty("anthropic-version", headers["anthropic-version"] ?: "2023-06-01")
                 headers["anthropic-beta"]?.let { connection.setRequestProperty("anthropic-beta", it) }
+                val startedAt = System.currentTimeMillis()
                 connection.outputStream.use { it.write(routedBody) }
 
                 val code = connection.responseCode
+                val durationMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val reason = if (code in 200..299) "OK" else "Error"
                 val contentType = connection.contentType ?: "application/json"
@@ -117,7 +119,7 @@ internal class OpenRouterRoutingGateway(
                 if (code in 200..299 && !contentType.contains("event-stream")) {
                     // A JSON response carries a usage block we can report truthfully.
                     val payload = stream?.use { it.readBytes() } ?: ByteArray(0)
-                    recordProviderUsage(payload)
+                    recordProviderUsage(payload, code, durationMs)
                     output.write(payload)
                 } else {
                     stream?.use { it.copyTo(output, DEFAULT_BUFFER_SIZE) }
@@ -132,11 +134,27 @@ internal class OpenRouterRoutingGateway(
     }
 
     /** Records only token counts the provider actually reported. */
-    private fun recordProviderUsage(payload: ByteArray) {
-        val usage = runCatching { JSONObject(payload.decodeToString()).optJSONObject("usage") }.getOrNull() ?: return
+    private fun recordProviderUsage(payload: ByteArray, httpStatus: Int, durationMs: Long) {
+        val root = runCatching { JSONObject(payload.decodeToString()) }.getOrNull() ?: return
+        val usage = root.optJSONObject("usage") ?: return
+        val inputTokens = usage.optInt("input_tokens")
+        val outputTokens = usage.optInt("output_tokens")
+        val cacheRead = usage.optLong("cache_read_input_tokens", 0L)
+        val cacheWrite = usage.optLong("cache_creation_input_tokens", 0L)
         OrqenIntelligence.metrics.recordProviderUsage(
-            inputTokens = usage.optInt("input_tokens"),
-            outputTokens = usage.optInt("output_tokens"),
+            inputTokens = inputTokens,
+            outputTokens = outputTokens,
+        )
+        OrqenIntelligence.telemetry.recordApiRequest(
+            provider = "OpenRouter",
+            model = root.optString("model", ""),
+            httpStatus = httpStatus,
+            inputTokens = inputTokens.toLong(),
+            outputTokens = outputTokens.toLong(),
+            cacheReadTokens = cacheRead,
+            cacheWriteTokens = cacheWrite,
+            durationMs = durationMs,
+            dataSource = com.orqen.harness.intelligence.UsageDataSource.GATEWAY_REPORTED,
         )
     }
 

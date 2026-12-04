@@ -4,6 +4,9 @@ import android.content.Context
 import com.orqen.harness.intelligence.IntelligenceConfig
 import com.orqen.harness.intelligence.OrqenIntelligence
 import com.orqen.harness.intelligence.OutputLevel
+import com.orqen.harness.intelligence.TelemetryDisplayConfig
+import com.orqen.harness.intelligence.TurnTelemetry
+import com.orqen.harness.intelligence.UsageDisplayMode
 import com.orqen.harness.model.AgentKind
 import com.orqen.harness.model.ChatMessage
 import com.orqen.harness.model.ChatAttachment
@@ -146,6 +149,30 @@ class AppPreferences(private val context: Context) {
         intelligenceOutputLevel = config.level.storageId
         intelligenceDeduplicate = config.deduplicateIdenticalResults
         OrqenIntelligence.config = config
+    }
+
+    fun loadTelemetryDisplayConfig(): TelemetryDisplayConfig = TelemetryDisplayConfig(
+        mode = UsageDisplayMode.fromStorage(preferences.getString("telemetry_display_mode", UsageDisplayMode.COMPACT.storageId)),
+        showContextIndicator = preferences.getBoolean("telemetry_show_context", true),
+        showTokenUsage = preferences.getBoolean("telemetry_show_tokens", true),
+        showCachePercentage = preferences.getBoolean("telemetry_show_cache", true),
+        showEstimatedCost = preferences.getBoolean("telemetry_show_cost", true),
+        showGenerationSpeed = preferences.getBoolean("telemetry_show_speed", true),
+        showRequestDuration = preferences.getBoolean("telemetry_show_duration", true),
+        showAgentActivity = preferences.getBoolean("telemetry_show_activity", true),
+    )
+
+    fun saveTelemetryDisplayConfig(config: TelemetryDisplayConfig) {
+        preferences.edit()
+            .putString("telemetry_display_mode", config.mode.storageId)
+            .putBoolean("telemetry_show_context", config.showContextIndicator)
+            .putBoolean("telemetry_show_tokens", config.showTokenUsage)
+            .putBoolean("telemetry_show_cache", config.showCachePercentage)
+            .putBoolean("telemetry_show_cost", config.showEstimatedCost)
+            .putBoolean("telemetry_show_speed", config.showGenerationSpeed)
+            .putBoolean("telemetry_show_duration", config.showRequestDuration)
+            .putBoolean("telemetry_show_activity", config.showAgentActivity)
+            .apply()
     }
 
     var githubLogin: String
@@ -614,6 +641,7 @@ class AppPreferences(private val context: Context) {
                     }
                 })
                 m.workReport?.let { report -> put("workReport", report.toJson()) }
+                m.turnTelemetry?.let { telemetry -> put("turnTelemetry", telemetry.toJson()) }
             })
         }
         val projectDir = File(chatsDir, projectId).also { it.mkdirs() }
@@ -711,6 +739,9 @@ class AppPreferences(private val context: Context) {
                     }.orEmpty(),
                     workReport = obj.optJSONObject("workReport")?.let { report ->
                         runCatching { report.toWorkReport() }.getOrNull()
+                    },
+                    turnTelemetry = obj.optJSONObject("turnTelemetry")?.let { telemetry ->
+                        runCatching { TurnTelemetry.fromJson(telemetry) }.getOrNull()
                     },
                 )
             }.getOrNull() }

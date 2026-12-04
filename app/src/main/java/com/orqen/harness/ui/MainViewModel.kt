@@ -488,6 +488,9 @@ data class AppUiState(
     /** Orqen intelligence engine configuration currently applied to the live pipeline. */
     val intelligenceConfig: com.orqen.harness.intelligence.IntelligenceConfig =
         com.orqen.harness.intelligence.IntelligenceConfig.DEFAULT,
+    /** Persisted display preferences for minimal chat & collapsible telemetry. */
+    val telemetryDisplayConfig: com.orqen.harness.intelligence.TelemetryDisplayConfig =
+        com.orqen.harness.intelligence.TelemetryDisplayConfig.DEFAULT,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -610,6 +613,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showWhatsNew = preferences.onboardingComplete && preferences.whatsNewSeenVersionCode < BuildConfig.VERSION_CODE,
             backupFeatureSeen = preferences.backupFeatureSeen,
             intelligenceConfig = preferences.loadIntelligenceConfig(),
+            telemetryDisplayConfig = preferences.loadTelemetryDisplayConfig(),
             githubActionsBuildOnly = cloudStore.buildOnlyEnabled,
         ),
     ).also {
@@ -2294,6 +2298,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.saveIntelligenceConfig(config)
         _state.update { it.copy(intelligenceConfig = config) }
     }
+
+    /** Persists minimal chat & telemetry display preferences. */
+    fun setTelemetryDisplayConfig(config: com.orqen.harness.intelligence.TelemetryDisplayConfig) {
+        preferences.saveTelemetryDisplayConfig(config)
+        _state.update { it.copy(telemetryDisplayConfig = config) }
+    }
+
+    /** Live per-session context telemetry map; observed only by the compact context indicator. */
+    val telemetrySessions: kotlinx.coroutines.flow.StateFlow<Map<String, com.orqen.harness.intelligence.SessionContextTelemetry>>
+        get() = com.orqen.harness.intelligence.OrqenIntelligence.telemetry.sessionUpdates
+
+    fun ensureSessionTelemetry(projectId: String, chatId: String, messages: List<ChatMessage>): com.orqen.harness.intelligence.SessionContextTelemetry {
+        val key = "$projectId/$chatId"
+        val current = _state.value
+        val providerName = if (current.agentKind == AgentKind.ANTIGRAVITY) "Antigravity" else current.provider.kind.title
+        val modelName = if (current.agentKind == AgentKind.ANTIGRAVITY) current.antigravityModel else current.provider.model
+        val estimatedTokens = messages.sumOf { com.orqen.harness.intelligence.TokenEstimator.estimate(it.text).toLong() }
+        val turns = messages.mapNotNull { it.turnTelemetry }
+        return com.orqen.harness.intelligence.OrqenIntelligence.telemetry.seedFromHistory(
+            sessionKey = key,
+            provider = providerName,
+            model = modelName,
+            messagesTextEstimateTokens = estimatedTokens,
+            turns = turns,
+        )
+    }
+
+    private fun activeTelemetrySessionKey(
+        project: Project? = _state.value.activeProject,
+        chatId: String? = _state.value.activeChatId,
+    ): String = "${project?.id.orEmpty()}/${chatId.orEmpty()}"
 
     /** Snapshot of what the engine has measured since app start. Never persisted. */
     fun intelligenceSnapshot(): com.orqen.harness.intelligence.MetricsSnapshot =
@@ -6266,6 +6301,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch(Dispatchers.IO) { ensureGitHubGitCredentials() }
         }
         val request = activeRuntimeRequest ?: return
+        val telemetryKey = activeTelemetrySessionKey(request.project, state.value.activeChatId)
+        val providerLabel = if (state.value.agentKind == AgentKind.ANTIGRAVITY) "Antigravity" else request.provider.kind.title
+        val modelLabel = if (state.value.agentKind == AgentKind.ANTIGRAVITY) state.value.antigravityModel else request.provider.model
+        com.orqen.harness.intelligence.OrqenIntelligence.telemetry.beginTurn(
+            sessionKey = telemetryKey,
+            provider = providerLabel,
+            model = modelLabel,
+        )
         val started = AgentRunHost.startSession(
             kind = state.value.agentKind,
             chatId = state.value.activeChatId,
@@ -6471,6 +6514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * now or batched; the first delta of an answer is always written immediately.
      */
     private fun queueAnswerDelta(sessionId: String, text: String) {
+        com.orqen.harness.intelligence.OrqenIntelligence.telemetry.recordFirstToken(activeTelemetrySessionKey())
         streamingSessionId = sessionId
         val chunk = streamCoalescer.append(text) ?: run {
             scheduleStreamFlush()
@@ -6580,6 +6624,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?.trim()
             .orEmpty()
         return command.takeIf(String::isNotBlank)?.let { WorkReportStep(it) }
+    }
+
+    private fun attachTurnTelemetry(current: AppUiState, telemetry: com.orqen.harness.intelligence.TurnTelemetry?): AppUiState {
+        if (telemetry == null) return current
+        val responseIndex = current.messages.indexOfLast { !it.fromUser && it.workItems.isEmpty() }
+        if (responseIndex < 0) return current
+        val updated = current.messages.toMutableList()
+        updated[responseIndex] = updated[responseIndex].copy(turnTelemetry = telemetry)
+        return current.copy(messages = updated)
     }
 
     private fun attachWorkReport(current: AppUiState, report: WorkReport): AppUiState {
@@ -6840,10 +6893,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is RuntimeEvent.SessionCompleted -> {
                     val finishedAt = System.currentTimeMillis()
                     val report = buildWorkReport(current, finishedAt)
-                    attachWorkReport(
+                    val committed = attachWorkReport(
                         attachTaskDuration(finishWorkSegment(current, finishedAt), finishedAt),
                         report,
-                    ).copy(
+                    )
+                    val telemetryKey = activeTelemetrySessionKey(current.activeProject, current.activeChatId)
+                    val lastAssistantText = committed.messages.lastOrNull { !it.fromUser && it.workItems.isEmpty() }?.text.orEmpty()
+                    val conversationEstimate = committed.messages.sumOf {
+                        com.orqen.harness.intelligence.TokenEstimator.estimate(it.text).toLong()
+                    }
+                    val turnTelemetry = com.orqen.harness.intelligence.OrqenIntelligence.telemetry.completeTurn(
+                        sessionKey = telemetryKey,
+                        promptText = current.currentTaskRequest.orEmpty(),
+                        answerText = lastAssistantText,
+                        conversationEstimateTokens = conversationEstimate,
+                        nowMillis = finishedAt,
+                    )
+                    attachTurnTelemetry(committed, turnTelemetry).copy(
                         isRunning = false,
                         activeSessionId = null,
                         activity = listOf(
@@ -6922,7 +6988,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!gitHubCredentialsReady && (!_state.value.githubLogin.isNullOrBlank() || preferences.githubLogin.isNotBlank())) {
             viewModelScope.launch(Dispatchers.IO) { ensureGitHubGitCredentials() }
         }
-        val request = activeRuntimeRequest ?: return false
+        val request = activeRuntimeRequest ?: return
+        val telemetryKey = activeTelemetrySessionKey(request.project, state.value.activeChatId)
+        val providerLabel = if (state.value.agentKind == AgentKind.ANTIGRAVITY) "Antigravity" else request.provider.kind.title
+        val modelLabel = if (state.value.agentKind == AgentKind.ANTIGRAVITY) state.value.antigravityModel else request.provider.model
+        com.orqen.harness.intelligence.OrqenIntelligence.telemetry.beginTurn(
+            sessionKey = telemetryKey,
+            provider = providerLabel,
+            model = modelLabel,
+        ) false
         val credentials = vault.credentials(request.provider.kind.name)
         val active = credentials.firstOrNull { it.isActive } ?: return false
         failedApiKeyIds += active.id

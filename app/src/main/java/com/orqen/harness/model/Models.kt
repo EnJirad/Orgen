@@ -5,6 +5,7 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
 import kotlin.random.Random
+import com.orqen.harness.intelligence.TurnTelemetry
 
 enum class ProviderProtocol { CLAUDE_LOGIN, ANTHROPIC, ANTHROPIC_GATEWAY, OPENROUTER, OPENAI_RESPONSES, OPENAI_CHAT }
 
@@ -376,6 +377,8 @@ data class ChatMessage(
     val workedMillis: Long = 0L,
     /** Filled in when the run finishes, so the chat keeps a durable record of what changed. */
     val workReport: WorkReport? = null,
+    /** Collapsible per-turn usage & request telemetry attached to the final assistant message. */
+    val turnTelemetry: TurnTelemetry? = null,
 )
 
 data class ChatAttachment(

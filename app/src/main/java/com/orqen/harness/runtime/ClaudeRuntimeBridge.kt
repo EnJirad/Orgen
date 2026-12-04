@@ -564,6 +564,23 @@ class ClaudeRuntimeBridge(
             }
             "assistant" -> {
                 val message = json.optJSONObject("message") ?: return
+                message.optJSONObject("usage")?.let { usage ->
+                    val input = usage.optLong("input_tokens", 0L)
+                    val output = usage.optLong("output_tokens", 0L)
+                    val cacheRead = usage.optLong("cache_read_input_tokens", 0L)
+                    val cacheWrite = usage.optLong("cache_creation_input_tokens", 0L)
+                    if (input > 0L || output > 0L || cacheRead > 0L || cacheWrite > 0L) {
+                        com.orqen.harness.intelligence.OrqenIntelligence.telemetry.recordApiRequest(
+                            model = message.optString("model", ""),
+                            httpStatus = 200,
+                            inputTokens = input,
+                            outputTokens = output,
+                            cacheReadTokens = cacheRead,
+                            cacheWriteTokens = cacheWrite,
+                            dataSource = com.orqen.harness.intelligence.UsageDataSource.PROVIDER_REPORTED,
+                        )
+                    }
+                }
                 val content = message.optJSONArray("content") ?: return
                 for (index in 0 until content.length()) {
                     val block = content.optJSONObject(index) ?: continue

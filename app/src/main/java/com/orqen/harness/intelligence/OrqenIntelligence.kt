@@ -23,6 +23,9 @@ object OrqenIntelligence {
 
     val metrics: IntelligenceMetrics = IntelligenceMetrics()
 
+    /** Per-session & per-turn API telemetry store (decoupled from UI rendering). */
+    val telemetry: SessionTelemetryStore = SessionTelemetryStore()
+
     /** The shared engine. Thread-safe; safe to call from any dispatcher. */
     val engine: OrqenIntelligenceEngine = OrqenIntelligenceEngine()
 

@@ -2653,6 +2653,7 @@ private fun RootScreenHost(
                     onOpenSkills = onOpenSkills,
                     onOpenMcpServers = onOpenMcpServers,
                     onOpenIntelligence = { showIntelligence = true },
+                    onSetTelemetryDisplayConfig = viewModel::setTelemetryDisplayConfig,
                     showBackupDot = !state.backupFeatureSeen,
                     onBackupOpened = viewModel::markBackupFeatureSeen,
                     onSaveProvider = { profile, key ->
@@ -4498,6 +4499,9 @@ private fun ReadOnlyProjectScreen(
                 readOnly = true,
                 readOnlyBlocked = state.isRunning || state.projectTerminalRunning,
                 onContinueHere = onContinueHere,
+                telemetryDisplayConfig = state.telemetryDisplayConfig,
+                telemetryProvider = if (state.agentKind == AgentKind.ANTIGRAVITY) "Antigravity" else state.provider.kind.title,
+                telemetryModel = if (state.agentKind == AgentKind.ANTIGRAVITY) state.antigravityModel else state.provider.model,
             )
         }
     }
@@ -4949,6 +4953,9 @@ private fun WorkspaceScreen(
                     draft = state.chatDraft,
                     draftKey = "${state.activeProject?.id.orEmpty()}/${state.activeChatId.orEmpty()}",
                     onDraftChange = onUpdateChatDraft,
+                    telemetryDisplayConfig = state.telemetryDisplayConfig,
+                    telemetryProvider = if (state.agentKind == AgentKind.ANTIGRAVITY) "Antigravity" else state.provider.kind.title,
+                    telemetryModel = if (state.agentKind == AgentKind.ANTIGRAVITY) state.antigravityModel else state.provider.model,
                 )
                 WorkspaceTab.FILES -> FilesTab(
                     files = state.workspaceFiles,
@@ -6503,6 +6510,10 @@ private fun ChatTab(
     draft: String = "",
     draftKey: String = "",
     onDraftChange: (String) -> Unit = {},
+    telemetryDisplayConfig: com.orqen.harness.intelligence.TelemetryDisplayConfig =
+        com.orqen.harness.intelligence.TelemetryDisplayConfig.DEFAULT,
+    telemetryProvider: String = "",
+    telemetryModel: String = "",
 ) {
     val view = LocalView.current
     // Keep the screen on while the selected agent is working in this chat. Released automatically
@@ -6545,6 +6556,14 @@ private fun ChatTab(
         }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
+        if (telemetryDisplayConfig.showContextIndicator && draftKey.isNotBlank()) {
+            SessionContextBarHost(
+                sessionKey = draftKey,
+                provider = telemetryProvider,
+                model = telemetryModel,
+                messages = messages,
+            )
+        }
         Box(Modifier.weight(1f)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -6554,9 +6573,19 @@ private fun ChatTab(
             ) {
                 items(messages, key = { it.id }) { message ->
                     if (message.workItems.isNotEmpty()) {
-                        WorkBlockCard(message)
+                        if (telemetryDisplayConfig.showAgentActivity) {
+                            WorkBlockCard(message)
+                        }
                     } else {
-                        MessageBubble(message, onRunInTerminal, onOpenAttachment)
+                        Column(Modifier.fillMaxWidth()) {
+                            MessageBubble(message, onRunInTerminal, onOpenAttachment)
+                            if (!message.fromUser && message.turnTelemetry != null) {
+                                CompactTurnUsageFooter(
+                                    telemetry = message.turnTelemetry,
+                                    config = telemetryDisplayConfig,
+                                )
+                            }
+                        }
                     }
                 }
                 // The answer still arriving. It carries the id it will be committed with, so the
@@ -6592,7 +6621,7 @@ private fun ChatTab(
                         )
                     }
                 }
-                if (liveProcess.isNotEmpty() || thinkingActive) {
+                if (telemetryDisplayConfig.showAgentActivity && (liveProcess.isNotEmpty() || thinkingActive)) {
                     item(key = "live-claude-process") {
                         LiveClaudeProcess(
                             processItems = liveProcess,
