@@ -60,9 +60,9 @@ internal class StreamCoalescer(
 
     companion object {
         /**
-         * 40 ms is under three frames at 60 Hz: fast enough that the answer reads as live,
-         * slow enough that a burst of deltas collapses into one write.
+         * 120 ms (~8 UI updates/sec) keeps streaming answers responsive while cutting
+         * Markdown re-parsing and Compose recomposition heat/battery load by ~67%.
          */
-        const val DEFAULT_INTERVAL_MILLIS = 40L
+        const val DEFAULT_INTERVAL_MILLIS = 120L
     }
 }

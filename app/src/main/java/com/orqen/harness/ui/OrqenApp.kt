@@ -6990,100 +6990,100 @@ private fun AnimatedThinkingDots(
     dotColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val transition = rememberInfiniteTransition(label = "thinking_dots")
-    val dot1Offset by transition.animateFloat(
+    val dot1Offset = transition.animateFloat(
         initialValue = 0f,
         targetValue = -3.5f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = 1100
+                durationMillis = 1200
                 0f at 0
-                -3.5f at 220
-                0f at 440
-                0f at 1100
+                -3.5f at 240
+                0f at 480
+                0f at 1200
             },
             repeatMode = RepeatMode.Restart,
             initialStartOffset = StartOffset(0),
         ),
         label = "dot1",
     )
-    val dot2Offset by transition.animateFloat(
+    val dot2Offset = transition.animateFloat(
         initialValue = 0f,
         targetValue = -3.5f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = 1100
+                durationMillis = 1200
                 0f at 0
-                -3.5f at 220
-                0f at 440
-                0f at 1100
+                -3.5f at 240
+                0f at 480
+                0f at 1200
             },
             repeatMode = RepeatMode.Restart,
-            initialStartOffset = StartOffset(180),
+            initialStartOffset = StartOffset(200),
         ),
         label = "dot2",
     )
-    val dot3Offset by transition.animateFloat(
+    val dot3Offset = transition.animateFloat(
         initialValue = 0f,
         targetValue = -3.5f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = 1100
+                durationMillis = 1200
                 0f at 0
-                -3.5f at 220
-                0f at 440
-                0f at 1100
+                -3.5f at 240
+                0f at 480
+                0f at 1200
             },
             repeatMode = RepeatMode.Restart,
-            initialStartOffset = StartOffset(360),
+            initialStartOffset = StartOffset(400),
         ),
         label = "dot3",
     )
 
-    val dot1Alpha by transition.animateFloat(
+    val dot1Alpha = transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = 1100
+                durationMillis = 1200
                 0.35f at 0
-                1f at 220
-                0.35f at 440
-                0.35f at 1100
+                1f at 240
+                0.35f at 480
+                0.35f at 1200
             },
             repeatMode = RepeatMode.Restart,
             initialStartOffset = StartOffset(0),
         ),
         label = "dot1_alpha",
     )
-    val dot2Alpha by transition.animateFloat(
+    val dot2Alpha = transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = 1100
+                durationMillis = 1200
                 0.35f at 0
-                1f at 220
-                0.35f at 440
-                0.35f at 1100
+                1f at 240
+                0.35f at 480
+                0.35f at 1200
             },
             repeatMode = RepeatMode.Restart,
-            initialStartOffset = StartOffset(180),
+            initialStartOffset = StartOffset(200),
         ),
         label = "dot2_alpha",
     )
-    val dot3Alpha by transition.animateFloat(
+    val dot3Alpha = transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
-                durationMillis = 1100
+                durationMillis = 1200
                 0.35f at 0
-                1f at 220
-                0.35f at 440
-                0.35f at 1100
+                1f at 240
+                0.35f at 480
+                0.35f at 1200
             },
             repeatMode = RepeatMode.Restart,
-            initialStartOffset = StartOffset(360),
+            initialStartOffset = StartOffset(400),
         ),
         label = "dot3_alpha",
     )
@@ -7096,20 +7096,29 @@ private fun AnimatedThinkingDots(
         Box(
             Modifier
                 .size(3.5.dp)
-                .graphicsLayer { translationY = dot1Offset * density }
-                .background(dotColor.copy(alpha = dot1Alpha), CircleShape),
+                .graphicsLayer {
+                    translationY = dot1Offset.value * density
+                    alpha = dot1Alpha.value
+                }
+                .background(dotColor, CircleShape),
         )
         Box(
             Modifier
                 .size(3.5.dp)
-                .graphicsLayer { translationY = dot2Offset * density }
-                .background(dotColor.copy(alpha = dot2Alpha), CircleShape),
+                .graphicsLayer {
+                    translationY = dot2Offset.value * density
+                    alpha = dot2Alpha.value
+                }
+                .background(dotColor, CircleShape),
         )
         Box(
             Modifier
                 .size(3.5.dp)
-                .graphicsLayer { translationY = dot3Offset * density }
-                .background(dotColor.copy(alpha = dot3Alpha), CircleShape),
+                .graphicsLayer {
+                    translationY = dot3Offset.value * density
+                    alpha = dot3Alpha.value
+                }
+                .background(dotColor, CircleShape),
         )
     }
 }

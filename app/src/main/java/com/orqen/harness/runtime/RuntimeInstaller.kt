@@ -1699,6 +1699,11 @@ class RuntimeInstaller(private val context: Context) {
                 }
                 put("LANG", "C.UTF-8")
                 put("TERM", "xterm-256color")
+                // Cap background worker thread pools inside PRoot to reduce CPU saturation and phone heat.
+                put("UV_THREADPOOL_SIZE", "2")
+                put("OMP_NUM_THREADS", "2")
+                put("OPENBLAS_NUM_THREADS", "2")
+                put("GOMAXPROCS", "2")
                 put("LD_LIBRARY_PATH", context.applicationInfo.nativeLibraryDir)
                 put("PROOT_NO_SECCOMP", "1")
                 put("PROOT_TMP_DIR", prootTemp.absolutePath)

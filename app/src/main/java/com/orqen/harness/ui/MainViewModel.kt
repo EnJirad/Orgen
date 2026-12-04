@@ -519,6 +519,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val agentRegistry: com.orqen.harness.runtime.AgentRegistry get() = AgentRunHost.registry
     /** Batches provider deltas so a long answer does not recompose once per token. */
     private val streamCoalescer = StreamCoalescer()
+    private var idleProcessCleanupJob: Job? = null
     private var streamFlushJob: Job? = null
     /** Coalesces composer-draft writes so typing does not hit the disk on every keystroke. */
     private var draftWriteJob: Job? = null
@@ -1086,6 +1087,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(diagnostics = snapshot) }
             } finally {
                 diagnosticsJob = null
+            }
+        }
+    }
+
+    private fun scheduleIdleProcessCleanup() {
+        idleProcessCleanupJob?.cancel()
+        idleProcessCleanupJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(IDLE_PROCESS_CLEANUP_DELAY_MS)
+            val current = _state.value
+            if (!current.isRunning && !current.projectTerminalRunning && !current.androidBuildRunning && !current.cloudBuildRunning) {
+                runCatching { claudeRuntime.stopActiveSession() }
+                runCatching { dshRuntime.stopActiveSession() }
+                runCatching { antigravityRuntime.stopActiveSession() }
             }
         }
     }
@@ -6246,6 +6260,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             provider = state.value.provider,
             selectedSkill = selectedSkill,
         )
+        idleProcessCleanupJob?.cancel()
+        idleProcessCleanupJob = null
         if (!gitHubCredentialsReady && (!_state.value.githubLogin.isNullOrBlank() || preferences.githubLogin.isNotBlank())) {
             viewModelScope.launch(Dispatchers.IO) { ensureGitHubGitCredentials() }
         }
@@ -6878,6 +6894,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     delay(150)
                     if (!_state.value.isRunning) startNextFollowUp()
                 }
+            } else {
+                scheduleIdleProcessCleanup()
             }
         }
         if (event is RuntimeEvent.FilesChanged || event is RuntimeEvent.SessionCompleted) {
@@ -6899,6 +6917,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current.agentKind == AgentKind.ANTIGRAVITY) return false
         if (!current.isRunning || current.activeSessionId != event.sessionId) return false
         if (!isApiKeyFailure(event.reason)) return false
+        idleProcessCleanupJob?.cancel()
+        idleProcessCleanupJob = null
         if (!gitHubCredentialsReady && (!_state.value.githubLogin.isNullOrBlank() || preferences.githubLogin.isNotBlank())) {
             viewModelScope.launch(Dispatchers.IO) { ensureGitHubGitCredentials() }
         }
@@ -7090,6 +7110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val MAX_IMPORTED_PROJECT_BYTES = 8L * 1024L * 1024L * 1024L
         private const val MAX_IMPORTED_ZIP_ENTRIES = 100_000
         private const val LEGACY_GITHUB_TOKEN_KEY = "GITHUB_APP"
+        private const val IDLE_PROCESS_CLEANUP_DELAY_MS = 3 * 60_000L
         private const val GITHUB_DEVICE_URL = "https://github.com/login/device"
         private val GITHUB_DEVICE_CODE = Regex("\\b[A-Z0-9]{4}-[A-Z0-9]{4}\\b")
         private const val TEST_PROVIDER_DEFAULTS_VERSION = 1
