@@ -54,7 +54,6 @@
     <string name="language_welcome_title">选择您的语言</string>
     <string name="language_welcome_subtitle">选择您的偏好语言。您可以随时在设置中更改此项。</string>
     <string name="language_system_default">系统默认</string>
-    <string name="settings_ai_language">AI 回复语言</string>
     <string name="settings_ai_language_description">选择 AI 使用的回复语言，与应用界面语言相互独立。</string>
     <string name="ai_language_automatic">自动</string>
     <string name="ai_language_automatic_description">由 AI 自行决定语言</string>

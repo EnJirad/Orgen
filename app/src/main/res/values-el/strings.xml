@@ -54,7 +54,6 @@
     <string name="language_welcome_title">Επιλέξτε τη γλώσσα σας</string>
     <string name="language_welcome_subtitle">Επιλέξτε την προτιμώμενη γλώσσα. Μπορείτε να την αλλάξετε ανά πάσα στιγμή από τις Ρυθμίσεις.</string>
     <string name="language_system_default">Προεπιλογή συστήματος</string>
-    <string name="settings_ai_language">Γλώσσα απαντήσεων AI</string>
     <string name="settings_ai_language_description">Επιλέξτε τη γλώσσα στην οποία απαντά ο πράκτορας. Είναι ανεξάρτητη από τη γλώσσα της εφαρμογής.</string>
     <string name="ai_language_automatic">Αυτόματο</string>
     <string name="ai_language_automatic_description">Το AI επιλέγει τη γλώσσα μόνο του</string>

@@ -54,7 +54,6 @@
     <string name="language_welcome_title">Выберите язык</string>
     <string name="language_welcome_subtitle">Выберите предпочитаемый язык. Вы можете изменить его в любое время в Настройках.</string>
     <string name="language_system_default">По умолчанию в системе</string>
-    <string name="settings_ai_language">Язык ответов ИИ</string>
     <string name="settings_ai_language_description">Выберите язык, на котором отвечает агент. Он не зависит от языка приложения.</string>
     <string name="ai_language_automatic">Автоматически</string>
     <string name="ai_language_automatic_description">ИИ выбирает язык сам</string>

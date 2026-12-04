@@ -54,7 +54,6 @@
     <string name="language_welcome_title">Elige tu idioma</string>
     <string name="language_welcome_subtitle">Selecciona tu idioma preferido. Puedes cambiarlo en cualquier momento en Ajustes.</string>
     <string name="language_system_default">Predeterminado del sistema</string>
-    <string name="settings_ai_language">Idioma de respuesta de la IA</string>
     <string name="settings_ai_language_description">Elige el idioma en el que responde el agente. Es independiente del idioma de la app.</string>
     <string name="ai_language_automatic">Automático</string>
     <string name="ai_language_automatic_description">La IA elige el idioma por sí misma</string>

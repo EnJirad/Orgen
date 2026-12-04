@@ -54,7 +54,6 @@
     <string name="language_welcome_title">अपनी भाषा चुनें</string>
     <string name="language_welcome_subtitle">अपनी पसंदीदा भाषा चुनें। आप इसे सेटिंग्स में कभी भी बदल सकते हैं।</string>
     <string name="language_system_default">सिस्टम डिफ़ॉल्ट</string>
-    <string name="settings_ai_language">AI उत्तर भाषा</string>
     <string name="settings_ai_language_description">वह भाषा चुनें जिसमें एजेंट उत्तर देगा। यह ऐप की भाषा से अलग है।</string>
     <string name="ai_language_automatic">स्वचालित</string>
     <string name="ai_language_automatic_description">AI स्वयं भाषा चुनता है</string>
