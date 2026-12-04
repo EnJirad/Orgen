@@ -95,7 +95,9 @@ internal class OpenRouterRoutingGateway(
             try {
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 20_000
-                connection.readTimeout = 180_000
+                // Must not be tighter than the agent CLI's own request budget, or this gateway
+                // aborts an otherwise healthy long-running request on a slow mobile link.
+                connection.readTimeout = 600_000
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.setRequestProperty("Accept", headers["accept"] ?: "application/json")

@@ -210,7 +210,10 @@ internal class LocalFormatGateway(
         return try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 20_000
-            connection.readTimeout = 180_000
+            // Reasoning models can need a long time to produce the first token on mobile data.
+            // This ceiling must not be tighter than the agent CLI's own request budget, or the
+            // gateway becomes the thing that gives up on an otherwise healthy request.
+            connection.readTimeout = 600_000
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Authorization", "Bearer $apiKey")
