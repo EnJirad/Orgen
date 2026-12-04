@@ -158,9 +158,7 @@ class RuntimeInstaller(private val context: Context) {
                 val text = settings.takeIf(File::isFile)?.readTextOrNull() ?: return@forEach
                 // Older builds pointed the permission hook at the earlier install
                 // path; delete any such stale settings so the current hook is written.
-                if (text.contains("/opt/orqen/permission-hook.sh") ||
-                    text.contains(HOOK_SCRIPT_PATH_LEGACY)
-                ) {
+                if (text.contains(HOOK_SCRIPT_PATH) || text.contains(HOOK_SCRIPT_PATH_LEGACY)) {
                     settings.delete()
                 }
             }
@@ -1729,7 +1727,7 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     fun ensureSettingsAndHooks() {
-        val hook = File(rootfs, "opt/orqen/permission-hook.sh")
+        val hook = File(rootfs, HOOK_SCRIPT_PATH.removePrefix("/"))
         hook.parentFile?.mkdirs()
         hook.writeText(
             """#!/bin/sh
@@ -1757,7 +1755,7 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decis
                             .put(
                                 "hooks",
                                 org.json.JSONArray().put(
-                                    JSONObject().put("type", "command").put("command", "/opt/orqen/permission-hook.sh"),
+                                    JSONObject().put("type", "command").put("command", HOOK_SCRIPT_PATH),
                                 ),
                             ),
                     ),
@@ -2035,6 +2033,12 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decis
         private const val GITHUB_CLI_VERSION = "2.100.0"
         private const val GITHUB_CLI_RELEASE_URL = "https://github.com/cli/cli/releases/download/v2.100.0/gh_2.100.0_linux_arm64.tar.gz"
         private const val GITHUB_CLI_RELEASE_SHA256 = "ea4e7a581a32ccad6cc7923cb1576ac5859ba4b9a16ab22eb8f8a96e78e2e961"
+        /** Guest path of the PreToolUse hook this build writes into every workspace. */
+        private const val HOOK_SCRIPT_PATH = "/opt/orqen/permission-hook.sh"
+
+        /** Where builds before the rebrand wrote the same hook. Used only to detect stale settings. */
+        private const val HOOK_SCRIPT_PATH_LEGACY = "/opt/pocket/permission-hook.sh"
+
         private const val LEGACY_README = "# Pocket Dev project\n\nThis project is managed locally on Android.\n"
         private const val LEGACY_INDEX = "<!doctype html><title>Pocket Dev</title><h1>Hello from Android</h1>\n"
         private const val ROOTFS_VERSION = "ubuntu-20.04.5-arm64"
