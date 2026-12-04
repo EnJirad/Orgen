@@ -6,7 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 data class CloudBuildConfig(
-    val maxRepairAttempts: Int = 3,
+    val maxRepairAttempts: Int = 5,
     val runTimeoutMs: Long = 30 * 60_000L,
     val workflowDiscoveryTimeoutMs: Long = 5 * 60_000L,
     /** How long a push is given to queue a run before the workflow is dispatched. */
@@ -287,7 +287,7 @@ class CloudBuildEngine(
                 if (fixer == null) {
                     return fail(record, UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE, "The build failed and automatic repair is unavailable.")
                 }
-                if (BuildLogParser.actionable(diagnostics).isEmpty()) {
+                if (BuildLogParser.actionable(diagnostics).isEmpty() && failureLog.isBlank()) {
                     return fail(
                         record,
                         UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE,
