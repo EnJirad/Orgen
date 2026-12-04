@@ -6983,20 +6983,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current.agentKind == AgentKind.ANTIGRAVITY) return false
         if (!current.isRunning || current.activeSessionId != event.sessionId) return false
         if (!isApiKeyFailure(event.reason)) return false
-        idleProcessCleanupJob?.cancel()
-        idleProcessCleanupJob = null
-        if (!gitHubCredentialsReady && (!_state.value.githubLogin.isNullOrBlank() || preferences.githubLogin.isNotBlank())) {
-            viewModelScope.launch(Dispatchers.IO) { ensureGitHubGitCredentials() }
-        }
-        val request = activeRuntimeRequest ?: return
-        val telemetryKey = activeTelemetrySessionKey(request.project, state.value.activeChatId)
-        val providerLabel = if (state.value.agentKind == AgentKind.ANTIGRAVITY) "Antigravity" else request.provider.kind.title
-        val modelLabel = if (state.value.agentKind == AgentKind.ANTIGRAVITY) state.value.antigravityModel else request.provider.model
-        com.orqen.harness.intelligence.OrqenIntelligence.telemetry.beginTurn(
-            sessionKey = telemetryKey,
-            provider = providerLabel,
-            model = modelLabel,
-        ) false
+        val request = activeRuntimeRequest ?: return false
         val credentials = vault.credentials(request.provider.kind.name)
         val active = credentials.firstOrNull { it.isActive } ?: return false
         failedApiKeyIds += active.id
