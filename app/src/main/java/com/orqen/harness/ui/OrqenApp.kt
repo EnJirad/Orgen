@@ -508,6 +508,9 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onInstallAndroidTools = { viewModel.installDevStack(DevStack.ANDROID) },
                 onInstallCloudApk = { viewModel.installCloudBuiltApk(false) },
                 onDownloadCloudApk = viewModel::downloadCloudApk,
+                onInstallCloudApkPath = { path -> viewModel.installCloudBuiltApk(false, path) },
+                onDownloadCloudApkPath = { path -> viewModel.downloadCloudApk(path) },
+                onRetryPendingCloudBuild = viewModel::retryPendingCloudBuild,
                 onOpenCloudRun = viewModel::openCloudRun,
                 onUpdateChatDraft = viewModel::updateChatDraft,
             )
@@ -4597,6 +4600,9 @@ private fun WorkspaceScreen(
     onInstallAndroidTools: () -> Unit,
     onInstallCloudApk: () -> Unit = {},
     onDownloadCloudApk: () -> Unit = {},
+    onInstallCloudApkPath: (String?) -> Unit = { onInstallCloudApk() },
+    onDownloadCloudApkPath: (String?) -> Unit = { onDownloadCloudApk() },
+    onRetryPendingCloudBuild: () -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
     onUpdateChatDraft: (String) -> Unit = {},
 ) {
@@ -4954,13 +4960,13 @@ private fun WorkspaceScreen(
                     queuedFollowUps = state.queuedFollowUps,
                     onSteerFollowUp = onSteerFollowUp,
                     onRemoveFollowUp = onRemoveFollowUp,
-                    cloudBuildResult = state.cloudBuild?.takeIf {
-                        it.status == CloudBuildStatus.SUCCEEDED && it.apkPath != null &&
-                            (it.chatId == null || it.chatId == state.activeChatId)
-                    },
                     activeCloudBuild = state.cloudBuild?.takeIf { it.status.isActive },
+                    pendingCloudCompletion = state.pendingCloudCompletion,
                     onInstallCloudApk = onInstallCloudApk,
                     onDownloadCloudApk = onDownloadCloudApk,
+                    onInstallCloudApkPath = onInstallCloudApkPath,
+                    onDownloadCloudApkPath = onDownloadCloudApkPath,
+                    onRetryPendingCloudBuild = onRetryPendingCloudBuild,
                     onOpenCloudRun = onOpenCloudRun,
                     liveAnswer = state.liveAnswer,
                     liveAnswerId = state.liveAnswerId,
@@ -6514,10 +6520,13 @@ private fun ChatTab(
     readOnly: Boolean = false,
     readOnlyBlocked: Boolean = false,
     onContinueHere: () -> Unit = {},
-    cloudBuildResult: CloudBuildRecord? = null,
     activeCloudBuild: CloudBuildRecord? = null,
+    pendingCloudCompletion: com.orqen.harness.cloud.PendingCloudCompletion? = null,
     onInstallCloudApk: () -> Unit = {},
     onDownloadCloudApk: () -> Unit = {},
+    onInstallCloudApkPath: (String?) -> Unit = { onInstallCloudApk() },
+    onDownloadCloudApkPath: (String?) -> Unit = { onDownloadCloudApk() },
+    onRetryPendingCloudBuild: () -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
     liveAnswer: String = "",
     liveAnswerId: String = "",
@@ -6560,8 +6569,9 @@ private fun ChatTab(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    (cloudBuildResult ?: activeCloudBuild)?.let { record ->
-        if (showCloudLogs) CloudBuildLogDialog(record = record, onDismiss = { showCloudLogs = false })
+    var inspectedCloudLogsRecord by remember { mutableStateOf<CloudBuildRecord?>(null) }
+    inspectedCloudLogsRecord?.let { record ->
+        CloudBuildLogDialog(record = record, onDismiss = { inspectedCloudLogsRecord = null })
     }
     // True while the newest item (message, live panel, or approval card) is on screen.
     val readerAtBottom by remember {
@@ -6593,6 +6603,17 @@ private fun ChatTab(
                     } else {
                         Column(Modifier.fillMaxWidth()) {
                             MessageBubble(message, onRunInTerminal, onOpenAttachment)
+                            if (!message.fromUser && message.cloudBuildResult != null) {
+                                val record = message.cloudBuildResult
+                                Spacer(Modifier.height(8.dp))
+                                CloudBuildChatResultCard(
+                                    record = record,
+                                    onInstall = { onInstallCloudApkPath(record.apkPath) },
+                                    onDownload = { onDownloadCloudApkPath(record.apkPath) },
+                                    onOpenLogs = { inspectedCloudLogsRecord = record },
+                                    onOpenRun = onOpenCloudRun,
+                                )
+                            }
                             if (!message.fromUser && message.turnTelemetry != null) {
                                 CompactTurnUsageFooter(
                                     telemetry = message.turnTelemetry,
@@ -6620,19 +6641,35 @@ private fun ChatTab(
                             onOpenRun = onOpenCloudRun,
                             onInstall = onInstallCloudApk,
                             onDownload = onDownloadCloudApk,
-                            onOpenLogs = { showCloudLogs = true },
+                            onOpenLogs = { inspectedCloudLogsRecord = record },
                         )
                     }
                 }
-                cloudBuildResult?.let { record ->
-                    item(key = "cloud-build-result") {
-                        CloudBuildChatResultCard(
-                            record = record,
-                            onInstall = onInstallCloudApk,
-                            onDownload = onDownloadCloudApk,
-                            onOpenLogs = { showCloudLogs = true },
-                            onOpenRun = onOpenCloudRun,
-                        )
+                if (activeCloudBuild == null && pendingCloudCompletion != null) {
+                    if (pendingCloudCompletion.buildStatus == CloudBuildStatus.FAILED) {
+                        item(key = "cloud-build-failed-${pendingCloudCompletion.messageId}") {
+                            CloudBuildFailedRetryCard(
+                                failureMessage = pendingCloudCompletion.failureMessage
+                                    ?: stringResource(R.string.cloud_build_failed_title),
+                                onRetry = onRetryPendingCloudBuild,
+                            )
+                        }
+                    } else {
+                        item(key = "cloud-build-pending-${pendingCloudCompletion.messageId}") {
+                            CloudBuildStatusCard(
+                                record = CloudBuildRecord(
+                                    projectId = pendingCloudCompletion.projectId,
+                                    chatId = pendingCloudCompletion.chatId,
+                                    messageId = pendingCloudCompletion.messageId,
+                                    status = pendingCloudCompletion.buildStatus,
+                                    messageKey = com.orqen.harness.cloud.CloudMessageKey.PREPARING_REPOSITORY,
+                                ),
+                                onOpenRun = onOpenCloudRun,
+                                onInstall = onInstallCloudApk,
+                                onDownload = onDownloadCloudApk,
+                                onOpenLogs = {},
+                            )
+                        }
                     }
                 }
                 if (telemetryDisplayConfig.showAgentActivity && (liveProcess.isNotEmpty() || thinkingActive)) {

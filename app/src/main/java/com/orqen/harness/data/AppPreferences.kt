@@ -678,6 +678,7 @@ class AppPreferences(private val context: Context) {
                 })
                 m.workReport?.let { report -> put("workReport", report.toJson()) }
                 m.turnTelemetry?.let { telemetry -> put("turnTelemetry", telemetry.toJson()) }
+                m.cloudBuildResult?.let { cloud -> put("cloudBuildResult", com.orqen.harness.cloud.CloudBuildStore.encodeRecordJson(cloud)) }
             })
         }
         val projectDir = File(chatsDir, projectId).also { it.mkdirs() }
@@ -778,6 +779,9 @@ class AppPreferences(private val context: Context) {
                     },
                     turnTelemetry = obj.optJSONObject("turnTelemetry")?.let { telemetry ->
                         runCatching { TurnTelemetry.fromJson(telemetry) }.getOrNull()
+                    },
+                    cloudBuildResult = obj.optJSONObject("cloudBuildResult")?.let { cloud ->
+                        runCatching { com.orqen.harness.cloud.CloudBuildStore.parseRecordJson(cloud) }.getOrNull()
                     },
                 )
             }.getOrNull() }

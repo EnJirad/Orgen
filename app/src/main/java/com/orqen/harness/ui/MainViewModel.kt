@@ -495,6 +495,8 @@ data class AppUiState(
     val aiPassConfig: com.orqen.harness.aipass.AiPassProviderConfig =
         com.orqen.harness.aipass.AiPassProviderConfig.DEFAULT,
     val hasSavedAiPassSecret: Boolean = false,
+    /** Pending AI summary waiting for Cloud Build APK before unified publication & notification. */
+    val pendingCloudCompletion: com.orqen.harness.cloud.PendingCloudCompletion? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -3460,6 +3462,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 projectChats = chats,
                 activeChatId = activeChat.id,
                 chatDraft = preferences.loadChatDraft(project.id, activeChat.id),
+                pendingCloudCompletion = cloudStore.loadPendingCompletion(project.id, activeChat.id),
                 messages = msgs,
                 liveProcess = emptyList(),
                 liveThinking = false,
@@ -4657,33 +4660,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 when (outcome) {
                     is CloudBuildOutcome.Success -> {
-                        succeeded = true
-                        val saved = attachCloudBuildResult(project, outcome.record, chatId)
-                        val message = str(R.string.cloud_build_succeeded)
-                        _state.update {
-                            it.copy(
-                                cloudBuildRunning = false,
-                                cloudBuildStatus = CloudBuildStatus.SUCCEEDED,
-                                cloudBuildMessage = message,
-                                cloudBuild = saved,
-                                cloudRepository = cloudStore.loadRepository(project.id) ?: it.cloudRepository,
-                                androidBuildRunning = false,
-                                androidBuildPhase = AndroidBuildPhase.SUCCEEDED,
-                                androidBuildStage = AndroidBuildStage.COMPLETE,
-                                androidBuildMessage = message,
-                                androidBuildIssues = emptyList(),
-                                androidBuildLog = outcome.record.logTail,
-                                androidBuildFinishedAtMillis = System.currentTimeMillis(),
-                                androidBuildApkPath = saved.apkPath,
-                                androidBuildApkSizeBytes = saved.apkSizeBytes,
-                                toastMessage = message,
-                            )
+                        val verifiedApk = outcome.record.apkPath?.let(::File)
+                        if (verifiedApk == null || !verifiedApk.isFile || verifiedApk.length() <= 0L) {
+                            val missingMsg = str(R.string.cloud_apk_missing)
+                            markPendingCloudBuildFailed(project.id, chatId, missingMsg)
+                            _state.update {
+                                it.copy(
+                                    cloudBuildRunning = false,
+                                    cloudBuildStatus = CloudBuildStatus.FAILED,
+                                    cloudBuildMessage = missingMsg,
+                                    androidBuildRunning = false,
+                                    androidBuildPhase = AndroidBuildPhase.FAILED,
+                                    androidBuildStage = AndroidBuildStage.FAILED,
+                                    androidBuildMessage = missingMsg,
+                                    toastMessage = missingMsg,
+                                )
+                            }
+                        } else {
+                            succeeded = true
+                            val saved = attachCloudBuildResult(project, outcome.record, chatId)
+                            val message = str(R.string.cloud_build_succeeded)
+                            _state.update {
+                                it.copy(
+                                    cloudBuildRunning = false,
+                                    cloudBuildStatus = CloudBuildStatus.SUCCEEDED,
+                                    cloudBuildMessage = message,
+                                    cloudBuild = saved,
+                                    pendingCloudCompletion = null,
+                                    cloudRepository = cloudStore.loadRepository(project.id) ?: it.cloudRepository,
+                                    androidBuildRunning = false,
+                                    androidBuildPhase = AndroidBuildPhase.SUCCEEDED,
+                                    androidBuildStage = AndroidBuildStage.COMPLETE,
+                                    androidBuildMessage = message,
+                                    androidBuildIssues = emptyList(),
+                                    androidBuildLog = outcome.record.logTail,
+                                    androidBuildFinishedAtMillis = System.currentTimeMillis(),
+                                    androidBuildApkPath = saved.apkPath,
+                                    androidBuildApkSizeBytes = saved.apkSizeBytes,
+                                    toastMessage = message,
+                                )
+                            }
+                            saveAndroidBuildRecord(project.id)
+                            refreshAndroidApkInfo()
                         }
-                        saveAndroidBuildRecord(project.id)
-                        refreshAndroidApkInfo()
                     }
                     is CloudBuildOutcome.Failure -> {
                         val message = cloudFailureMessage(outcome)
+                        markPendingCloudBuildFailed(project.id, chatId, message)
                         _state.update {
                             it.copy(
                                 cloudBuildRunning = false,
@@ -4707,6 +4730,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } catch (cancelled: CancellationException) {
+                markPendingCloudBuildFailed(project.id, chatId, str(R.string.cloud_cancelled))
                 _state.update {
                     it.copy(
                         cloudBuildRunning = false,
@@ -4722,6 +4746,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 throw cancelled
             } catch (error: Throwable) {
                 val message = error.message?.take(300) ?: str(R.string.cloud_build_failed_title)
+                markPendingCloudBuildFailed(project.id, chatId, message)
                 _state.update {
                     it.copy(
                         cloudBuildRunning = false,
@@ -4764,9 +4789,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Installs the verified cloud-built APK through the existing installer. */
-    fun installCloudBuiltApk(launch: Boolean = false) {
-        val apk = currentCloudApk()
+    /** Installs a specific versioned cloud APK (or the latest one if [apkPath] is null). */
+    fun installCloudBuiltApk(launch: Boolean = false, apkPath: String? = null) {
+        val apk = apkPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L } ?: currentCloudApk()
         if (apk == null) {
             _state.update { it.copy(toastMessage = str(R.string.cloud_apk_missing)) }
             return
@@ -4783,9 +4808,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrNull()
     }
 
-    /** Saves the verified APK into the device Downloads collection. */
-    fun downloadCloudApk() {
-        val apk = currentCloudApk()
+    /** Saves a specific versioned cloud APK (or the latest one if [apkPath] is null) into Downloads. */
+    fun downloadCloudApk(apkPath: String? = null) {
+        val apk = apkPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L } ?: currentCloudApk()
         if (apk == null) {
             _state.update { it.copy(toastMessage = str(R.string.cloud_apk_missing)) }
             return
@@ -4800,6 +4825,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(toastMessage = error.message ?: str(R.string.cloud_apk_export_failed)) }
             }
         }
+    }
+
+    /** Retries a failed Cloud Build while preserving the held Pending Summary. */
+    fun retryPendingCloudBuild() {
+        val project = _state.value.activeProject ?: return
+        val chatId = _state.value.activeChatId
+        if (chatId != null) {
+            cloudStore.loadPendingCompletion(project.id, chatId)?.let { pending ->
+                val retrying = pending.copy(buildStatus = CloudBuildStatus.PREPARING_REPOSITORY, failureMessage = null)
+                cloudStore.savePendingCompletion(retrying)
+                _state.update { it.copy(pendingCloudCompletion = retrying) }
+            }
+        }
+        startCloudBuildOrAskRepository()
+    }
+
+    private fun markPendingCloudBuildFailed(projectId: String, chatId: String?, failureMessage: String) {
+        if (chatId.isNullOrBlank()) return
+        val existing = cloudStore.loadPendingCompletion(projectId, chatId) ?: return
+        val failed = existing.copy(buildStatus = CloudBuildStatus.FAILED, failureMessage = failureMessage)
+        cloudStore.savePendingCompletion(failed)
+        if (_state.value.activeProject?.id == projectId && _state.value.activeChatId == chatId) {
+            _state.update { it.copy(pendingCloudCompletion = failed) }
+        }
+    }
+
+    private fun shouldDeferCompletionForCloudBuild(project: Project?): Boolean {
+        if (!cloudStore.buildOnlyEnabled || project == null) return false
+        val root = runCatching { projectWorkspaceRoot(project) }.getOrNull() ?: return false
+        if (AndroidWorkflowTemplate.detect(root) == null) return false
+        val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id)
+        return repository != null
     }
 
     private fun exportCloudApk(apk: File): String {
@@ -4901,15 +4958,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         record: CloudBuildRecord,
         chatId: String?,
     ): CloudBuildRecord {
-        val withChat = record.copy(chatId = chatId ?: record.chatId)
+        val targetChatId = chatId ?: record.chatId ?: _state.value.activeChatId
+        val pending = targetChatId?.let { cloudStore.loadPendingCompletion(project.id, it) }
+        val boundMessageId = pending?.messageId ?: record.messageId ?: UUID.randomUUID().toString()
+        val withChat = record.copy(chatId = targetChatId, messageId = boundMessageId)
         cloudStore.saveRecord(withChat)
-        if (chatId == null || _state.value.activeProject?.id != project.id || _state.value.activeChatId != chatId) {
-            return withChat
-        }
+        if (targetChatId.isNullOrBlank()) return withChat
+        if (pending?.published == true) return withChat
+
         val duration = withChat.finishedAtMillis?.let { finish ->
             withChat.startedAtMillis?.let { start -> (finish - start).coerceAtLeast(0L) / 1_000L }
         } ?: 0L
-        val summary = buildString {
+        val fallbackSummary = buildString {
             append(str(R.string.cloud_chat_result_heading))
             append('\n')
             append(str(R.string.cloud_chat_result_project, project.name))
@@ -4924,13 +4984,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             append('\n')
             append(str(R.string.cloud_chat_result_time, formatCloudTimestamp(withChat.finishedAtMillis ?: System.currentTimeMillis())))
         }
-        _state.update {
-            it.copy(
-                messages = it.messages + ChatMessage(fromUser = false, text = summary),
-                cloudBuild = withChat,
-            )
+        val finalText = pending?.summaryText?.takeIf(String::isNotBlank) ?: fallbackSummary
+        val restoredTelemetry = pending?.turnTelemetryJson?.let { raw ->
+            runCatching { com.orqen.harness.intelligence.TurnTelemetry.fromJson(org.json.JSONObject(raw)) }.getOrNull()
         }
-        persistMessages()
+        val unifiedMessage = ChatMessage(
+            id = boundMessageId,
+            fromUser = false,
+            text = finalText,
+            turnTelemetry = restoredTelemetry,
+            cloudBuildResult = withChat,
+        )
+
+        // Persist directly to the target chat even if the user switched chats during build,
+        // and prevent duplicate messages or duplicate APK cards via messageId deduplication.
+        val isActiveChat = _state.value.activeProject?.id == project.id && _state.value.activeChatId == targetChatId
+        if (isActiveChat) {
+            _state.update { current ->
+                val alreadyExists = current.messages.any {
+                    it.id == boundMessageId || (withChat.runId != null && it.cloudBuildResult?.runId == withChat.runId)
+                }
+                current.copy(
+                    messages = if (alreadyExists) current.messages else current.messages + unifiedMessage,
+                    cloudBuild = withChat,
+                    pendingCloudCompletion = null,
+                )
+            }
+            persistMessages()
+        } else {
+            val savedMessages = preferences.loadMessages(project.id, targetChatId)
+            val alreadyExists = savedMessages.any {
+                it.id == boundMessageId || (withChat.runId != null && it.cloudBuildResult?.runId == withChat.runId)
+            }
+            if (!alreadyExists) {
+                preferences.saveMessages(project.id, targetChatId, savedMessages + unifiedMessage)
+            }
+        }
+        cloudStore.clearPendingCompletion(project.id, targetChatId)
         return withChat
     }
 
@@ -5444,6 +5534,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 activeChatId = chat.id,
                 chatDraft = preferences.loadChatDraft(project.id, chat.id),
+                pendingCloudCompletion = cloudStore.loadPendingCompletion(project.id, chat.id),
                 messages = saved.ifEmpty { listOf(ChatMessage(fromUser = false, text = "Hi! Tell me what you want to build or change.")) },
                 liveProcess = emptyList(),
                 liveThinking = false,
@@ -6722,21 +6813,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun onRuntimeEvent(event: RuntimeEvent) {
+        val deferCompletionForCloudBuild =
+            event is RuntimeEvent.SessionCompleted && shouldDeferCompletionForCloudBuild(_state.value.activeProject)
         if (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) {
-            // The run is over, so the host no longer owns a session and the foreground
-            // service can stop keeping the process alive.
+            // The agent turn is over, so the host no longer owns an agent process.
+            // If a Cloud Build APK is still required, hold the completion notification until
+            // the APK build finishes and is verified.
             AgentRunHost.markStopped()
             _state.value.activeProject?.let { clearAgentRunMarker(it.id) }
-            val projectName = _state.value.activeProject?.name.orEmpty()
-            finishAgentRunForegroundService(
-                // The failure string takes no argument, the completion one names the project.
-                detail = if (event is RuntimeEvent.SessionFailed) {
-                    str(R.string.rt_exec_could_not_finish)
-                } else {
-                    str(R.string.rt_exec_finished_in, projectName)
-                },
-                failed = event is RuntimeEvent.SessionFailed,
-            )
+            if (!deferCompletionForCloudBuild) {
+                val projectName = _state.value.activeProject?.name.orEmpty()
+                finishAgentRunForegroundService(
+                    // The failure string takes no argument, the completion one names the project.
+                    detail = if (event is RuntimeEvent.SessionFailed) {
+                        str(R.string.rt_exec_could_not_finish)
+                    } else {
+                        str(R.string.rt_exec_finished_in, projectName)
+                    },
+                    failed = event is RuntimeEvent.SessionFailed,
+                )
+            }
         }
         val terminalEventForActiveSession =
             (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) &&
@@ -6938,34 +7034,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is RuntimeEvent.SessionCompleted -> {
                     val finishedAt = System.currentTimeMillis()
                     val report = buildWorkReport(current, finishedAt)
-                    val committed = attachWorkReport(
-                        attachTaskDuration(finishWorkSegment(current, finishedAt), finishedAt),
-                        report,
-                    )
                     val telemetryKey = activeTelemetrySessionKey(current.activeProject, current.activeChatId)
-                    val lastAssistantText = committed.messages.lastOrNull { !it.fromUser && it.workItems.isEmpty() }?.text.orEmpty()
-                    val conversationEstimate = committed.messages.sumOf {
+                    val pendingSummaryText = current.liveAnswer.trim()
+                    val conversationEstimate = current.messages.sumOf {
                         com.orqen.harness.intelligence.TokenEstimator.estimate(it.text).toLong()
-                    }
+                    } + com.orqen.harness.intelligence.TokenEstimator.estimate(pendingSummaryText).toLong()
                     val turnTelemetry = com.orqen.harness.intelligence.OrqenIntelligence.telemetry.completeTurn(
                         sessionKey = telemetryKey,
                         promptText = current.currentTaskRequest.orEmpty(),
-                        answerText = lastAssistantText,
+                        answerText = pendingSummaryText,
                         conversationEstimateTokens = conversationEstimate,
                         nowMillis = finishedAt,
                     )
-                    attachTurnTelemetry(committed, turnTelemetry).copy(
-                        isRunning = false,
-                        activeSessionId = null,
-                        activity = listOf(
-                            ActivityItem(
-                                str(R.string.vm_task_completed),
-                                taskCompletedDetail(current, report),
-                            ),
-                        ) + current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
-                        taskFinishedAtMillis = finishedAt,
-                        currentTaskRequest = null,
-                    )
+                    if (deferCompletionForCloudBuild && current.activeProject != null && current.activeChatId != null && pendingSummaryText.isNotBlank()) {
+                        // Hold final summary as PendingCloudCompletion until Cloud Build APK succeeds!
+                        val withoutLiveAnswer = finishWorkSegment(current.copy(liveAnswer = "", liveAnswerId = ""), finishedAt)
+                        val pending = com.orqen.harness.cloud.PendingCloudCompletion(
+                            projectId = current.activeProject.id,
+                            chatId = current.activeChatId,
+                            messageId = current.liveAnswerId.ifBlank { UUID.randomUUID().toString() },
+                            summaryText = pendingSummaryText,
+                            turnTelemetryJson = turnTelemetry?.toJson()?.toString(),
+                            createdAtMillis = finishedAt,
+                            buildStatus = CloudBuildStatus.PREPARING_REPOSITORY,
+                        )
+                        cloudStore.savePendingCompletion(pending)
+                        withoutLiveAnswer.copy(
+                            isRunning = false,
+                            activeSessionId = null,
+                            pendingCloudCompletion = pending,
+                            activity = listOf(
+                                ActivityItem(
+                                    str(R.string.cloud_status_building_apk),
+                                    str(R.string.cloud_preparing_repository),
+                                    isComplete = false,
+                                ),
+                            ) + current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
+                            taskFinishedAtMillis = null,
+                            currentTaskRequest = null,
+                        )
+                    } else {
+                        val committed = attachWorkReport(
+                            attachTaskDuration(finishWorkSegment(current, finishedAt), finishedAt),
+                            report,
+                        )
+                        attachTurnTelemetry(committed, turnTelemetry).copy(
+                            isRunning = false,
+                            activeSessionId = null,
+                            activity = listOf(
+                                ActivityItem(
+                                    str(R.string.vm_task_completed),
+                                    taskCompletedDetail(current, report),
+                                ),
+                            ) + current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
+                            taskFinishedAtMillis = finishedAt,
+                            currentTaskRequest = null,
+                        )
+                    }
                 }
                 is RuntimeEvent.SessionFailed -> {
                     val finishedAt = System.currentTimeMillis()

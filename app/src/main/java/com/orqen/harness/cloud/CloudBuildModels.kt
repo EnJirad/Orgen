@@ -63,6 +63,8 @@ data class BuildRepairAttempt(
 data class CloudBuildRecord(
     val projectId: String,
     val chatId: String? = null,
+    /** Stable ChatMessage ID this build result is bound to when published inline in chat. */
+    val messageId: String? = null,
     val status: CloudBuildStatus = CloudBuildStatus.IDLE,
     val message: String? = null,
     /** Language-independent identity of [message]; null for legacy or free-form messages. */
@@ -92,6 +94,25 @@ data class CloudBuildRecord(
     val isRecoverableInterrupted: Boolean
         get() = status.isActive && updatedAtMillis > 0L
 }
+
+/**
+ * Held AI completion summary waiting for its Cloud Build APK to succeed before
+ * publishing the unified ChatMessage + CloudBuildChatResultCard and sending
+ * the single completion notification. Persisted across app restarts & chat switches.
+ */
+data class PendingCloudCompletion(
+    val projectId: String,
+    val chatId: String,
+    val messageId: String,
+    val summaryText: String,
+    val turnTelemetryJson: String? = null,
+    val workReportJson: String? = null,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val buildStatus: CloudBuildStatus = CloudBuildStatus.PREPARING_REPOSITORY,
+    val failureMessage: String? = null,
+    val published: Boolean = false,
+    val notificationSent: Boolean = false,
+)
 
 /** One compiler/build diagnostic extracted from a GitHub Actions log. */
 data class BuildDiagnostic(

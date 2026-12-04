@@ -69,7 +69,23 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
     fun clearProject(projectId: String) {
         removeRepository(projectId)
         removeRecord(projectId)
+        storage.keys()
+            .filter { it.startsWith("$PENDING_PREFIX$projectId/") }
+            .forEach(storage::remove)
     }
+
+    fun savePendingCompletion(pending: PendingCloudCompletion) {
+        storage.put(pendingKey(pending.projectId, pending.chatId), pending.toJson().toString())
+    }
+
+    fun loadPendingCompletion(projectId: String, chatId: String): PendingCloudCompletion? =
+        storage.get(pendingKey(projectId, chatId))?.let(::parsePendingCompletion)
+
+    fun clearPendingCompletion(projectId: String, chatId: String) {
+        storage.remove(pendingKey(projectId, chatId))
+    }
+
+    private fun pendingKey(projectId: String, chatId: String) = "$PENDING_PREFIX$projectId/$chatId"
 
     private fun repositoryKey(projectId: String) = "$REPOSITORY_PREFIX$projectId"
     private fun recordKey(projectId: String) = "$RECORD_PREFIX$projectId"
@@ -104,10 +120,105 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
     }
 
     private fun parseRecord(raw: String): CloudBuildRecord? = runCatching {
+        parseRecordJson(JSONObject(raw))
+    }.getOrNull()
+
+    private fun parsePendingCompletion(raw: String): PendingCloudCompletion? = runCatching {
         val json = JSONObject(raw)
-        CloudBuildRecord(
+        PendingCloudCompletion(
+            projectId = json.getString("projectId"),
+            chatId = json.getString("chatId"),
+            messageId = json.getString("messageId"),
+            summaryText = json.optString("summaryText"),
+            turnTelemetryJson = json.optString("turnTelemetryJson").takeIf(String::isNotBlank),
+            workReportJson = json.optString("workReportJson").takeIf(String::isNotBlank),
+            createdAtMillis = json.optLong("createdAtMillis", 0L),
+            buildStatus = runCatching { CloudBuildStatus.valueOf(json.optString("buildStatus")) }
+                .getOrDefault(CloudBuildStatus.PREPARING_REPOSITORY),
+            failureMessage = json.optString("failureMessage").takeIf(String::isNotBlank),
+            published = json.optBoolean("published", false),
+            notificationSent = json.optBoolean("notificationSent", false),
+        )
+    }.getOrNull()
+
+    private fun PendingCloudCompletion.toJson(): JSONObject = JSONObject().apply {
+        put("projectId", projectId)
+        put("chatId", chatId)
+        put("messageId", messageId)
+        put("summaryText", summaryText)
+        put("turnTelemetryJson", turnTelemetryJson.orEmpty())
+        put("workReportJson", workReportJson.orEmpty())
+        put("createdAtMillis", createdAtMillis)
+        put("buildStatus", buildStatus.name)
+        put("failureMessage", failureMessage.orEmpty())
+        put("published", published)
+        put("notificationSent", notificationSent)
+    }
+
+    private fun CloudBuildRecord.toJson(): JSONObject = encodeRecordJson(this)
+
+    companion object {
+        private const val REPOSITORY_PREFIX = "repository:"
+        private const val RECORD_PREFIX = "record:"
+        private const val PENDING_PREFIX = "pending:"
+        private const val BUILD_ONLY_KEY = "settings:github_actions_build_only"
+
+        fun create(context: Context): CloudBuildStore =
+            CloudBuildStore(SharedPreferencesCloudBuildStorage(context))
+
+        fun encodeRecordJson(record: CloudBuildRecord): JSONObject = JSONObject().apply {
+            put("projectId", record.projectId)
+            put("chatId", record.chatId.orEmpty())
+            put("messageId", record.messageId.orEmpty())
+            put("status", record.status.name)
+            put("message", record.message.orEmpty())
+            put("messageKey", record.messageKey?.name.orEmpty())
+            put("messageArgs", JSONArray().apply { record.messageArgs.forEach(::put) })
+            put("repositoryFullName", record.repositoryFullName.orEmpty())
+            put("runId", record.runId ?: 0L)
+            put("workflowId", record.workflowId ?: 0L)
+            put("headSha", record.headSha.orEmpty())
+            put("runNumber", record.runNumber ?: 0)
+            put("runHtmlUrl", record.runHtmlUrl.orEmpty())
+            put("startedAtMillis", record.startedAtMillis ?: 0L)
+            put("finishedAtMillis", record.finishedAtMillis ?: 0L)
+            put("apkPath", record.apkPath.orEmpty())
+            put("apkSha256", record.apkSha256.orEmpty())
+            put("apkSizeBytes", record.apkSizeBytes ?: 0L)
+            put("apkPackageName", record.apkPackageName.orEmpty())
+            put("apkVersionName", record.apkVersionName.orEmpty())
+            put("attempt", record.attempt)
+            put("lastError", record.lastError.orEmpty())
+            put("logTail", record.logTail)
+            put("logFile", record.logFile.orEmpty())
+            put("updatedAtMillis", record.updatedAtMillis)
+            put("repairAttempts", JSONArray().apply {
+                record.repairAttempts.forEach { attempt ->
+                    put(JSONObject().apply {
+                        put("attempt", attempt.attempt)
+                        put("sha", attempt.sha.orEmpty())
+                        put("summary", attempt.summary)
+                        put("atMillis", attempt.atMillis)
+                        put("diagnostics", JSONArray().apply {
+                            attempt.diagnostics.forEach { diagnostic ->
+                                put(JSONObject().apply {
+                                    put("message", diagnostic.message)
+                                    put("file", diagnostic.file.orEmpty())
+                                    put("line", diagnostic.line ?: 0)
+                                    put("column", diagnostic.column ?: 0)
+                                    put("severity", diagnostic.severity)
+                                })
+                            }
+                        })
+                    })
+                }
+            })
+        }
+
+        fun parseRecordJson(json: JSONObject): CloudBuildRecord = CloudBuildRecord(
             projectId = json.getString("projectId"),
             chatId = json.optString("chatId").takeIf(String::isNotBlank),
+            messageId = json.optString("messageId").takeIf(String::isNotBlank),
             status = runCatching { CloudBuildStatus.valueOf(json.optString("status")) }
                 .getOrDefault(CloudBuildStatus.IDLE),
             message = json.optString("message").takeIf(String::isNotBlank),
@@ -134,88 +245,31 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
             logFile = json.optString("logFile").takeIf(String::isNotBlank),
             repairAttempts = json.optJSONArray("repairAttempts")?.let { array ->
                 (0 until array.length()).mapNotNull { index ->
-                    runCatching { parseRepairAttempt(array.getJSONObject(index)) }.getOrNull()
+                    runCatching { parseRepairAttemptStatic(array.getJSONObject(index)) }.getOrNull()
                 }
             }.orEmpty(),
             updatedAtMillis = json.optLong("updatedAtMillis", 0L),
         )
-    }.getOrNull()
 
-    private fun parseRepairAttempt(json: JSONObject): BuildRepairAttempt = BuildRepairAttempt(
-        attempt = json.optInt("attempt"),
-        sha = json.optString("sha").takeIf(String::isNotBlank),
-        summary = json.optString("summary"),
-        diagnostics = json.optJSONArray("diagnostics")?.let { array ->
-            (0 until array.length()).mapNotNull { index ->
-                runCatching {
-                    val item = array.getJSONObject(index)
-                    BuildDiagnostic(
-                        message = item.optString("message"),
-                        file = item.optString("file").takeIf(String::isNotBlank),
-                        line = item.optInt("line", 0).takeIf { it > 0 },
-                        column = item.optInt("column", 0).takeIf { it > 0 },
-                        severity = item.optString("severity", "error"),
-                    )
-                }.getOrNull()
-            }
-        }.orEmpty(),
-        atMillis = json.optLong("atMillis", 0L),
-    )
-
-    private fun CloudBuildRecord.toJson(): JSONObject = JSONObject().apply {
-        put("projectId", projectId)
-        put("chatId", chatId.orEmpty())
-        put("status", status.name)
-        put("message", message.orEmpty())
-        put("messageKey", messageKey?.name.orEmpty())
-        put("messageArgs", JSONArray().apply { messageArgs.forEach(::put) })
-        put("repositoryFullName", repositoryFullName.orEmpty())
-        put("runId", runId ?: 0L)
-        put("workflowId", workflowId ?: 0L)
-        put("headSha", headSha.orEmpty())
-        put("runNumber", runNumber ?: 0)
-        put("runHtmlUrl", runHtmlUrl.orEmpty())
-        put("startedAtMillis", startedAtMillis ?: 0L)
-        put("finishedAtMillis", finishedAtMillis ?: 0L)
-        put("apkPath", apkPath.orEmpty())
-        put("apkSha256", apkSha256.orEmpty())
-        put("apkSizeBytes", apkSizeBytes ?: 0L)
-        put("apkPackageName", apkPackageName.orEmpty())
-        put("apkVersionName", apkVersionName.orEmpty())
-        put("attempt", attempt)
-        put("lastError", lastError.orEmpty())
-        put("logTail", logTail)
-        put("logFile", logFile.orEmpty())
-        put("updatedAtMillis", updatedAtMillis)
-        put("repairAttempts", JSONArray().apply {
-            repairAttempts.forEach { attempt ->
-                put(JSONObject().apply {
-                    put("attempt", attempt.attempt)
-                    put("sha", attempt.sha.orEmpty())
-                    put("summary", attempt.summary)
-                    put("atMillis", attempt.atMillis)
-                    put("diagnostics", JSONArray().apply {
-                        attempt.diagnostics.forEach { diagnostic ->
-                            put(JSONObject().apply {
-                                put("message", diagnostic.message)
-                                put("file", diagnostic.file.orEmpty())
-                                put("line", diagnostic.line ?: 0)
-                                put("column", diagnostic.column ?: 0)
-                                put("severity", diagnostic.severity)
-                            })
-                        }
-                    })
-                })
-            }
-        })
-    }
-
-    companion object {
-        private const val REPOSITORY_PREFIX = "repository:"
-        private const val RECORD_PREFIX = "record:"
-        private const val BUILD_ONLY_KEY = "settings:github_actions_build_only"
-
-        fun create(context: Context): CloudBuildStore =
-            CloudBuildStore(SharedPreferencesCloudBuildStorage(context))
+        private fun parseRepairAttemptStatic(json: JSONObject): BuildRepairAttempt = BuildRepairAttempt(
+            attempt = json.optInt("attempt"),
+            sha = json.optString("sha").takeIf(String::isNotBlank),
+            summary = json.optString("summary"),
+            diagnostics = json.optJSONArray("diagnostics")?.let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    runCatching {
+                        val item = array.getJSONObject(index)
+                        BuildDiagnostic(
+                            message = item.optString("message"),
+                            file = item.optString("file").takeIf(String::isNotBlank),
+                            line = item.optInt("line", 0).takeIf { it > 0 },
+                            column = item.optInt("column", 0).takeIf { it > 0 },
+                            severity = item.optString("severity", "error"),
+                        )
+                    }.getOrNull()
+                }
+            }.orEmpty(),
+            atMillis = json.optLong("atMillis", 0L),
+        )
     }
 }

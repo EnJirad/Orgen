@@ -595,12 +595,12 @@ class CloudBuildEngine(
             }
         }
 
-        // New build update arriving: clear any old APK/ZIP files from the `apk/` folder
-        // and internal artifact folder BEFORE downloading the new artifact archive.
+        // New build update arriving: clear any old APK/ZIP files from the visible `apk/` folder
+        // BEFORE downloading the new artifact archive. Keep versioned APKs in `config.artifactDirectory`
+        // so multiple APK versions in the same chat each stay installable/downloadable.
         val projectApkDir = File(root, "apk").apply { mkdirs() }
         val directory = File(root, config.artifactDirectory).apply { mkdirs() }
         clearPreviousApkFiles(projectApkDir)
-        clearPreviousApkFiles(directory)
 
         val bytes = runCatching { api.downloadArtifact(token, artifact.archiveDownloadUrl) }.getOrNull()
             ?: return null
@@ -621,9 +621,10 @@ class CloudBuildEngine(
 
         val safeName = sanitizeFileName(extracted.apkName.ifBlank { "app-${run.runNumber}.apk" })
             .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+        val versionedName = safeName.removeSuffix(".apk") + "-b${run.runNumber}.apk"
         val projectApkFile = writeAtomicFile(projectApkDir, safeName, extracted.apkBytes)
-        val destination = writeAtomicFile(directory, safeName, extracted.apkBytes)
-        File(directory, "$safeName.sha256").writeText("$computedSha  $safeName\n")
+        val destination = writeAtomicFile(directory, versionedName, extracted.apkBytes)
+        File(directory, "$versionedName.sha256").writeText("$computedSha  $versionedName\n")
         File(projectApkDir, "$safeName.sha256").writeText("$computedSha  $safeName\n")
         val metadata = runCatching { org.json.JSONObject(extracted.metadataJson.orEmpty()) }
             .getOrDefault(org.json.JSONObject())

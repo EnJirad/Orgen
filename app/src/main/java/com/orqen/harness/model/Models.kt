@@ -5,6 +5,7 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
 import kotlin.random.Random
+import com.orqen.harness.cloud.CloudBuildRecord
 import com.orqen.harness.intelligence.TurnTelemetry
 
 enum class ProviderProtocol { CLAUDE_LOGIN, ANTHROPIC, ANTHROPIC_GATEWAY, OPENROUTER, OPENAI_RESPONSES, OPENAI_CHAT }
@@ -386,6 +387,8 @@ data class ChatMessage(
     val workReport: WorkReport? = null,
     /** Collapsible per-turn usage & request telemetry attached to the final assistant message. */
     val turnTelemetry: TurnTelemetry? = null,
+    /** Verified Cloud Build APK result bound directly to this summary message. */
+    val cloudBuildResult: CloudBuildRecord? = null,
 )
 
 data class ChatAttachment(

@@ -138,4 +138,60 @@ class CloudBuildStoreTest {
         assertNotNull(store.loadRepository("b"))
         assertNotNull(store.loadRecord("b"))
     }
+
+    @Test
+    fun pendingCloudCompletionPersistsAcrossRestartsAndIsIsolatedPerChat() {
+        val storage = MemoryStorage()
+        val store = CloudBuildStore(storage)
+        val pendingA = PendingCloudCompletion(
+            projectId = "proj-1",
+            chatId = "chat-a",
+            messageId = "msg-101",
+            summaryText = "Implemented feature A.",
+            buildStatus = CloudBuildStatus.BUILDING_APK,
+        )
+        val pendingB = PendingCloudCompletion(
+            projectId = "proj-1",
+            chatId = "chat-b",
+            messageId = "msg-202",
+            summaryText = "Implemented feature B.",
+            buildStatus = CloudBuildStatus.FAILED,
+            failureMessage = "Compilation error",
+        )
+        store.savePendingCompletion(pendingA)
+        store.savePendingCompletion(pendingB)
+
+        // Simulate app restart with a fresh store over the same storage
+        val reopened = CloudBuildStore(storage)
+        val loadedA = requireNotNull(reopened.loadPendingCompletion("proj-1", "chat-a"))
+        val loadedB = requireNotNull(reopened.loadPendingCompletion("proj-1", "chat-b"))
+        assertEquals("msg-101", loadedA.messageId)
+        assertEquals("Implemented feature A.", loadedA.summaryText)
+        assertEquals(CloudBuildStatus.BUILDING_APK, loadedA.buildStatus)
+        assertEquals("msg-202", loadedB.messageId)
+        assertEquals(CloudBuildStatus.FAILED, loadedB.buildStatus)
+        assertEquals("Compilation error", loadedB.failureMessage)
+
+        reopened.clearPendingCompletion("proj-1", "chat-a")
+        assertNull(reopened.loadPendingCompletion("proj-1", "chat-a"))
+        assertNotNull(reopened.loadPendingCompletion("proj-1", "chat-b"))
+    }
+
+    @Test
+    fun cloudBuildRecordPreservesMessageIdBinding() {
+        val record = CloudBuildRecord(
+            projectId = "proj-1",
+            chatId = "chat-1",
+            messageId = "msg-bound-42",
+            status = CloudBuildStatus.SUCCEEDED,
+            runId = 555L,
+            runNumber = 7,
+            apkPath = "/workspace/proj-1/.orqen/artifacts/apk/app-debug-b7.apk",
+        )
+        val parsed = CloudBuildStore.parseRecordJson(CloudBuildStore.encodeRecordJson(record))
+        assertEquals("msg-bound-42", parsed.messageId)
+        assertEquals("chat-1", parsed.chatId)
+        assertEquals(555L, parsed.runId)
+        assertEquals(record.apkPath, parsed.apkPath)
+    }
 }

@@ -479,6 +479,47 @@ fun CloudBuildChatResultCard(
     }
 }
 
+/**
+ * Shown in chat when an AI turn completed its code edits and is waiting on Cloud Build APK,
+ * and the Cloud Build failed. Never claims task completion; gives failure details + Retry button.
+ */
+@Composable
+fun CloudBuildFailedRetryCard(
+    failureMessage: String,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.ErrorOutline, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.cloud_build_failed_title),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 14.sp,
+                )
+            }
+            Text(
+                failureMessage,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(11.dp)) {
+                Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.cloud_start_build), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
 /** Explains why GitHub must be connected before cloud builds can be enabled. */
 @Composable
 fun CloudBuildConnectDialog(
