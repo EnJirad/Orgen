@@ -88,6 +88,24 @@ Orqen never rewrites the guest's own prompt assembly. It only densifies the
 `tool_result` payloads that are already in the request, which keeps prompt caching
 stable because the rewrite is deterministic.
 
+## Work report
+
+The activity list is a live view: it scrolls past while the agent works and is
+trimmed to the latest useful steps. The durable record of a run is the work report
+attached to the reply when `RuntimeEvent.SessionCompleted` arrives.
+
+| Input | Source |
+| --- | --- |
+| Files and line counts | Pending `ChangeItem`s from the checkpoint diff |
+| Area grouping | `WorkReportBuilder.areaOf(path)`, purely path based |
+| Commands | `ActivityItem`s the bridges marked `isCommand` |
+| Duration | `taskStartedAtMillis` → completion |
+
+The report is stored on `ChatMessage.workReport` and serialized with the transcript,
+so it survives re-opening the chat. Rendering lives in `WorkReportCard`; the
+classification is language-neutral and the labels come from `strings_report.xml`
+in each locale.
+
 ## Persistence
 
 | Data | Where | Protection |
