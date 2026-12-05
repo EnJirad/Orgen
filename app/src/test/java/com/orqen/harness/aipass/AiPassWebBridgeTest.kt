@@ -27,9 +27,14 @@ class AiPassWebBridgeTest {
     }
 
     @Test
-    fun `composer script never interpolates raw prompt text into executable code`() {
-        val script = AiPassWebBridge.buildComposerScript("'); alert(1); ('")
-        assertFalse(script.contains("alert(1); ('"))
+    fun `composer script cannot be escaped by quotes in the prompt`() {
+        val prompt = "\"); alert(1); (\""
+        val script = AiPassWebBridge.buildComposerScript(prompt)
+        // The prompt is embedded through exactly the JSON-quoted literal, so any double quote it
+        // contains is backslash-escaped and cannot terminate the generated JavaScript string.
+        val quoted = org.json.JSONObject.quote(prompt)
+        assertTrue(script.contains("var text = $quoted;"))
+        assertTrue(quoted.contains("\\\""))
     }
 
     @Test
