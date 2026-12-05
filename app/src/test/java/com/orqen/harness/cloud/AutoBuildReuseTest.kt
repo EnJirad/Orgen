@@ -45,6 +45,15 @@ class AutoBuildReuseTest {
         }
     }
 
+    private fun testPlan() = AndroidBuildPlan(
+        modulePath = "app",
+        variant = "debug",
+        buildTask = ":app:assembleDebug",
+        unitTestTask = ":app:testDebugUnitTest",
+        apkOutputDir = "app/build/outputs/apk/debug",
+        gradleWrapper = true,
+    )
+
     private fun androidWorkspace(existingWorkflowName: String? = null, workflowYaml: String? = null): File {
         val dir = tempFolder.newFolder()
         File(dir, "settings.gradle.kts").writeText("rootProject.name = \"Demo\"\ninclude(\":app\")\n")
@@ -184,7 +193,7 @@ class AutoBuildReuseTest {
             repository = ProjectRepository("proj-1", "demo/app", "https://github.com/demo/app", "https://github.com/demo/app.git"),
             root = root,
             guestPath = "/workspace/demo",
-            plan = requireNotNull(AndroidWorkflowTemplate.detect(root)),
+            plan = testPlan(),
             commitMessage = "feat: demo",
             taskId = "task-100",
             chatId = "chat-1",
@@ -264,7 +273,7 @@ class AutoBuildReuseTest {
             repository = ProjectRepository("proj-2", "demo/app", "https://github.com/demo/app", "https://github.com/demo/app.git"),
             root = root,
             guestPath = "/workspace/demo",
-            plan = requireNotNull(AndroidWorkflowTemplate.detect(root)),
+            plan = testPlan(),
             commitMessage = "feat: initial",
             taskId = "task-fix-1",
             fixer = { _, _, _ -> fixerCalls++; true },
