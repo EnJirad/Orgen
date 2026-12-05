@@ -115,11 +115,21 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
      * Two independent code paths can finish the same held summary (the live build job and the
      * recovery pass that runs when the app returns to the foreground), so the claim is persisted:
      * only the first caller with a new [token] receives `true`.
+     *
+     * Every claimed token is remembered, not just the most recent one. Keeping only the last token
+     * meant an `A -> B -> A` sequence (a task, then another task, then the first task's delayed
+     * recovery pass) notified the user twice for `A`.
      */
     fun claimCompletionNotification(projectId: String, chatId: String, token: String): Boolean {
+        if (token.isBlank()) return false
         val key = "$COMPLETION_NOTIFIED_PREFIX$projectId/$chatId"
-        if (storage.get(key) == token) return false
-        storage.put(key, token)
+        val claimed = storage.get(key).orEmpty()
+            .split('\n')
+            .filter { it.isNotBlank() }
+        if (claimed.contains(token)) return false
+        // Bounded so the preference cannot grow forever in a long-lived chat.
+        val updated = (claimed + token).takeLast(MAX_CLAIMED_NOTIFICATIONS)
+        storage.put(key, updated.joinToString("\n"))
         return true
     }
 
@@ -218,6 +228,9 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         private const val PENDING_PREFIX = "pending:"
         private const val NOTIFIED_RUN_PREFIX = "notified_run:"
         private const val COMPLETION_NOTIFIED_PREFIX = "completion_notified:"
+
+        /** How many finished turns per chat still get duplicate-notification protection. */
+        private const val MAX_CLAIMED_NOTIFICATIONS = 32
         private const val DISPATCHED_SHA_PREFIX = "dispatched_sha:"
         private const val BUILD_ONLY_KEY = "settings:github_actions_build_only"
         private const val RETRY_BUDGET_KEY = "settings:github_actions_retry_budget"
