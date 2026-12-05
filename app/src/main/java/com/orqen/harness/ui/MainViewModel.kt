@@ -4962,11 +4962,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun shouldDeferCompletionForCloudBuild(project: Project?): Boolean {
-        if (!cloudStore.buildOnlyEnabled || project == null) return false
+        if ((!cloudStore.buildOnlyEnabled && !_state.value.githubActionsBuildOnly) || project == null) return false
         val root = runCatching { projectWorkspaceRoot(project) }.getOrNull() ?: return false
-        if (AndroidWorkflowTemplate.detect(root) == null) return false
+        if (!_state.value.androidProjectDetected && AndroidWorkflowTemplate.detect(root) == null) return false
         val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id)
-        return repository != null
+        if (repository == null) return false
+        // Pure conversational Q&A (no file changes and no tool commands) finishes normally;
+        // any coding/build task MUST wait for GitHub Actions APK build + verification first.
+        val current = _state.value
+        val hadCodeOrToolWork = current.changes.isNotEmpty() ||
+            current.liveProcess.any { it.isCommand || it.title.startsWith("Running ") || it.title == str(R.string.vm_files_changed) }
+        return hadCodeOrToolWork
     }
 
     private fun exportCloudApk(apk: File): String {
@@ -7213,9 +7219,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         conversationEstimateTokens = conversationEstimate,
                         nowMillis = finishedAt,
                     )
-                    if (deferCompletionForCloudBuild && current.activeProject != null && current.activeChatId != null && pendingSummaryText.isNotBlank()) {
-                        // Hold final summary as PendingCloudCompletion and KEEP Agent Running
-                        // until Cloud Build + Auto-Fix + APK Verification succeed!
+                    if (deferCompletionForCloudBuild && current.activeProject != null && current.activeChatId != null) {
+                        // Hold final summary & completion notification and KEEP Agent Running
+                        // until GitHub Actions finishes AND the installable APK is downloaded & verified!
                         val withoutLiveAnswer = finishWorkSegment(current.copy(liveAnswer = "", liveAnswerId = ""), finishedAt)
                         val msgId = current.liveAnswerId.ifBlank { UUID.randomUUID().toString() }
                         val pending = com.orqen.harness.cloud.PendingCloudCompletion(
