@@ -127,6 +127,7 @@ class CloudBuildEngine(
         fixer: (suspend (diagnostics: List<BuildDiagnostic>, prompt: String, attempt: Int) -> Boolean)? = null,
     ): CloudBuildOutcome {
         val startedAt = clock()
+        val previousRecord = store.loadRecord(projectId)
         // Always start a brand-new build record so stale run IDs, logs, errors, or old APK
         // paths from a previous failed or older build can NEVER bleed into the new build.
         var record = CloudBuildRecord(
@@ -266,7 +267,7 @@ class CloudBuildEngine(
                         finishedAtMillis = clock(),
                         updatedAtMillis = clock(),
                     ).also(::publishRecord)
-                    val downloaded = downloadApk(token, repositoryState, completed, record, root)
+                    val downloaded = downloadApk(token, repositoryState, completed, previousRecord ?: record, root)
                         ?: return fail(
                             record,
                             UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE,
