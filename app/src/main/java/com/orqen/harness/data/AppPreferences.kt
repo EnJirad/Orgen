@@ -182,6 +182,30 @@ class AppPreferences(private val context: Context) {
         }.getOrDefault(com.orqen.harness.aipass.AiPassProviderConfig.DEFAULT)
     }
 
+    /**
+     * Swarm settings are stored per chat, so turning the team on in one conversation never changes
+     * another conversation's agent mode.
+     */
+    fun loadSwarmConfig(chatId: String): com.orqen.harness.swarm.SwarmConfig? {
+        if (chatId.isBlank()) return null
+        val raw = preferences.getString("swarm_config_$chatId", null) ?: return null
+        return runCatching {
+            com.orqen.harness.swarm.SwarmConfigCodec.fromJson(org.json.JSONObject(raw))
+        }.getOrNull()
+    }
+
+    fun saveSwarmConfig(config: com.orqen.harness.swarm.SwarmConfig) {
+        if (config.chatId.isBlank()) return
+        preferences.edit()
+            .putString("swarm_config_${config.chatId}", com.orqen.harness.swarm.SwarmConfigCodec.toJson(config).toString())
+            .apply()
+    }
+
+    fun clearSwarmConfig(chatId: String) {
+        if (chatId.isBlank()) return
+        preferences.edit().remove("swarm_config_$chatId").apply()
+    }
+
     fun saveAiPassConfig(config: com.orqen.harness.aipass.AiPassProviderConfig) {
         preferences.edit()
             .putString("aipass_provider_config", config.sanitized().toJson().toString())
