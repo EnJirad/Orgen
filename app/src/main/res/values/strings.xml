@@ -626,4 +626,5 @@
     <string name="aipass_usage_unknown">Unknown</string>
     <string name="projects_quick_project_desc">Start chatting and coding immediately without setup</string>
     <string name="projects_new_project_desc">Name your project and choose a template (Android or blank)</string>
+    <string name="projects_import_short">Import</string>
 </resources>
