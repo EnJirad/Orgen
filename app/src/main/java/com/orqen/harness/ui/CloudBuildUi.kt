@@ -730,28 +730,40 @@ fun TopBarApkBuildManager(
     val activeRecord = state.cloudBuild
     val allRecords = remember(state.allCloudBuilds, activeRecord) {
         val merged = linkedMapOf<String, CloudBuildRecord>()
-        activeRecord?.let { merged[it.projectId] = it }
-        state.allCloudBuilds.forEach { rec ->
-            if (rec.projectId !in merged) merged[rec.projectId] = rec
+        // Always keep the newest record per project (by updatedAtMillis) so a fresh rebuild
+        // immediately supersedes any older failed or stale record.
+        (state.allCloudBuilds + listOfNotNull(activeRecord)).forEach { rec ->
+            val existing = merged[rec.projectId]
+            if (existing == null || rec.updatedAtMillis >= existing.updatedAtMillis) {
+                merged[rec.projectId] = rec
+            }
         }
         merged.values
             .filter { it.status != CloudBuildStatus.IDLE || !it.apkPath.isNullOrBlank() || it.runId != null }
             .sortedByDescending { it.updatedAtMillis }
     }
 
+    // Focus the Top App Bar icon state strictly on the latest build (active project if open,
+    // otherwise the most recently updated project build).
+    val latestRecord = remember(state.activeProject?.id, allRecords, activeRecord) {
+        val activeProjectId = state.activeProject?.id
+        if (activeProjectId != null) {
+            allRecords.firstOrNull { it.projectId == activeProjectId } ?: activeRecord
+        } else {
+            allRecords.firstOrNull()
+        }
+    }
+
     val activeStatus = when {
         state.cloudBuildRunning -> state.cloudBuildStatus
-        activeRecord != null -> activeRecord.status
-        allRecords.any { it.status.isActive } -> allRecords.first { it.status.isActive }.status
-        allRecords.any { it.status == CloudBuildStatus.SUCCEEDED && !it.apkPath.isNullOrBlank() } -> CloudBuildStatus.SUCCEEDED
-        allRecords.any { it.status == CloudBuildStatus.BLOCKED || it.status == CloudBuildStatus.FAILED } -> CloudBuildStatus.BLOCKED
+        latestRecord != null -> latestRecord.status
         else -> CloudBuildStatus.IDLE
     }
     val isActive = state.cloudBuildRunning || activeStatus.isActive || allRecords.any { it.status.isActive }
-    val apkReady = !isActive && (
-        (activeRecord?.status == CloudBuildStatus.SUCCEEDED && !activeRecord.apkPath.isNullOrBlank()) ||
-            allRecords.any { it.status == CloudBuildStatus.SUCCEEDED && !it.apkPath.isNullOrBlank() }
-        )
+    val latestApkVerified = latestRecord?.status == CloudBuildStatus.SUCCEEDED &&
+        !latestRecord.apkPath.isNullOrBlank() &&
+        java.io.File(latestRecord.apkPath).let { it.isFile && it.length() > 0L }
+    val apkReady = !isActive && latestApkVerified
     val isBlockedOrFailed = !isActive && !apkReady &&
         (activeStatus == CloudBuildStatus.BLOCKED || activeStatus == CloudBuildStatus.FAILED)
 
@@ -872,7 +884,9 @@ fun TopBarApkBuildManager(
                             ?: record.repositoryFullName?.substringAfter('/')
                             ?: record.projectId
                         val recordActive = record.status.isActive || (state.cloudBuildRunning && state.activeProject?.id == record.projectId)
-                        val recordReady = record.status == CloudBuildStatus.SUCCEEDED && !record.apkPath.isNullOrBlank()
+                        val recordReady = record.status == CloudBuildStatus.SUCCEEDED &&
+                            !record.apkPath.isNullOrBlank() &&
+                            java.io.File(record.apkPath).let { it.isFile && it.length() > 0L }
                         val recordBlocked = record.status == CloudBuildStatus.BLOCKED || record.status == CloudBuildStatus.FAILED
                         val showLogs = expandedLogProjectId == record.projectId || (allRecords.size == 1 && (recordActive || recordBlocked))
 

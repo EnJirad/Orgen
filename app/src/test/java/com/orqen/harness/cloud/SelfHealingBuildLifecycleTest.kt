@@ -100,4 +100,56 @@ class SelfHealingBuildLifecycleTest {
         assertTrue(CloudBuildStatus.SUCCEEDED.isTerminal)
         assertTrue(CloudBuildStatus.FAILED.isTerminal)
     }
+
+    @Test
+    fun rebuildAfterFailureReplacesStaleErrorWithLatestSuccessfulBuild() {
+        val store = CloudBuildStore(MapStorage())
+        // Previous failed build
+        store.saveRecord(
+            CloudBuildRecord(
+                projectId = "proj-rebuild",
+                status = CloudBuildStatus.BLOCKED,
+                runId = 101L,
+                runNumber = 1,
+                headSha = "oldfail1",
+                lastError = "Compile error in old run",
+                logTail = "old failure log",
+                blockedReason = UnrecoverableBuildReason.MAX_ATTEMPTS,
+                updatedAtMillis = 1_000L,
+            ),
+        )
+        // Fresh rebuild starts: clears stale error, runId, and apkPath immediately
+        store.saveRecord(
+            CloudBuildRecord(
+                projectId = "proj-rebuild",
+                status = CloudBuildStatus.PREPARING_REPOSITORY,
+                updatedAtMillis = 2_000L,
+            ),
+        )
+        val inFlight = store.loadRecord("proj-rebuild")!!
+        assertEquals(CloudBuildStatus.PREPARING_REPOSITORY, inFlight.status)
+        assertEquals(null, inFlight.lastError)
+        assertEquals(null, inFlight.runId)
+        assertEquals(null, inFlight.apkPath)
+
+        // New build succeeds: Top App Bar Build Manager sees ONLY the latest successful APK
+        store.saveRecord(
+            CloudBuildRecord(
+                projectId = "proj-rebuild",
+                status = CloudBuildStatus.SUCCEEDED,
+                runId = 202L,
+                runNumber = 2,
+                headSha = "newpass2",
+                apkPath = "/workspace/apk/debug.apk",
+                apkSizeBytes = 10_000L,
+                updatedAtMillis = 3_000L,
+            ),
+        )
+        val latest = store.loadRecord("proj-rebuild")!!
+        assertEquals(CloudBuildStatus.SUCCEEDED, latest.status)
+        assertEquals(202L, latest.runId)
+        assertEquals("newpass2", latest.headSha)
+        assertEquals("/workspace/apk/debug.apk", latest.apkPath)
+        assertEquals(null, latest.lastError)
+    }
 }

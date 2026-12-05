@@ -126,23 +126,33 @@ class CloudBuildEngine(
         chatId: String? = null,
         fixer: (suspend (diagnostics: List<BuildDiagnostic>, prompt: String, attempt: Int) -> Boolean)? = null,
     ): CloudBuildOutcome {
-        var record = store.loadRecord(projectId)?.copy(projectId = projectId) ?: CloudBuildRecord(projectId = projectId)
         val startedAt = clock()
-        record = record.copy(
-            chatId = chatId ?: record.chatId,
-            taskId = taskId ?: record.taskId,
+        // Always start a brand-new build record so stale run IDs, logs, errors, or old APK
+        // paths from a previous failed or older build can NEVER bleed into the new build.
+        var record = CloudBuildRecord(
+            projectId = projectId,
+            chatId = chatId,
+            taskId = taskId,
             status = CloudBuildStatus.PREPARING_REPOSITORY,
             message = "Preparing the Git repository",
             messageKey = CloudMessageKey.PREPARING_REPOSITORY,
             repositoryFullName = repository.fullName,
+            branch = repository.defaultBranch,
             startedAtMillis = startedAt,
             finishedAtMillis = null,
             attempt = 0,
             retryBudget = config.maxRepairAttempts,
             blockedReason = null,
             lastError = null,
+            logTail = "",
+            logFile = null,
+            apkPath = null,
+            apkSha256 = null,
+            apkSizeBytes = null,
+            apkPackageName = null,
+            apkVersionName = null,
             repairAttempts = emptyList(),
-            updatedAtMillis = clock(),
+            updatedAtMillis = startedAt,
         ).also(::publishRecord)
 
         try {

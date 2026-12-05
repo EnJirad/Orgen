@@ -4611,8 +4611,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val activePending = chatId?.let { cloudStore.loadPendingCompletion(project.id, it) }
         val effectiveTaskId = taskId ?: activePending?.taskId ?: UUID.randomUUID().toString()
         val startedAt = System.currentTimeMillis()
+        // Immediately replace any previous failed/older record with a fresh active record so the
+        // Top App Bar APK Build Manager always reflects the latest build from the very first frame.
+        val freshRecord = CloudBuildRecord(
+            projectId = project.id,
+            chatId = chatId,
+            taskId = effectiveTaskId,
+            status = CloudBuildStatus.PREPARING_REPOSITORY,
+            message = str(R.string.cloud_preparing_repository),
+            messageKey = CloudMessageKey.PREPARING_REPOSITORY,
+            repositoryFullName = repository.fullName,
+            branch = repository.defaultBranch,
+            startedAtMillis = startedAt,
+            retryBudget = cloudStore.retryBudget,
+            updatedAtMillis = startedAt,
+        )
+        cloudStore.saveRecord(freshRecord)
         _state.update {
             it.copy(
+                cloudBuild = freshRecord,
+                allCloudBuilds = cloudStore.records().sortedByDescending { rec -> rec.updatedAtMillis },
                 cloudBuildRunning = true,
                 cloudBuildStatus = CloudBuildStatus.PREPARING_REPOSITORY,
                 cloudBuildMessage = str(R.string.cloud_preparing_repository),
