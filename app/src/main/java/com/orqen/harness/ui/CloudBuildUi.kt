@@ -74,6 +74,7 @@ import com.orqen.harness.R
 import com.orqen.harness.cloud.CloudBuildRecord
 import com.orqen.harness.cloud.CloudBuildStatus
 import com.orqen.harness.cloud.ProjectRepository
+import com.orqen.harness.runtime.AndroidBuildPhase
 import com.orqen.harness.ui.theme.OrqenEmerald
 import androidx.compose.ui.res.stringResource
 
@@ -705,15 +706,52 @@ private fun formatCloudBuildDuration(seconds: Long): String = when {
     else -> "${seconds}s"
 }
 
+/** Visual state for the Top App Bar Android APK Build icon. */
+enum class TopBarApkIconVisualState {
+    IDLE,
+    BUILDING,
+    SUCCEEDED,
+    FAILED,
+}
+
+internal val OrqenBuildOrange = Color(0xFFF97316)
+internal val OrqenBuildRed = Color(0xFFEF4444)
+
+/**
+ * Pure state resolver for the Top App Bar Android icon:
+ * - [TopBarApkIconVisualState.BUILDING] (Orange + spinning ring) whenever a cloud or local build is active
+ * - [TopBarApkIconVisualState.SUCCEEDED] (Green) when the latest build succeeded
+ * - [TopBarApkIconVisualState.FAILED] (Red) when the latest build failed, blocked, or was cancelled
+ * - [TopBarApkIconVisualState.IDLE] (Neutral) before any build has run
+ */
+fun resolveTopBarApkIconState(
+    cloudBuildRunning: Boolean,
+    cloudStatus: CloudBuildStatus,
+    latestApkVerified: Boolean,
+    androidBuildPhase: AndroidBuildPhase = AndroidBuildPhase.IDLE,
+): TopBarApkIconVisualState {
+    val localBuilding = androidBuildPhase == AndroidBuildPhase.PREPARING ||
+        androidBuildPhase == AndroidBuildPhase.BUILDING ||
+        androidBuildPhase == AndroidBuildPhase.CANCELLING
+    if (cloudBuildRunning || cloudStatus.isActive || localBuilding) {
+        return TopBarApkIconVisualState.BUILDING
+    }
+    if (latestApkVerified || cloudStatus == CloudBuildStatus.SUCCEEDED || androidBuildPhase == AndroidBuildPhase.SUCCEEDED) {
+        return TopBarApkIconVisualState.SUCCEEDED
+    }
+    val localFailed = androidBuildPhase == AndroidBuildPhase.FAILED || androidBuildPhase == AndroidBuildPhase.CANCELLED
+    if (cloudStatus == CloudBuildStatus.FAILED || cloudStatus == CloudBuildStatus.BLOCKED || localFailed) {
+        return TopBarApkIconVisualState.FAILED
+    }
+    return TopBarApkIconVisualState.IDLE
+}
+
 /**
  * Permanent Top App Bar Android APK Build Manager button + anchored popup.
  *
- * - Always displays the real Android robot vector icon on the top-right of the Top App Bar,
- *   even when no project is open or no build history exists.
- * - Shows a spinning ring AROUND the Android icon during Build, Error Analysis, AI Auto-Fix,
- *   and Rebuild; stops animation when idle or APK is ready.
- * - Opens an anchored DropdownMenu directly below the icon (never fullscreen) showing
- *   per-project APK builds, real status, Build Logs, Download, Install, and Open GitHub Run.
+ * - Always displays the real Android robot vector icon on the top-right of the Top App Bar.
+ * - Turns ORANGE with a spinning ring + gentle pulse animation while building / analyzing / auto-fixing.
+ * - Turns GREEN when build succeeds, RED when build fails/blocked, neutral when idle.
  */
 @Composable
 fun TopBarApkBuildManager(
@@ -746,23 +784,52 @@ fun TopBarApkBuildManager(
         record != null -> record.status
         else -> CloudBuildStatus.IDLE
     }
-    val isActive = state.cloudBuildRunning || activeStatus.isActive
     val latestApkVerified = record?.status == CloudBuildStatus.SUCCEEDED &&
         !record.apkPath.isNullOrBlank() &&
         java.io.File(record.apkPath).let { it.isFile && it.length() > 0L }
+
+    val iconVisualState = resolveTopBarApkIconState(
+        cloudBuildRunning = state.cloudBuildRunning,
+        cloudStatus = activeStatus,
+        latestApkVerified = latestApkVerified,
+        androidBuildPhase = state.androidBuildPhase,
+    )
+    val isActive = iconVisualState == TopBarApkIconVisualState.BUILDING
     val apkReady = !isActive && latestApkVerified
-    val isBlockedOrFailed = !isActive && !apkReady &&
-        (activeStatus == CloudBuildStatus.BLOCKED || activeStatus == CloudBuildStatus.FAILED)
+    val isSucceeded = iconVisualState == TopBarApkIconVisualState.SUCCEEDED
+    val isBlockedOrFailed = iconVisualState == TopBarApkIconVisualState.FAILED
 
     val projectName = state.activeProject?.name
         ?: record?.repositoryFullName?.substringAfter('/')
         ?: ""
 
-    val badgeColor = when {
-        isActive -> MaterialTheme.colorScheme.primary
-        apkReady -> OrqenEmerald
-        isBlockedOrFailed -> MaterialTheme.colorScheme.error
-        else -> Color.Transparent
+    val iconTint = when (iconVisualState) {
+        TopBarApkIconVisualState.BUILDING -> OrqenBuildOrange
+        TopBarApkIconVisualState.SUCCEEDED -> OrqenEmerald
+        TopBarApkIconVisualState.FAILED -> OrqenBuildRed
+        TopBarApkIconVisualState.IDLE -> MaterialTheme.colorScheme.onSurface
+    }
+    val badgeColor = when (iconVisualState) {
+        TopBarApkIconVisualState.BUILDING -> OrqenBuildOrange
+        TopBarApkIconVisualState.SUCCEEDED -> OrqenEmerald
+        TopBarApkIconVisualState.FAILED -> OrqenBuildRed
+        TopBarApkIconVisualState.IDLE -> Color.Transparent
+    }
+
+    val pulseScale = if (isActive) {
+        val transition = rememberInfiniteTransition(label = "apk_build_pulse")
+        val animatedScale by transition.animateFloat(
+            initialValue = 0.94f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 750, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "apk_build_pulse_scale",
+        )
+        animatedScale
+    } else {
+        1f
     }
 
     Box {
@@ -771,27 +838,28 @@ fun TopBarApkBuildManager(
             if (expanded) onSyncLatest()
         }) {
             Box(
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(34.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                // Spinning ring AROUND the upright Android icon while Building / Analyzing / Auto-Fixing
+                // Orange spinning ring AROUND the Android icon while Building / Analyzing / Auto-Fixing
                 if (isActive) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(30.dp),
-                        strokeWidth = 2.2.dp,
-                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp),
+                        strokeWidth = 2.4.dp,
+                        color = OrqenBuildOrange,
+                        trackColor = OrqenBuildOrange.copy(alpha = 0.22f),
                     )
                 }
                 Icon(
                     imageVector = Icons.Default.Android,
                     contentDescription = stringResource(R.string.cloud_build_manager_title),
-                    tint = when {
-                        isActive -> MaterialTheme.colorScheme.primary
-                        apkReady -> OrqenEmerald
-                        isBlockedOrFailed -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.size(20.dp),
+                    tint = iconTint,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                        },
                 )
                 if (!isActive && badgeColor != Color.Transparent) {
                     Box(
@@ -824,7 +892,12 @@ fun TopBarApkBuildManager(
                     Icon(
                         imageVector = Icons.Default.Android,
                         contentDescription = null,
-                        tint = if (apkReady) OrqenEmerald else MaterialTheme.colorScheme.primary,
+                        tint = when {
+                            isActive -> OrqenBuildOrange
+                            isSucceeded -> OrqenEmerald
+                            isBlockedOrFailed -> OrqenBuildRed
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
@@ -838,9 +911,9 @@ fun TopBarApkBuildManager(
                             text = stringResource(cloudStatusLabel(activeStatus)),
                             fontSize = 11.sp,
                             color = when {
-                                apkReady -> OrqenEmerald
-                                isBlockedOrFailed -> MaterialTheme.colorScheme.error
-                                isActive -> MaterialTheme.colorScheme.primary
+                                isActive -> OrqenBuildOrange
+                                isSucceeded -> OrqenEmerald
+                                isBlockedOrFailed -> OrqenBuildRed
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             fontWeight = FontWeight.SemiBold,
@@ -855,7 +928,11 @@ fun TopBarApkBuildManager(
                 }
 
                 if (isActive) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = OrqenBuildOrange,
+                        trackColor = OrqenBuildOrange.copy(alpha = 0.22f),
+                    )
                 }
 
                 if (record == null) {
