@@ -345,6 +345,7 @@ class GitHubRestApi(
         createdAt = optString("created_at").takeIf(String::isNotBlank),
         runStartedAt = optString("run_started_at").takeIf(String::isNotBlank),
         workflowName = optString("name").takeIf(String::isNotBlank),
+        event = optString("event").takeIf(String::isNotBlank),
     )
 }
 

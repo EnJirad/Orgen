@@ -2628,6 +2628,10 @@ private fun RootScreenHost(
                     onPing = viewModel::pingApi,
                     onToggleTheme = viewModel::toggleTheme,
                     onInstallUpdate = viewModel::installAppUpdate,
+                    onInstallCloudApkPath = { path -> viewModel.installCloudBuiltApk(apkPath = path) },
+                    onDownloadCloudApkPath = { path -> viewModel.downloadCloudApk(apkPath = path) },
+                    onOpenCloudRun = viewModel::openCloudRun,
+                    onCancelCloudBuild = viewModel::cancelCloudBuild,
                 )
                 RootScreen.AGENT -> AgentScreen(
                     state = state,
@@ -3727,6 +3731,10 @@ private fun ProjectsScreen(
     onPing: () -> Unit,
     onToggleTheme: () -> Unit,
     onInstallUpdate: () -> Unit,
+    onInstallCloudApkPath: (String?) -> Unit = {},
+    onDownloadCloudApkPath: (String?) -> Unit = {},
+    onOpenCloudRun: (String) -> Unit = {},
+    onCancelCloudBuild: () -> Unit = {},
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
@@ -3753,6 +3761,16 @@ private fun ProjectsScreen(
             TopAppBar(
                 modifier = Modifier.padding(top = 8.dp),
                 title = { Row(verticalAlignment = Alignment.CenterVertically) { BrandMark(compact = true); Spacer(Modifier.width(9.dp)); Text("Orqen", fontWeight = FontWeight.Bold) } },
+                actions = {
+                    TopBarApkBuildManager(
+                        state = state,
+                        onBuildNow = null,
+                        onCancelBuild = onCancelCloudBuild,
+                        onInstallApkPath = onInstallCloudApkPath,
+                        onDownloadApkPath = onDownloadCloudApkPath,
+                        onOpenRun = onOpenCloudRun,
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
@@ -4880,16 +4898,14 @@ private fun WorkspaceScreen(
                 },
                 navigationIcon = { IconButton(onClick = requestBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.tab_projects)) } },
                 actions = {
-                    if (isAndroidProject) {
-                        TopBarApkBuildManager(
-                            state = state,
-                            onBuildNow = onRetryPendingCloudBuild,
-                            onCancelBuild = onCancelAndroidBuild,
-                            onInstallApk = onInstallCloudApk,
-                            onDownloadApk = onDownloadCloudApk,
-                            onOpenRun = onOpenCloudRun,
-                        )
-                    }
+                    TopBarApkBuildManager(
+                        state = state,
+                        onBuildNow = if (isAndroidProject) onRetryPendingCloudBuild else null,
+                        onCancelBuild = onCancelAndroidBuild,
+                        onInstallApkPath = onInstallCloudApkPath,
+                        onDownloadApkPath = onDownloadCloudApkPath,
+                        onOpenRun = onOpenCloudRun,
+                    )
                     ProjectChatsButton(onClick = { showChats = true })
                     if (state.isRunning && !state.cloudBuildRunning) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)

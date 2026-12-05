@@ -76,6 +76,7 @@ data class CloudBuildRecord(
     val messageKey: CloudMessageKey? = null,
     val messageArgs: List<String> = emptyList(),
     val repositoryFullName: String? = null,
+    val branch: String? = null,
     val runId: Long? = null,
     val workflowId: Long? = null,
     val headSha: String? = null,
@@ -164,6 +165,7 @@ data class GitHubWorkflowRun(
     val createdAt: String? = null,
     val runStartedAt: String? = null,
     val workflowName: String? = null,
+    val event: String? = null,
 ) {
     val completed: Boolean get() = status.equals("completed", ignoreCase = true)
     val succeeded: Boolean get() = completed && conclusion.equals("success", ignoreCase = true)

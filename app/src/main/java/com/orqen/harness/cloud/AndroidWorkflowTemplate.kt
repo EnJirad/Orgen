@@ -170,6 +170,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
+          ref: ${'$'}{{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
 

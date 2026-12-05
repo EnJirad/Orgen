@@ -157,16 +157,18 @@ class CloudBuildEngine(
             }
             val publisher = publisherFactory(root, guestPath)
             publisher.prepareRepository(repository.cloneUrl, repository.defaultBranch, workflow)
+            val triggerInfo = WorkflowTriggerInspector.inspect(root, repository.workflowFile)
 
             record = record.copy(
                 status = CloudBuildStatus.PUSHING_CHANGES,
                 message = "Pushing the project to ${repository.fullName}",
                 messageKey = CloudMessageKey.PUSHING_TO_REPOSITORY,
                 messageArgs = listOf(repository.fullName),
+                branch = repository.defaultBranch,
                 updatedAtMillis = clock(),
             ).also(::publishRecord)
 
-            var repositoryState = repository
+            var repositoryState = repository.copy(workflowFile = triggerInfo.workflowPath)
             var (sha, pushed) = publisher.publish(commitMessage, repository.defaultBranch)
             repositoryState = repositoryState.copy(lastPushedSha = sha)
             store.saveRepository(repositoryState)
@@ -174,6 +176,7 @@ class CloudBuildEngine(
                 status = CloudBuildStatus.WAITING_FOR_ACTIONS,
                 message = if (pushed) "Waiting for GitHub Actions to start" else "No changes to publish; waiting for the existing build",
                 messageKey = if (pushed) CloudMessageKey.WAITING_FOR_ACTIONS else CloudMessageKey.NO_CHANGES_TO_PUBLISH,
+                branch = repositoryState.defaultBranch,
                 headSha = sha,
                 updatedAtMillis = clock(),
             ).also(::publishRecord)
@@ -187,13 +190,20 @@ class CloudBuildEngine(
             var identicalFailures = 0
 
             while (true) {
-                val run = startOrFindRun(token, repositoryState, workflowId, sha, projectId)
+                val run = startOrFindRun(
+                    token = token,
+                    repository = repositoryState,
+                    workflowId = workflowId,
+                    sha = sha,
+                    projectId = projectId,
+                    pushed = pushed,
+                    triggerInfo = triggerInfo,
+                )
                     ?: return fail(
                         record,
                         UnrecoverableBuildReason.BUILD_TIMEOUT,
                         "GitHub Actions did not start a workflow run for commit ${sha.take(7)}. " +
-                            "Open .github/workflows/${AndroidWorkflowTemplate.WORKFLOW_PATH.substringAfterLast('/')} " +
-                            "in the repository and confirm it accepts workflow_dispatch.",
+                            "Open ${triggerInfo.workflowPath} in the repository and verify its push/workflow_dispatch trigger.",
                     )
                 record = record.copy(
                     status = CloudBuildStatus.BUILDING_APK,
@@ -232,6 +242,13 @@ class CloudBuildEngine(
                     )
 
                 if (completed.succeeded) {
+                    if (completed.headSha.isNotBlank() && completed.headSha != sha) {
+                        return fail(
+                            record,
+                            UnrecoverableBuildReason.NON_ACTIONABLE_FAILURE,
+                            "Completed workflow run #${completed.runNumber} built commit ${completed.headSha.take(7)} instead of ${sha.take(7)}; refusing stale APK.",
+                        )
+                    }
                     record = record.copy(
                         status = CloudBuildStatus.DOWNLOADING_APK,
                         message = "Downloading and verifying the APK",
@@ -396,7 +413,8 @@ class CloudBuildEngine(
                 val fixMessage = "fix(android): repair GitHub Actions build failure\n\n" +
                     "Attempt $attempt: " + (diagnostics.firstOrNull()?.message ?: "build failure").take(180)
                 sha = try {
-                    val (resultSha, _) = publisher.publish(fixMessage, repositoryState.defaultBranch)
+                    val (resultSha, didPush) = publisher.publish(fixMessage, repositoryState.defaultBranch)
+                    pushed = didPush || resultSha != completed.headSha
                     resultSha
                 } catch (error: Throwable) {
                     if (error is CancellationException) throw error
@@ -446,10 +464,11 @@ class CloudBuildEngine(
     // --- monitoring ----------------------------------------------------------
 
     private suspend fun discoverWorkflowId(token: String, repository: ProjectRepository): Long? {
+        val targetPath = repository.workflowFile.ifBlank { AndroidWorkflowTemplate.WORKFLOW_PATH }
         val deadline = clock() + config.workflowDiscoveryTimeoutMs
         var delayMs = config.initialPollMs
         while (clock() < deadline) {
-            runCatching { api.workflowId(token, repository.fullName, AndroidWorkflowTemplate.WORKFLOW_PATH) }
+            runCatching { api.workflowId(token, repository.fullName, targetPath) }
                 .getOrNull()?.let { return it }
             sleeper(delayMs)
             delayMs = nextDelay(delayMs)
@@ -458,13 +477,12 @@ class CloudBuildEngine(
     }
 
     /**
-     * Waits for the push to queue a run and, when it does not, asks GitHub to start
-     * the workflow explicitly.
+     * Reuses GitHub Actions' automatic `event=push` workflow run whenever the repository
+     * already auto-builds on push, polling with backoff to handle GitHub's run creation delay.
      *
-     * A push does not always produce a run: the workflow may filter on changed paths,
-     * the project may have had nothing new to commit, or the branch may not match the
-     * workflow's `push` filter. Dispatching keeps "Build APK" working in those cases
-     * instead of failing after a long empty wait.
+     * NEVER calls `workflow_dispatch` redundantly after a push that triggers an auto-build,
+     * and NEVER auto-dispatches when workflow trigger inspection failed or the same commit
+     * SHA was already dispatched (persistent idempotency).
      */
     private suspend fun startOrFindRun(
         token: String,
@@ -472,13 +490,52 @@ class CloudBuildEngine(
         workflowId: Long?,
         sha: String,
         projectId: String,
+        pushed: Boolean = true,
+        triggerInfo: WorkflowTriggerInfo = WorkflowTriggerInfo(
+            workflowPath = repository.workflowFile,
+            hasPushTrigger = true,
+            hasManualDispatch = true,
+            inspectionSucceeded = true,
+        ),
     ): GitHubWorkflowRun? {
-        awaitRun(token, repository, workflowId, sha, config.runDiscoveryGraceMs)?.let { return it }
-        if (workflowId == null) {
-            // No workflow is registered at the expected path yet; keep polling in case
-            // GitHub still registers the one that was pushed with this commit.
-            return awaitRun(token, repository, null, sha, config.workflowDiscoveryTimeoutMs)
+        val branch = repository.defaultBranch.ifBlank { ProjectRepository.DEFAULT_BRANCH }
+        val reusePushAutoBuild = triggerInfo.shouldReusePushAutoBuild(branch, pushed)
+        val allowManualFallback = triggerInfo.canFallbackToManualDispatch(branch, pushed)
+
+        // When a push auto-build is expected without path filters, wait for the full discovery
+        // window with backoff and NEVER trigger a duplicate workflow_dispatch.
+        val waitWindowMs = if (reusePushAutoBuild && !triggerInfo.hasPathFilters) {
+            config.workflowDiscoveryTimeoutMs
+        } else {
+            config.runDiscoveryGraceMs
         }
+        awaitRun(
+            token = token,
+            repository = repository,
+            workflowId = workflowId,
+            sha = sha,
+            timeoutMs = waitWindowMs,
+            preferPushEvent = pushed,
+        )?.let { return it }
+
+        if (workflowId == null) {
+            return awaitRun(
+                token = token,
+                repository = repository,
+                workflowId = null,
+                sha = sha,
+                timeoutMs = config.workflowDiscoveryTimeoutMs,
+                preferPushEvent = pushed,
+            )
+        }
+
+        // Strict guard: do NOT call workflow_dispatch when push auto-build should handle it,
+        // when trigger inspection failed, or when this exact commit SHA was already dispatched.
+        if (!allowManualFallback || store.hasDispatched(projectId, sha)) {
+            return null
+        }
+
+        store.markDispatched(projectId, sha)
         onProgress(
             CloudBuildProgress(
                 projectId = projectId,
@@ -488,9 +545,16 @@ class CloudBuildEngine(
             ),
         )
         val dispatched = runCatching {
-            api.dispatchWorkflow(token, repository.fullName, workflowId, repository.defaultBranch)
+            api.dispatchWorkflow(token, repository.fullName, workflowId, branch)
         }
-        val run = awaitRun(token, repository, workflowId, sha, config.workflowDiscoveryTimeoutMs)
+        val run = awaitRun(
+            token = token,
+            repository = repository,
+            workflowId = workflowId,
+            sha = sha,
+            timeoutMs = config.workflowDiscoveryTimeoutMs,
+            preferPushEvent = false,
+        )
         if (run == null) {
             val failure = dispatched.exceptionOrNull()
             if (failure != null) {
@@ -520,6 +584,7 @@ class CloudBuildEngine(
         workflowId: Long?,
         sha: String,
         timeoutMs: Long = config.workflowDiscoveryTimeoutMs,
+        preferPushEvent: Boolean = true,
     ): GitHubWorkflowRun? {
         val deadline = clock() + timeoutMs
         var delayMs = config.initialPollMs
@@ -529,10 +594,15 @@ class CloudBuildEngine(
                     if (error is GitHubApiException && (error.unauthorized || error.forbidden)) throw error
                     emptyList()
                 }
-            val match = runs
+            val matchingSha = runs
                 .filter { it.headSha == sha }
                 .filter { workflowId == null || it.workflowId == workflowId }
-                .maxByOrNull { it.id }
+            val match = if (preferPushEvent) {
+                matchingSha.filter { it.event.equals("push", ignoreCase = true) }.maxByOrNull { it.id }
+                    ?: matchingSha.maxByOrNull { it.id }
+            } else {
+                matchingSha.maxByOrNull { it.id }
+            }
             if (match != null) return match
             sleeper(delayMs)
             delayMs = nextDelay(delayMs)

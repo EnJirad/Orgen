@@ -101,8 +101,17 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         storage.remove(pendingKey(projectId, chatId))
     }
 
+    /** Persistent idempotency guard so Orqen never dispatches the same commit SHA twice. */
+    fun hasDispatched(projectId: String, sha: String): Boolean =
+        storage.get(dispatchedShaKey(projectId)) == sha
+
+    fun markDispatched(projectId: String, sha: String) {
+        storage.put(dispatchedShaKey(projectId), sha)
+    }
+
     private fun pendingKey(projectId: String, chatId: String) = "$PENDING_PREFIX$projectId/$chatId"
     private fun notifiedRunKey(projectId: String) = "$NOTIFIED_RUN_PREFIX$projectId"
+    private fun dispatchedShaKey(projectId: String) = "$DISPATCHED_SHA_PREFIX$projectId"
 
     private fun repositoryKey(projectId: String) = "$REPOSITORY_PREFIX$projectId"
     private fun recordKey(projectId: String) = "$RECORD_PREFIX$projectId"
@@ -194,6 +203,7 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         private const val RECORD_PREFIX = "record:"
         private const val PENDING_PREFIX = "pending:"
         private const val NOTIFIED_RUN_PREFIX = "notified_run:"
+        private const val DISPATCHED_SHA_PREFIX = "dispatched_sha:"
         private const val BUILD_ONLY_KEY = "settings:github_actions_build_only"
         private const val RETRY_BUDGET_KEY = "settings:github_actions_retry_budget"
 
@@ -210,6 +220,7 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
             put("messageKey", record.messageKey?.name.orEmpty())
             put("messageArgs", JSONArray().apply { record.messageArgs.forEach(::put) })
             put("repositoryFullName", record.repositoryFullName.orEmpty())
+            put("branch", record.branch.orEmpty())
             put("runId", record.runId ?: 0L)
             put("workflowId", record.workflowId ?: 0L)
             put("headSha", record.headSha.orEmpty())
@@ -266,6 +277,7 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
                 (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf(String::isNotBlank) }
             }.orEmpty(),
             repositoryFullName = json.optString("repositoryFullName").takeIf(String::isNotBlank),
+            branch = json.optString("branch").takeIf(String::isNotBlank),
             runId = json.optLong("runId", 0L).takeIf { it > 0L },
             workflowId = json.optLong("workflowId", 0L).takeIf { it > 0L },
             headSha = json.optString("headSha").takeIf(String::isNotBlank),

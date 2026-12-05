@@ -175,6 +175,14 @@ class ProjectPublisher(
     }
 
     private fun writeWorkflow(workflow: String) {
+        // Reuse any existing Android APK auto-build workflow in .github/workflows/
+        // so Orqen NEVER creates a second duplicate workflow alongside the repo's own CI.
+        val existingAuto = WorkflowTriggerInspector.findExistingAutoBuildWorkflow(root)
+        if (existingAuto != null && existingAuto.workflowPath != AndroidWorkflowTemplate.WORKFLOW_PATH &&
+            (existingAuto.hasPushTrigger || existingAuto.hasManualDispatch)
+        ) {
+            return
+        }
         val file = File(root, AndroidWorkflowTemplate.WORKFLOW_PATH)
         val current = runCatching { file.readText() }.getOrNull()
         if (current == workflow) return
