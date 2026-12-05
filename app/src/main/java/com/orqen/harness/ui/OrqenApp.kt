@@ -4979,6 +4979,17 @@ private fun WorkspaceScreen(
                 },
                 navigationIcon = { IconButton(onClick = requestBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.tab_projects)) } },
                 actions = {
+                    val browserEngine = remember(context) { com.orqen.harness.browser.UniversalBrowserEngine.getInstance(context) }
+                    val browserAiActive by browserEngine.isAgentControlling.collectAsStateWithLifecycle()
+                    if (browserAiActive && selectedTab != WorkspaceTab.PREVIEW) {
+                        IconButton(onClick = { selectedTab = WorkspaceTab.PREVIEW }) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = stringResource(R.string.browser_watch_ai),
+                                tint = OrqenBuildOrange,
+                            )
+                        }
+                    }
                     if (state.agentKind == AgentKind.AIPASS) {
                         IconButton(onClick = onOpenAiPassWeb) {
                             Icon(
@@ -5165,7 +5176,17 @@ private fun WorkspaceScreen(
                     onUndoFileChange,
                     onKeepFileChange,
                 )
-                WorkspaceTab.PREVIEW -> PreviewTab(state.previewReady, state.previewUrl)
+                WorkspaceTab.PREVIEW -> {
+                    val activeProj = state.activeProject
+                    val wsRoot = activeProj?.slug?.takeIf { it.isNotBlank() }?.let { slug ->
+                        java.io.File(context.filesDir, "workspaces/$slug").takeIf { it.isDirectory }
+                    }
+                    BrowserWorkspaceScreen(
+                        projectId = activeProj?.id ?: com.orqen.harness.browser.UniversalBrowserEngine.DEFAULT_PROJECT_ID,
+                        workspaceRoot = wsRoot,
+                        initialPreviewUrl = if (state.previewReady) state.previewUrl else null,
+                    )
+                }
             }
         }
     }

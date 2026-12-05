@@ -1,6 +1,8 @@
 package com.orqen.harness.runtime
 
 import android.content.Context
+import com.orqen.harness.browser.BrowserMcpBridgeServer
+import com.orqen.harness.browser.UniversalBrowserEngine
 import com.orqen.harness.model.AgentKind
 import java.io.File
 import java.nio.file.Files
@@ -59,8 +61,12 @@ internal class AgentSkillSession private constructor(
         ): AgentSkillSession? {
             val enabled = SkillLibrary(context).enabled(projectId)
             val managed = ManagedMcpServers(context).list().filter { it.enabled && kind in it.agents }
+            val browserEngine = UniversalBrowserEngine.getInstance(context)
+            browserEngine.bindProjectWorkspace(projectId, workspace)
+            val browserMcp = BrowserMcpBridgeServer.getInstance(context)
+            val browserMcpReady = browserMcp.ensureStarted()
             if (kind == AgentKind.CLAUDE_CODE) File(runtime.rootfs, "root/.mobile-harness/mcp.json").delete()
-            if (enabled.isEmpty() && selected == null && managed.isEmpty()) return null
+            if (enabled.isEmpty() && selected == null && managed.isEmpty() && !browserMcpReady) return null
             val staging = Files.createTempDirectory(context.cacheDir.toPath(), "agent-skills-").toFile()
             try {
                 val binds = mutableListOf(staging to sessionPath)
@@ -122,11 +128,19 @@ internal class AgentSkillSession private constructor(
                     check(reaServer !in servers) { "The MCP server name $reaServer is reserved for REA." }
                     servers[reaServer] = checkNotNull(nativeMcpConfig(kind, server))
                 }
+                val browserServerName = BrowserMcpBridgeServer.SERVER_NAME
+                if (browserMcpReady && browserServerName !in servers) {
+                    nativeMcpConfig(kind, browserMcp.mcpServerConfigJson())?.let { cfg ->
+                        servers[browserServerName] = cfg
+                    }
+                }
                 val arguments = if (servers.isEmpty()) emptyList() else when (kind) {
                     AgentKind.CLAUDE_CODE -> {
                         File(staging, "mcp.json").writeText(mergeMcpConfigs("", servers))
                         val rules = managed.filter { it.allowClaudeTools && it.name in servers }
-                            .map { "mcp__${it.name}__*" } + if (reaEnabled) listOf("mcp__${reaServer}__*") else emptyList()
+                            .map { "mcp__${it.name}__*" } +
+                            (if (reaEnabled) listOf("mcp__${reaServer}__*") else emptyList()) +
+                            (if (browserServerName in servers) listOf("mcp__${browserServerName}__*") else emptyList())
                         buildList {
                             addAll(listOf("--mcp-config", "$sessionPath/mcp.json"))
                             if (rules.isNotEmpty()) addAll(listOf("--allowedTools", rules.joinToString(",")))
