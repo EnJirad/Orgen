@@ -154,4 +154,7 @@
     <string name="settings_provider_key">Clave API activa</string>
     <string name="settings_provider_none">No configurado</string>
     <string name="settings_provider_manage_hint">La gestión del proveedor, el modelo y la clave está disponible desde el espacio de trabajo del agente.</string>
+    <string name="cloud_summary_postbuild_heading">Compilación y verificación (final)</string>
+    <string name="cloud_summary_postbuild_verified">APK descargado y verificado · SHA-256 %1$s</string>
+    <string name="cloud_summary_postbuild_failed">La compilación no se completó: %1$s</string>
 </resources>

@@ -186,4 +186,17 @@
     <string name="ws_terminal_leave_body">टर्मिनल में “%1$s” अभी चल रहा है।</string>
     <string name="ws_terminal_leave_stop">रोकें और वापस जाएं</string>
     <string name="ws_terminal_leave_keep">चलने दें</string>
+    <string name="message_menu_subtitle">संदेश विकल्प</string>
+    <string name="message_menu_created_at">%1$s को भेजा गया</string>
+    <string name="message_menu_copy">कॉपी करें</string>
+    <string name="message_menu_select_text">टेक्स्ट चुनें</string>
+    <string name="message_menu_edit">संपादित करें</string>
+    <string name="message_menu_copied">संदेश कॉपी हो गया</string>
+    <string name="message_select_title">टेक्स्ट चुनें</string>
+    <string name="message_select_close">बंद करें</string>
+    <string name="message_edit_title">संदेश की प्रति संपादित करें</string>
+    <string name="message_edit_hint">संदेश टेक्स्ट</string>
+    <string name="message_edit_save">सहेजें</string>
+    <string name="message_edit_cancel">रद्द करें</string>
+    <string name="message_edited_label">संपादित</string>
 </resources>

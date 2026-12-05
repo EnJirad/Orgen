@@ -189,4 +189,17 @@
     <string name="ws_terminal_leave_body">«%1$s» sigue ejecutándose en la terminal.</string>
     <string name="ws_terminal_leave_stop">Detener y volver</string>
     <string name="ws_terminal_leave_keep">Seguir ejecutando</string>
+    <string name="message_menu_subtitle">Opciones del mensaje</string>
+    <string name="message_menu_created_at">Enviado %1$s</string>
+    <string name="message_menu_copy">Copiar</string>
+    <string name="message_menu_select_text">Seleccionar texto</string>
+    <string name="message_menu_edit">Editar</string>
+    <string name="message_menu_copied">Mensaje copiado</string>
+    <string name="message_select_title">Seleccionar texto</string>
+    <string name="message_select_close">Cerrar</string>
+    <string name="message_edit_title">Editar copia del mensaje</string>
+    <string name="message_edit_hint">Texto del mensaje</string>
+    <string name="message_edit_save">Guardar</string>
+    <string name="message_edit_cancel">Cancelar</string>
+    <string name="message_edited_label">Editado</string>
 </resources>

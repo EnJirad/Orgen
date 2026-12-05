@@ -666,6 +666,10 @@ class AppPreferences(private val context: Context) {
                     }
                 })
                 put("workedMillis", m.workedMillis)
+                if (m.edited) {
+                    put("edited", true)
+                    m.originalText?.let { put("originalText", it) }
+                }
                 put("workItems", JSONArray().apply {
                     m.workItems.forEach { item ->
                         put(JSONObject().apply {
@@ -760,6 +764,8 @@ class AppPreferences(private val context: Context) {
                         }
                     }.orEmpty(),
                     workedMillis = obj.optLong("workedMillis", 0L),
+                    edited = obj.optBoolean("edited", false),
+                    originalText = obj.optString("originalText").takeIf { it.isNotBlank() && obj.has("originalText") },
                     workItems = obj.optJSONArray("workItems")?.let { workItems ->
                         (0 until workItems.length()).mapNotNull { index ->
                             runCatching {

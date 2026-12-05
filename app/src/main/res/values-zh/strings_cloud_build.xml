@@ -154,4 +154,7 @@
     <string name="settings_provider_key">当前 API 密钥</string>
     <string name="settings_provider_none">未配置</string>
     <string name="settings_provider_manage_hint">提供商、模型和密钥管理可在 Agent 工作区中进行。</string>
+    <string name="cloud_summary_postbuild_heading">构建与校验（最终）</string>
+    <string name="cloud_summary_postbuild_verified">APK 已下载并校验 · SHA-256 %1$s</string>
+    <string name="cloud_summary_postbuild_failed">构建未完成：%1$s</string>
 </resources>

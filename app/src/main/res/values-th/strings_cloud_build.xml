@@ -156,4 +156,7 @@
     <string name="settings_provider_key">คีย์ API ที่ใช้งาน</string>
     <string name="settings_provider_none">ยังไม่ได้ตั้งค่า</string>
     <string name="settings_provider_manage_hint">จัดการผู้ให้บริการ โมเดล และคีย์ได้จากพื้นที่ทำงานของเอเจนต์</string>
+    <string name="cloud_summary_postbuild_heading">การบิลด์และการตรวจสอบ (สรุปสุดท้าย)</string>
+    <string name="cloud_summary_postbuild_verified">ดาวน์โหลด APK และตรวจสอบแล้ว · SHA-256 %1$s</string>
+    <string name="cloud_summary_postbuild_failed">การบิลด์ไม่สำเร็จ: %1$s</string>
 </resources>

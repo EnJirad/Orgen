@@ -1,91 +1,16 @@
 package com.orqen.harness.ui
 
-import com.orqen.harness.cloud.CloudBuildStatus
-import com.orqen.harness.runtime.AndroidBuildPhase
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/**
+ * Tests for the APK comparison helpers used by the Top App Bar APK Build Manager.
+ *
+ * The lifecycle / icon behaviour itself is covered by
+ * `com.orqen.harness.cloud.TaskLifecycleTest`; this file covers the "is the installed APK the
+ * newest one" decision, which must never be based on a build timestamp alone.
+ */
 class TopBarApkIconStateTest {
-
-    @Test
-    fun newBuildImmediatelyTransitionsToBuildingEvenIfPreviousApkWasReady() {
-        val state = resolveTopBarApkIconState(
-            cloudBuildRunning = true,
-            cloudStatus = CloudBuildStatus.PREPARING_REPOSITORY,
-            latestApkVerified = true,
-            androidBuildPhase = AndroidBuildPhase.SUCCEEDED,
-        )
-        assertEquals(TopBarApkIconVisualState.BUILDING, state)
-    }
-
-    @Test
-    fun allActiveCloudAndLocalPhasesMapToBuilding() {
-        val activeCloud = listOf(
-            CloudBuildStatus.PREPARING_REPOSITORY,
-            CloudBuildStatus.PUSHING_CHANGES,
-            CloudBuildStatus.WAITING_FOR_ACTIONS,
-            CloudBuildStatus.BUILDING_APK,
-            CloudBuildStatus.RUNNING_TESTS,
-            CloudBuildStatus.DOWNLOADING_APK,
-            CloudBuildStatus.ANALYZING_ERROR,
-            CloudBuildStatus.AI_FIXING,
-        )
-        activeCloud.forEach { status ->
-            assertEquals(
-                TopBarApkIconVisualState.BUILDING,
-                resolveTopBarApkIconState(
-                    cloudBuildRunning = false,
-                    cloudStatus = status,
-                    latestApkVerified = false,
-                ),
-            )
-        }
-        assertEquals(
-            TopBarApkIconVisualState.BUILDING,
-            resolveTopBarApkIconState(
-                cloudBuildRunning = false,
-                cloudStatus = CloudBuildStatus.IDLE,
-                latestApkVerified = false,
-                androidBuildPhase = AndroidBuildPhase.BUILDING,
-            ),
-        )
-    }
-
-    @Test
-    fun succeededMapsToGreenAndFailedOrBlockedMapsToRed() {
-        assertEquals(
-            TopBarApkIconVisualState.SUCCEEDED,
-            resolveTopBarApkIconState(
-                cloudBuildRunning = false,
-                cloudStatus = CloudBuildStatus.SUCCEEDED,
-                latestApkVerified = true,
-            ),
-        )
-        assertEquals(
-            TopBarApkIconVisualState.FAILED,
-            resolveTopBarApkIconState(
-                cloudBuildRunning = false,
-                cloudStatus = CloudBuildStatus.FAILED,
-                latestApkVerified = false,
-            ),
-        )
-        assertEquals(
-            TopBarApkIconVisualState.FAILED,
-            resolveTopBarApkIconState(
-                cloudBuildRunning = false,
-                cloudStatus = CloudBuildStatus.BLOCKED,
-                latestApkVerified = false,
-            ),
-        )
-        assertEquals(
-            TopBarApkIconVisualState.IDLE,
-            resolveTopBarApkIconState(
-                cloudBuildRunning = false,
-                cloudStatus = CloudBuildStatus.IDLE,
-                latestApkVerified = false,
-            ),
-        )
-    }
 
     @Test
     fun apkInstallSyncStatusDetectsNotInstalledUpToDateAndNewerBuildsAccurately() {
@@ -121,7 +46,7 @@ class TopBarApkIconStateTest {
             ),
         )
 
-        // Same versionName & versionCode, built AFTER installed app -> UPDATE_AVAILABLE (forgot to install!)
+        // Same versionName & versionCode, but different bytes -> a real new build
         assertEquals(
             ApkInstallSyncStatus.UPDATE_AVAILABLE,
             resolveApkInstallSyncStatus(
@@ -134,22 +59,6 @@ class TopBarApkIconStateTest {
                 installedVersionName = "1.0.0",
                 builtAtMillis = 2_000_000L,
                 installedAtMillis = 1_000_000L,
-            ),
-        )
-
-        // Same versionName & versionCode, installed AFTER build finished -> UP_TO_DATE
-        assertEquals(
-            ApkInstallSyncStatus.UP_TO_DATE,
-            resolveApkInstallSyncStatus(
-                builtApkExists = true,
-                installedOnDevice = true,
-                exactFingerprintMatch = false,
-                builtVersionCode = 1L,
-                installedVersionCode = 1L,
-                builtVersionName = "1.0.0",
-                installedVersionName = "1.0.0",
-                builtAtMillis = 1_000_000L,
-                installedAtMillis = 2_000_000L,
             ),
         )
 

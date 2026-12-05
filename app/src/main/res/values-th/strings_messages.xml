@@ -184,4 +184,17 @@
     <string name="ws_terminal_leave_body">“%1$s” ยังทำงานอยู่ในเทอร์มินัล</string>
     <string name="ws_terminal_leave_stop">หยุดและย้อนกลับ</string>
     <string name="ws_terminal_leave_keep">ทำงานต่อไป</string>
+    <string name="message_menu_subtitle">ตัวเลือกข้อความ</string>
+    <string name="message_menu_created_at">ส่งเมื่อ %1$s</string>
+    <string name="message_menu_copy">คัดลอก</string>
+    <string name="message_menu_select_text">เลือกข้อความ</string>
+    <string name="message_menu_edit">แก้ไข</string>
+    <string name="message_menu_copied">คัดลอกข้อความแล้ว</string>
+    <string name="message_select_title">เลือกข้อความ</string>
+    <string name="message_select_close">ปิด</string>
+    <string name="message_edit_title">แก้ไขสำเนาข้อความ</string>
+    <string name="message_edit_hint">ข้อความ</string>
+    <string name="message_edit_save">บันทึก</string>
+    <string name="message_edit_cancel">ยกเลิก</string>
+    <string name="message_edited_label">แก้ไขแล้ว</string>
 </resources>

@@ -187,4 +187,17 @@
     <string name="ws_terminal_leave_body">“%1$s” is still running in the terminal.</string>
     <string name="ws_terminal_leave_stop">Stop and go back</string>
     <string name="ws_terminal_leave_keep">Keep running</string>
+    <string name="message_menu_subtitle">Message options</string>
+    <string name="message_menu_created_at">Sent %1$s</string>
+    <string name="message_menu_copy">Copy</string>
+    <string name="message_menu_select_text">Select text</string>
+    <string name="message_menu_edit">Edit</string>
+    <string name="message_menu_copied">Message copied</string>
+    <string name="message_select_title">Select text</string>
+    <string name="message_select_close">Close</string>
+    <string name="message_edit_title">Edit message copy</string>
+    <string name="message_edit_hint">Message text</string>
+    <string name="message_edit_save">Save</string>
+    <string name="message_edit_cancel">Cancel</string>
+    <string name="message_edited_label">Edited</string>
 </resources>

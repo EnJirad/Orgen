@@ -198,4 +198,17 @@
     <string name="ws_terminal_leave_body">‏«%1$s» لا يزال يعمل في الطرفية.</string>
     <string name="ws_terminal_leave_stop">إيقاف والرجوع</string>
     <string name="ws_terminal_leave_keep">متابعة التشغيل</string>
+    <string name="message_menu_subtitle">خيارات الرسالة</string>
+    <string name="message_menu_created_at">أُرسلت %1$s</string>
+    <string name="message_menu_copy">نسخ</string>
+    <string name="message_menu_select_text">تحديد النص</string>
+    <string name="message_menu_edit">تعديل</string>
+    <string name="message_menu_copied">تم نسخ الرسالة</string>
+    <string name="message_select_title">تحديد النص</string>
+    <string name="message_select_close">إغلاق</string>
+    <string name="message_edit_title">تعديل نسخة الرسالة</string>
+    <string name="message_edit_hint">نص الرسالة</string>
+    <string name="message_edit_save">حفظ</string>
+    <string name="message_edit_cancel">إلغاء</string>
+    <string name="message_edited_label">تم التعديل</string>
 </resources>

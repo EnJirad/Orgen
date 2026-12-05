@@ -5043,8 +5043,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val restoredTelemetry = pending.turnTelemetryJson?.let { raw ->
             runCatching { com.orqen.harness.intelligence.TurnTelemetry.fromJson(org.json.JSONObject(raw)) }.getOrNull()
         }
+        // The AI narrative was written before the pipeline ran, so the authoritative post-build
+        // facts (run, commit, APK, verification, repairs) are always merged in afterwards. An old
+        // pre-build summary is never published as the final summary.
+        val postBuild = postBuildSection(runCatching { cloudStore.loadRecord(projectId) }.getOrNull())
         val body = buildString {
             append(pending.summaryText.trim())
+            if (!postBuild.isNullOrBlank()) {
+                append("\n\n")
+                append(postBuild)
+            }
             if (fixedIssues.isNotEmpty()) {
                 append("\n\n")
                 append(str(R.string.cloud_summary_autofix_heading, fixedIssues.size))
@@ -5125,7 +5133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     project,
                     current.chatId,
                     failed = failed,
-                    token = "no-build:${current.messageId}:${failed}",
+                    taskId = current.taskId.ifBlank { current.messageId },
                 )
             }
 
@@ -5210,7 +5218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 project,
                 pending.chatId,
                 failed = false,
-                token = "run:${saved.runId ?: 0}:${pending.messageId}",
+                taskId = pending.taskId.ifBlank { pending.messageId },
             )
         }
     }
@@ -5238,8 +5246,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * [token] identifies the terminal state (build run id / message id) so the live build job and
      * the recovery pass can never both notify for the same turn.
      */
-    private fun notifyCompletionOnce(project: Project, chatId: String, failed: Boolean, token: String) {
-        if (!cloudStore.claimCompletionNotification(project.id, chatId, token)) return
+    /**
+     * Sends the one completion notification a task is allowed to produce.
+     *
+     * The deduplication key is the **Task ID**, not the run id: a task that is repaired, resumed
+     * after a process death or finished by the recovery worker must still notify exactly once, and
+     * every path (live build, reused APK, failure, abandonment) goes through this one gate.
+     */
+    private fun notifyCompletionOnce(project: Project, chatId: String, failed: Boolean, taskId: String) {
+        if (!cloudStore.claimCompletionNotification(project.id, chatId, "task:$taskId")) return
         finishAgentRunForegroundService(
             detail = if (failed) {
                 str(R.string.rt_exec_could_not_finish)
@@ -5284,7 +5299,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val message = record.message ?: str(R.string.cloud_build_failed_title)
                     markPendingCloudBuildFailed(project.id, chatId, message, record.blockedReason)
                     markDeferredTurnFinished(project)
-                    notifyCompletionOnce(project, chatId, failed = true, token = "failed:${record.runId ?: 0}:${pending.messageId}")
+                    notifyCompletionOnce(project, chatId, failed = true, taskId = pending.taskId.ifBlank { pending.messageId })
                 }
                 else -> {
                     // The build was interrupted (process death / app update). Nothing is running
@@ -5312,7 +5327,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             UnrecoverableBuildReason.MAX_ATTEMPTS,
                         )
                         markDeferredTurnFinished(project)
-                        notifyCompletionOnce(project, chatId, failed = true, token = "abandoned:${pending.messageId}")
+                        notifyCompletionOnce(project, chatId, failed = true, taskId = pending.taskId.ifBlank { pending.messageId })
                     }
                 }
             }
@@ -5512,17 +5527,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             append(str(R.string.cloud_chat_result_time, formatCloudTimestamp(withChat.finishedAtMillis ?: System.currentTimeMillis())))
         }
         val baseText = pending?.summaryText?.takeIf(String::isNotBlank) ?: fallbackSummary
-        val finalText = if (withChat.repairAttempts.isNotEmpty()) {
+        // Re-compiled after the build so the published summary states the real outcome, the real
+        // commit/run, the verified APK fingerprint and every repair round — never a pre-build guess.
+        val postBuild = postBuildSection(withChat)
+        val finalText = if (!postBuild.isNullOrBlank()) {
             buildString {
                 append(baseText)
                 append("\n\n")
-                append(str(R.string.cloud_summary_autofix_heading, withChat.repairAttempts.size))
-                withChat.repairAttempts.forEach { fix ->
-                    append("\n- #")
-                    append(fix.attempt)
-                    append(": ")
-                    append(fix.summary.take(180))
-                }
+                append(postBuild)
             }
         } else {
             baseText
@@ -5561,6 +5573,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cloudStore.clearPendingCompletion(project.id, targetChatId)
         return withChat
     }
+
+    /**
+     * Builds the localized labels for the authoritative post-build block.
+     *
+     * Every sentence comes from a string resource in the language picked in Settings, so the
+     * post-build section is never an English fallback and never a hardcoded literal.
+     */
+    private fun postBuildLabels(): com.orqen.harness.cloud.PostBuildLabels =
+        com.orqen.harness.cloud.PostBuildLabels(
+            heading = str(R.string.cloud_summary_postbuild_heading),
+            runLabel = { str(R.string.cloud_chat_result_build, it) },
+            commitLabel = { str(R.string.cloud_chat_result_commit, it) },
+            sizeLabel = { str(R.string.cloud_chat_result_size, formatCloudBytes(it)) },
+            verifiedLabel = { str(R.string.cloud_summary_postbuild_verified, it) },
+            failedLabel = { status -> str(R.string.cloud_summary_postbuild_failed, str(cloudStatusLabel(status))) },
+            repairHeading = { str(R.string.cloud_summary_autofix_heading, it) },
+        )
+
+    /**
+     * Renders the post-build block for a record, in the current UI language.
+     *
+     * Returns null when the record carries nothing the pre-build text could not already say, so
+     * conversational turns are never decorated with an empty "Build" section.
+     */
+    private fun postBuildSection(record: CloudBuildRecord?): String? =
+        com.orqen.harness.cloud.TaskSummaryPolicy.composePostBuildSection(
+            record?.let(com.orqen.harness.cloud.TaskSummaryPolicy::factsFrom),
+            postBuildLabels(),
+        )
 
     /** Resolves an engine message key to text in the language picked in the app. */
     private fun localizedCloudMessage(message: String?, key: CloudMessageKey?, args: List<String>): String? {
@@ -7929,6 +7970,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val TEST_PROVIDER_DEFAULTS_VERSION = 1
         private const val TEST_OPENROUTER_BASE_URL = "https://openrouter.ai/api"
         private const val TEST_OPENROUTER_MODEL = "stealth/ox-alpha"
+    }
+
+    /**
+     * Long-press → "Edit" on a user message: puts that text back into the composer, replacing the
+     * unsent draft, so the user can change it and send it again. Chat history is untouched.
+     */
+    fun editComposerText(text: String) {
+        if (_state.value.activeProject != null && _state.value.activeChatId != null) {
+            updateChatDraft(text)
+        } else {
+            _state.update { it.copy(chatDraft = text) }
+        }
+    }
+
+    /**
+     * Long-press → "Edit" on an assistant message: swaps the displayed text for an edited copy that
+     * keeps the same id and position. It never starts an agent session and never runs a tool — the
+     * transcript is simply persisted with the new text.
+     */
+    fun editAssistantMessageCopy(messageId: String, newText: String) {
+        if (messageId.isBlank()) return
+        val existing = _state.value.messages.firstOrNull { !it.fromUser && it.id == messageId } ?: return
+        if (existing.text == newText) return
+        _state.update { current ->
+            current.copy(
+                messages = current.messages.map { message ->
+                    if (!message.fromUser && message.id == messageId) {
+                        message.copy(
+                            text = newText,
+                            edited = true,
+                            // Keep the answer exactly as the agent wrote it the first time.
+                            originalText = message.originalText ?: message.text,
+                        )
+                    } else {
+                        message
+                    }
+                },
+            )
+        }
+        persistMessages()
     }
 }
 

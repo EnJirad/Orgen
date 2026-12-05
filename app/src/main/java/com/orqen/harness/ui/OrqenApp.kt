@@ -446,6 +446,8 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onClearSkill = { draftSkill = null },
                 onSend = viewModel::sendPrompt,
                 onStop = viewModel::stopTask,
+                onEditMessage = viewModel::editComposerText,
+                onEditAssistantCopy = viewModel::editAssistantMessageCopy,
                 onSteerFollowUp = viewModel::steerQueuedFollowUp,
                 onRemoveFollowUp = viewModel::removeQueuedFollowUp,
                 onApproval = viewModel::answerApproval,
@@ -4632,6 +4634,9 @@ private fun WorkspaceScreen(
     onClearSkill: () -> Unit,
     onSend: (String, String?) -> Unit,
     onStop: () -> Unit,
+    // Chat message long-press menu: edit a sent prompt, or an assistant answer's displayed copy.
+    onEditMessage: (String) -> Unit,
+    onEditAssistantCopy: (String, String) -> Unit,
     onSteerFollowUp: (String) -> Unit,
     onRemoveFollowUp: (String) -> Unit,
     onApproval: (Boolean) -> Unit,
@@ -5092,6 +5097,8 @@ private fun WorkspaceScreen(
                         onTerminalOpened()
                         onTerminalPrepare(command)
                     },
+                    onEditMessage = onEditMessage,
+                    onEditAssistantCopy = onEditAssistantCopy,
                     queuedFollowUps = state.queuedFollowUps,
                     onSteerFollowUp = onSteerFollowUp,
                     onRemoveFollowUp = onRemoveFollowUp,
@@ -6657,6 +6664,10 @@ private fun ChatTab(
     onRemoveAttachment: (String) -> Unit,
     onOpenAttachment: (ChatAttachment) -> Unit,
     onRunInTerminal: (String) -> Unit,
+    // Long-press message menu: "Edit" puts a sent prompt back into the composer, or edits a
+    // display-only copy of an assistant answer.
+    onEditMessage: (String) -> Unit = {},
+    onEditAssistantCopy: (String, String) -> Unit = { _, _ -> },
     onTakePhoto: () -> Unit = {},
     selectedSkill: String? = null,
     skillProjectId: String? = null,
@@ -6697,6 +6708,12 @@ private fun ChatTab(
     // Seeded from the draft stored on disk, and re-seeded whenever the active chat changes so
     // each conversation keeps its own unsent text.
     var prompt by rememberSaveable(draftKey) { mutableStateOf(draft) }
+    // Long-press → "Edit" on a user message: the text comes back to this composer so it can be
+    // changed and resent. The ViewModel keeps the draft so it also survives leaving the chat.
+    val editIntoComposer: (String) -> Unit = { text ->
+        prompt = text
+        onEditMessage(text)
+    }
     // Persist what was typed, coalesced: a write per keystroke would hammer the disk.
     LaunchedEffect(prompt, draftKey) {
         if (prompt == draft) return@LaunchedEffect
@@ -6751,7 +6768,13 @@ private fun ChatTab(
                         }
                     } else {
                         Column(Modifier.fillMaxWidth()) {
-                            MessageBubble(message, onRunInTerminal, onOpenAttachment)
+                            MessageBubble(
+                                message = message,
+                                onRunInTerminal = onRunInTerminal,
+                                onOpenAttachment = onOpenAttachment,
+                                onEditMessage = editIntoComposer,
+                                onEditAssistantCopy = onEditAssistantCopy,
+                            )
                             if (!message.fromUser && message.turnTelemetry != null) {
                                 CompactTurnUsageFooter(
                                     telemetry = message.turnTelemetry,
@@ -6769,6 +6792,8 @@ private fun ChatTab(
                             ChatMessage(id = liveAnswerId, fromUser = false, text = liveAnswer),
                             onRunInTerminal,
                             onOpenAttachment,
+                            onEditMessage = editIntoComposer,
+                            onEditAssistantCopy = onEditAssistantCopy,
                         )
                     }
                 }
@@ -6920,7 +6945,9 @@ private fun ChatTab(
                 val canSend = (prompt.isNotBlank() && prompt != "/") || pendingAttachments.isNotEmpty()
 
                 Surface(
-                    shape = RoundedCornerShape(26.dp),
+                    // Rounded rectangle (not a pill): the composer reads as a text field, while the
+                    // send/stop controls stay circular.
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         width = 1.dp,
@@ -7676,66 +7703,197 @@ private const val REPORT_COLLAPSED_SECTIONS = 3
 private const val REPORT_COLLAPSED_FILES = 3
 private const val REPORT_COLLAPSED_STEPS = 2
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: ChatMessage, onRunInTerminal: (String) -> Unit, onOpenAttachment: (ChatAttachment) -> Unit) {
+private fun MessageBubble(
+    message: ChatMessage,
+    onRunInTerminal: (String) -> Unit,
+    onOpenAttachment: (ChatAttachment) -> Unit,
+    onEditMessage: (String) -> Unit = {},
+    onEditAssistantCopy: (String, String) -> Unit = { _, _ -> },
+) {
     val displayedText = if (!message.fromUser && message.text == "Hi! Tell me what you want to build or change.") {
         stringResource(R.string.chat_welcome)
     } else {
         message.text
     }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val copiedMessage = stringResource(R.string.message_menu_copied)
+    // The message keeps its real creation instant, shown in the device locale.
+    val createdAtLabel = remember(message.id, message.createdAt) {
+        SimpleDateFormat("d MMM yyyy · HH:mm", Locale.getDefault()).format(Date.from(message.createdAt))
+    }
+    var menuOpen by remember(message.id) { mutableStateOf(false) }
+    var showSelectDialog by remember(message.id) { mutableStateOf(false) }
+    var showEditDialog by remember(message.id) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start) {
-        Surface(
-            color = if (message.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth(if (message.fromUser) .82f else .92f),
-        ) {
-            Column(Modifier.padding(top = 12.dp)) {
-                SelectionContainer {
-                    if (message.fromUser) {
-                        Text(
-                            text = message.text,
-                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    } else {
-                        MarkdownText(
-                            markdown = displayedText,
-                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            onRunCode = onRunInTerminal,
-                        )
-                    }
-                }
-                if (!message.fromUser && message.workedMillis > 0L) {
-                    Text(
-                        text = stringResource(R.string.ws_worked_for, formatDuration((message.workedMillis / 1_000L).coerceAtLeast(1L))),
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                    )
-                }
-                if (message.attachments.isNotEmpty()) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        message.attachments.forEach { attachment ->
-                            AttachmentChip(attachment = attachment, onOpen = { onOpenAttachment(attachment) }, onRemove = null)
+        // Wrapping the bubble in a Box anchors the long-press menu to the bubble itself.
+        Box(Modifier.fillMaxWidth(if (message.fromUser) .82f else .92f)) {
+            Surface(
+                color = if (message.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { menuOpen = true },
+                    ),
+            ) {
+                Column(Modifier.padding(top = 12.dp)) {
+                    SelectionContainer {
+                        if (message.fromUser) {
+                            Text(
+                                text = message.text,
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        } else {
+                            MarkdownText(
+                                markdown = displayedText,
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                onRunCode = onRunInTerminal,
+                            )
                         }
                     }
+                    if (!message.fromUser && message.edited) {
+                        Text(
+                            text = stringResource(R.string.message_edited_label),
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 4.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 10.sp,
+                        )
+                    }
+                    if (!message.fromUser && message.workedMillis > 0L) {
+                        Text(
+                            text = stringResource(R.string.ws_worked_for, formatDuration((message.workedMillis / 1_000L).coerceAtLeast(1L))),
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    if (message.attachments.isNotEmpty()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            message.attachments.forEach { attachment ->
+                                AttachmentChip(attachment = attachment, onOpen = { onOpenAttachment(attachment) }, onRemove = null)
+                            }
+                        }
+                    }
+                    message.workReport?.let { report ->
+                        if (!report.isEmpty) {
+                            WorkReportCard(
+                                report = report,
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                 }
-                message.workReport?.let { report ->
-                    if (!report.isEmpty) {
-                        WorkReportCard(
-                            report = report,
-                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                modifier = Modifier.widthIn(max = 280.dp),
+            ) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)) {
+                    Text(
+                        text = stringResource(R.string.message_menu_subtitle),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.message_menu_created_at, createdAtLabel),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.message_menu_copy)) },
+                    onClick = {
+                        menuOpen = false
+                        clipboard.setText(AnnotatedString(message.text))
+                        Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.message_menu_select_text)) },
+                    onClick = {
+                        menuOpen = false
+                        showSelectDialog = true
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.message_menu_edit)) },
+                    onClick = {
+                        menuOpen = false
+                        // A sent prompt goes back to the composer; an assistant answer can only
+                        // have a display-only copy edited, so the real history is never rewritten.
+                        if (message.fromUser) {
+                            onEditMessage(message.text)
+                        } else {
+                            showEditDialog = true
+                        }
+                    },
+                )
+            }
+        }
+    }
+    if (showSelectDialog) {
+        AlertDialog(
+            onDismissRequest = { showSelectDialog = false },
+            title = { Text(stringResource(R.string.message_select_title)) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    SelectionContainer {
+                        Text(
+                            text = message.text,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSelectDialog = false }) { Text(stringResource(R.string.message_select_close)) }
+            },
+        )
+    }
+    if (showEditDialog) {
+        var editedText by remember(message.id) { mutableStateOf(message.text) }
+        AlertDialog(
+            onDismissRequest = { showEditDialog = false },
+            title = { Text(stringResource(R.string.message_edit_title)) },
+            text = {
+                OutlinedTextField(
+                    value = editedText,
+                    onValueChange = { editedText = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                    textStyle = TextStyle(fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+                    label = { Text(stringResource(R.string.message_edit_hint), fontSize = 12.sp) },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onEditAssistantCopy(message.id, editedText)
+                        showEditDialog = false
+                    },
+                ) { Text(stringResource(R.string.message_edit_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditDialog = false }) { Text(stringResource(R.string.message_edit_cancel)) }
+            },
+        )
     }
 }
 

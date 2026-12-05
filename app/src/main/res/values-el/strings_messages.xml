@@ -187,4 +187,17 @@
     <string name="ws_terminal_leave_body">Το «%1$s» εκτελείται ακόμα στο τερματικό.</string>
     <string name="ws_terminal_leave_stop">Διακοπή και επιστροφή</string>
     <string name="ws_terminal_leave_keep">Συνέχιση εκτέλεσης</string>
+    <string name="message_menu_subtitle">Επιλογές μηνύματος</string>
+    <string name="message_menu_created_at">Στάλθηκε %1$s</string>
+    <string name="message_menu_copy">Αντιγραφή</string>
+    <string name="message_menu_select_text">Επιλογή κειμένου</string>
+    <string name="message_menu_edit">Επεξεργασία</string>
+    <string name="message_menu_copied">Το μήνυμα αντιγράφηκε</string>
+    <string name="message_select_title">Επιλογή κειμένου</string>
+    <string name="message_select_close">Κλείσιμο</string>
+    <string name="message_edit_title">Επεξεργασία αντιγράφου μηνύματος</string>
+    <string name="message_edit_hint">Κείμενο μηνύματος</string>
+    <string name="message_edit_save">Αποθήκευση</string>
+    <string name="message_edit_cancel">Άκυρο</string>
+    <string name="message_edited_label">Επεξεργασμένο</string>
 </resources>

@@ -610,6 +610,11 @@
     <string name="cloud_apk_status_not_installed">Not installed on this device</string>
     <string name="cloud_apk_installed_version_label">Installed on device</string>
     <string name="cloud_apk_latest_built_label">Latest built APK</string>
+    <string name="cloud_apk_latest_version_in_use">You are using the latest version.</string>
+    <string name="cloud_apk_latest_version_hint">The APK installed on this device matches the newest build. Nothing to update.</string>
+    <string name="cloud_lifecycle_thinking">AI is thinking…</string>
+    <string name="cloud_lifecycle_coding">AI is writing code…</string>
+    <string name="cloud_lifecycle_summarizing">Writing the final summary…</string>
     <string name="cloud_apk_not_installed_value">Not installed</string>
     <string name="browser_ai_active">AI is browsing and testing…</string>
     <string name="browser_watch_ai">Watch AI Browser</string>

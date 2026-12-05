@@ -154,4 +154,7 @@
     <string name="settings_provider_key">सक्रिय API कुंजी</string>
     <string name="settings_provider_none">कॉन्फ़िगर नहीं</string>
     <string name="settings_provider_manage_hint">प्रोवाइडर, मॉडल और कुंजी प्रबंधन एजेंट वर्कस्पेस से उपलब्ध हैं।</string>
+    <string name="cloud_summary_postbuild_heading">बिल्ड और सत्यापन (अंतिम)</string>
+    <string name="cloud_summary_postbuild_verified">APK डाउनलोड और सत्यापित · SHA-256 %1$s</string>
+    <string name="cloud_summary_postbuild_failed">बिल्ड पूरा नहीं हुआ: %1$s</string>
 </resources>

@@ -487,4 +487,9 @@
     <string name="diagnostics_inactive_stopped">Οι ανενεργές διεργασίες διακόπηκαν</string>
     <string name="diagnostics_cache_busy">Περιμένετε να ολοκληρωθούν οι ενεργές εργασίες πριν από την εκκαθάριση της εξόδου</string>
     <string name="diagnostics_cache_cleared">Η προσωρινή έξοδος περιβάλλοντος εκκαθαρίστηκε</string>
+    <string name="cloud_apk_latest_version_in_use">Χρησιμοποιείτε την πιο πρόσφατη έκδοση.</string>
+    <string name="cloud_apk_latest_version_hint">Το APK που είναι εγκατεστημένο σε αυτή τη συσκευή ταιριάζει με την πιο πρόσφατη έκδοση. Δεν υπάρχει ενημέρωση.</string>
+    <string name="cloud_lifecycle_thinking">Η AI σκέφτεται…</string>
+    <string name="cloud_lifecycle_coding">Η AI γράφει κώδικα…</string>
+    <string name="cloud_lifecycle_summarizing">Σύνταξη της τελικής σύνοψης…</string>
 </resources>

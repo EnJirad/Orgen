@@ -154,4 +154,7 @@
     <string name="settings_provider_key">Активный API-ключ</string>
     <string name="settings_provider_none">Не настроено</string>
     <string name="settings_provider_manage_hint">Управление провайдером, моделью и ключом доступно в рабочем пространстве агента.</string>
+    <string name="cloud_summary_postbuild_heading">Сборка и проверка (итог)</string>
+    <string name="cloud_summary_postbuild_verified">APK загружен и проверен · SHA-256 %1$s</string>
+    <string name="cloud_summary_postbuild_failed">Сборка не завершена: %1$s</string>
 </resources>

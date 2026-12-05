@@ -389,6 +389,13 @@ data class ChatMessage(
     val turnTelemetry: TurnTelemetry? = null,
     /** Verified Cloud Build APK result bound directly to this summary message. */
     val cloudBuildResult: CloudBuildRecord? = null,
+    /**
+     * True when the user replaced the *displayed copy* of this message from the long-press menu.
+     * The agent transcript is never rewritten: [originalText] keeps what was really received.
+     */
+    val edited: Boolean = false,
+    /** The text this message had before it was edited, so nothing is silently lost. */
+    val originalText: String? = null,
 )
 
 data class ChatAttachment(

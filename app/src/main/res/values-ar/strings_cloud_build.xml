@@ -154,4 +154,7 @@
     <string name="settings_provider_key">مفتاح API النشط</string>
     <string name="settings_provider_none">غير مُهيّأ</string>
     <string name="settings_provider_manage_hint">تتوفر إدارة المزود والنموذج والمفتاح من مساحة عمل الوكيل.</string>
+    <string name="cloud_summary_postbuild_heading">البناء والتحقق (نهائي)</string>
+    <string name="cloud_summary_postbuild_verified">تم تنزيل APK والتحقق منه · SHA-256 %1$s</string>
+    <string name="cloud_summary_postbuild_failed">لم يكتمل البناء: %1$s</string>
 </resources>

@@ -1,10 +1,14 @@
 package com.orqen.harness.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -30,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
@@ -56,6 +61,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,19 +81,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.orqen.harness.R
+import com.orqen.harness.cloud.ApkIconAppearance
+import com.orqen.harness.cloud.ApkIconColor
+import com.orqen.harness.cloud.ApkIconMotion
+import com.orqen.harness.cloud.ApkIdentity
 import com.orqen.harness.cloud.CloudBuildRecord
 import com.orqen.harness.cloud.CloudBuildStatus
+import com.orqen.harness.cloud.LocalBuildPhase
 import com.orqen.harness.cloud.ProjectRepository
+import com.orqen.harness.cloud.TaskLifecycle
+import com.orqen.harness.cloud.TaskLifecycleSignals
+import com.orqen.harness.cloud.TaskLifecycleSnapshot
+import com.orqen.harness.cloud.TaskLifecycleState
+import com.orqen.harness.cloud.TopBarApkPopupContent
+import com.orqen.harness.cloud.apkIdentityMatches
+import com.orqen.harness.cloud.resolveTopBarApkPopupContent
 import com.orqen.harness.runtime.AndroidAppInstaller
 import com.orqen.harness.runtime.AndroidBuildPhase
 import com.orqen.harness.ui.theme.OrqenEmerald
 import androidx.compose.ui.res.stringResource
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private fun cloudStatusLabel(status: CloudBuildStatus): Int = when (status) {
+internal fun cloudStatusLabel(status: CloudBuildStatus): Int = when (status) {
     CloudBuildStatus.IDLE -> R.string.cloud_status_idle
     CloudBuildStatus.PREPARING_REPOSITORY -> R.string.cloud_status_preparing_repository
     CloudBuildStatus.PUSHING_CHANGES -> R.string.cloud_status_pushing_changes
@@ -100,6 +119,19 @@ private fun cloudStatusLabel(status: CloudBuildStatus): Int = when (status) {
     CloudBuildStatus.ANALYZING_ERROR -> R.string.cloud_status_analyzing_error
     CloudBuildStatus.AI_FIXING -> R.string.cloud_status_ai_fixing
     CloudBuildStatus.BLOCKED -> R.string.cloud_status_blocked
+}
+
+/**
+ * Status line for the popup header, derived from the central lifecycle so the header never says
+ * "idle" while the agent is writing code or the summary is still being produced.
+ */
+private fun lifecycleStatusLabelRes(state: TaskLifecycleState, cloudStatus: CloudBuildStatus): Int = when (state) {
+    TaskLifecycleState.THINKING -> R.string.cloud_lifecycle_thinking
+    TaskLifecycleState.CODING -> R.string.cloud_lifecycle_coding
+    TaskLifecycleState.SUMMARIZING -> R.string.cloud_lifecycle_summarizing
+    TaskLifecycleState.IDLE -> R.string.cloud_status_idle
+    TaskLifecycleState.COMPLETED -> R.string.cloud_status_succeeded
+    else -> cloudStatusLabel(cloudStatus)
 }
 
 /**
@@ -736,7 +768,19 @@ data class ApkVersionSnapshot(
     val installedAtMillis: Long? = null,
     val exactFingerprintMatch: Boolean = false,
     val syncStatus: ApkInstallSyncStatus = ApkInstallSyncStatus.UNKNOWN,
-)
+    /** Identity of the APK Orqen built, from the artifact itself. */
+    val builtIdentity: ApkIdentity? = null,
+    /** Identity of the copy installed on this device. */
+    val installedIdentity: ApkIdentity? = null,
+    /**
+     * True only when package name, version code, version name, signing certificate AND APK
+     * fingerprint agree. Timestamps are never used to decide this.
+     */
+    val identityMatchesInstalled: Boolean = false,
+) {
+    /** True when the device already runs exactly the APK this record produced. */
+    val upToDate: Boolean get() = installedOnDevice && identityMatchesInstalled
+}
 
 /**
  * Pure, unit-testable comparison between the latest built APK and the version
@@ -774,13 +818,31 @@ fun resolveApkInstallSyncStatus(
     return ApkInstallSyncStatus.UPDATE_AVAILABLE
 }
 
+/**
+ * Signature certificate SHA-256 of a package / archived APK.
+ *
+ * The signing certificate is part of the APK's identity: an APK signed by a different key can
+ * never be an "update" of the installed app even when package name, version code and version
+ * name all agree, so it must be part of the same-version decision.
+ */
+private fun signatureSha256Of(info: android.content.pm.PackageInfo?): String? = runCatching {
+    if (info == null) return null
+    val signers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        info.signingInfo?.apkContentsSigners
+    } else {
+        @Suppress("DEPRECATION")
+        info.signatures
+    }
+    signers?.firstOrNull()?.toByteArray()?.let { sha256OfBytes(it) }
+}.getOrNull()
+
 private fun inspectApkVersionSnapshot(context: Context, record: CloudBuildRecord?): ApkVersionSnapshot? {
     val apkPath = record?.apkPath?.takeIf { it.isNotBlank() } ?: return null
     val apkFile = File(apkPath).takeIf { it.isFile && it.length() > 0L } ?: return null
     return runCatching {
         val pm = context.packageManager
-        @Suppress("DEPRECATION")
-        val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        val archiveFlags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, archiveFlags)
         val packageName = archive?.packageName ?: AndroidAppInstaller.packageName(context, apkFile)
         val builtVersionName = archive?.versionName
         val builtVersionCode = archive?.let {
@@ -789,10 +851,7 @@ private fun inspectApkVersionSnapshot(context: Context, record: CloudBuildRecord
         val builtAtMillis = record.finishedAtMillis ?: apkFile.lastModified().takeIf { it > 0L }
 
         val installedPkg = packageName?.let { pkg ->
-            runCatching {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(pkg, 0)
-            }.getOrNull()
+            runCatching { pm.getPackageInfo(pkg, archiveFlags) }.getOrNull()
         }
         val installedOnDevice = installedPkg != null
         val installedVersionName = installedPkg?.versionName
@@ -802,10 +861,34 @@ private fun inspectApkVersionSnapshot(context: Context, record: CloudBuildRecord
         val installedAtMillis = installedPkg?.lastUpdateTime?.takeIf { it > 0L }
         val exactMatch = installedOnDevice && runCatching { AndroidAppInstaller.installedMatches(context, apkFile) }.getOrDefault(false)
 
+        // Identity of what Orqen built ...
+        val builtIdentity = ApkIdentity(
+            packageName = packageName,
+            versionCode = builtVersionCode,
+            versionName = builtVersionName,
+            certificateSha256 = signatureSha256Of(archive),
+            fingerprintSha256 = record.apkSha256?.takeIf(String::isNotBlank) ?: sha256OfFile(apkFile),
+        )
+        // ... against the identity of what is actually installed on the device.
+        val installedIdentity = installedPkg?.let { info ->
+            val source = info.applicationInfo?.sourceDir?.takeIf(String::isNotBlank)?.let(::File)
+            ApkIdentity(
+                packageName = info.packageName,
+                versionCode = installedVersionCode,
+                versionName = installedVersionName,
+                certificateSha256 = signatureSha256Of(info),
+                fingerprintSha256 = sha256OfFile(source),
+            )
+        }
+        val identityMatches = installedOnDevice &&
+            (apkIdentityMatches(installedIdentity, builtIdentity) ||
+                // Fallback: the fingerprint Orqen recorded when it installed this exact APK.
+                exactMatch)
+
         val syncStatus = resolveApkInstallSyncStatus(
             builtApkExists = true,
             installedOnDevice = installedOnDevice,
-            exactFingerprintMatch = exactMatch,
+            exactFingerprintMatch = identityMatches,
             builtVersionCode = builtVersionCode,
             installedVersionCode = installedVersionCode,
             builtVersionName = builtVersionName,
@@ -824,8 +907,11 @@ private fun inspectApkVersionSnapshot(context: Context, record: CloudBuildRecord
             installedVersionName = installedVersionName,
             installedVersionCode = installedVersionCode,
             installedAtMillis = installedAtMillis,
-            exactFingerprintMatch = exactMatch,
+            exactFingerprintMatch = identityMatches,
             syncStatus = syncStatus,
+            builtIdentity = builtIdentity,
+            installedIdentity = installedIdentity,
+            identityMatchesInstalled = identityMatches,
         )
     }.getOrNull()
 }
@@ -858,52 +944,200 @@ fun formatNumericVersionLabel(versionName: String?, versionCode: Long?): String 
     return versionCode?.toString() ?: "—"
 }
 
-/** Visual state for the Top App Bar Android APK Build icon. */
-enum class TopBarApkIconVisualState {
-    IDLE,
-    BUILDING,
-    SUCCEEDED,
-    FAILED,
-}
-
 internal val OrqenBuildOrange = Color(0xFFF97316)
 internal val OrqenBuildRed = Color(0xFFEF4444)
 
+/** Maps the device build phase onto the Android-free lifecycle mirror. */
+private fun AndroidBuildPhase.toLifecyclePhase(): LocalBuildPhase = when (this) {
+    AndroidBuildPhase.IDLE -> LocalBuildPhase.IDLE
+    AndroidBuildPhase.PREPARING -> LocalBuildPhase.PREPARING
+    AndroidBuildPhase.BUILDING -> LocalBuildPhase.BUILDING
+    AndroidBuildPhase.CANCELLING -> LocalBuildPhase.CANCELLING
+    AndroidBuildPhase.SUCCEEDED -> LocalBuildPhase.SUCCEEDED
+    AndroidBuildPhase.FAILED -> LocalBuildPhase.FAILED
+    AndroidBuildPhase.CANCELLED -> LocalBuildPhase.CANCELLED
+}
+
 /**
- * Pure state resolver for the Top App Bar Android icon:
- * - [TopBarApkIconVisualState.BUILDING] (Orange + spinning ring) whenever a cloud or local build is active
- * - [TopBarApkIconVisualState.SUCCEEDED] (Green) when the latest build succeeded
- * - [TopBarApkIconVisualState.FAILED] (Red) when the latest build failed, blocked, or was cancelled
- * - [TopBarApkIconVisualState.IDLE] (Neutral) before any build has run
+ * Reduces the whole [AppUiState] into the central [TaskLifecycleSnapshot].
+ *
+ * This is the ONLY place the Top App Bar icon, the popup header and the chat cards should ask
+ * "what is happening": it funnels the agent state, the held summary and the cloud/local build
+ * state through [TaskLifecycle], so a turn whose build is still running can never be rendered
+ * as a finished task.
  */
-fun resolveTopBarApkIconState(
-    cloudBuildRunning: Boolean,
-    cloudStatus: CloudBuildStatus,
-    latestApkVerified: Boolean,
-    androidBuildPhase: AndroidBuildPhase = AndroidBuildPhase.IDLE,
-): TopBarApkIconVisualState {
-    val localBuilding = androidBuildPhase == AndroidBuildPhase.PREPARING ||
-        androidBuildPhase == AndroidBuildPhase.BUILDING ||
-        androidBuildPhase == AndroidBuildPhase.CANCELLING
-    if (cloudBuildRunning || cloudStatus.isActive || localBuilding) {
-        return TopBarApkIconVisualState.BUILDING
+fun resolveTopBarTaskLifecycle(
+    state: AppUiState,
+    record: CloudBuildRecord?,
+    installedMatchesLatest: Boolean? = null,
+): TaskLifecycleSnapshot {
+    val activeProjectId = state.activeProject?.id
+    val pending = state.pendingCloudCompletion?.takeIf { it.projectId == activeProjectId }
+    val status = when {
+        state.cloudBuildRunning -> state.cloudBuildStatus
+        record != null -> record.status
+        else -> CloudBuildStatus.IDLE
     }
-    if (latestApkVerified || cloudStatus == CloudBuildStatus.SUCCEEDED || androidBuildPhase == AndroidBuildPhase.SUCCEEDED) {
-        return TopBarApkIconVisualState.SUCCEEDED
+    val apkPath = record?.apkPath
+    val apkOnDisk = !apkPath.isNullOrBlank() && runCatching {
+        File(apkPath).let { it.isFile && it.length() > 0L }
+    }.getOrDefault(false)
+    val apkVerified = apkOnDisk && (record?.status == CloudBuildStatus.SUCCEEDED)
+    val signals = TaskLifecycleSignals(
+        agentRunning = state.isRunning,
+        agentThinking = state.liveThinking,
+        agentWroteCode = state.liveProcess.isNotEmpty() || state.liveAnswer.isNotEmpty() || state.changes.isNotEmpty(),
+        pushing = status == CloudBuildStatus.PUSHING_CHANGES || status == CloudBuildStatus.PREPARING_REPOSITORY ||
+            state.cloudPushRunning,
+        cloudBuildRunning = state.cloudBuildRunning,
+        cloudStatus = status,
+        localBuildPhase = state.androidBuildPhase.toLifecyclePhase(),
+        apkDownloadInProgress = status == CloudBuildStatus.DOWNLOADING_APK,
+        apkDownloaded = apkVerified,
+        apkVerified = apkVerified,
+        pendingSummary = pending != null && !pending.published,
+        // No held summary means the final summary has already been written and persisted (the
+        // pending record is cleared exactly when the summary is published).
+        summaryPersisted = pending == null,
+        unrecoverable = status == CloudBuildStatus.FAILED || status == CloudBuildStatus.BLOCKED,
+    )
+    return TaskLifecycle.resolve(signals)
+}
+
+/** SHA-256 of a file, lower-case hex, or null when it cannot be read. */
+internal fun sha256OfFile(file: File?): String? {
+    if (file == null || !file.isFile) return null
+    return runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }.getOrNull()
+}
+
+/** SHA-256 of the signing certificate bytes, lower-case hex. */
+internal fun sha256OfBytes(bytes: ByteArray?): String? {
+    if (bytes == null || bytes.isEmpty()) return null
+    return runCatching {
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }.getOrNull()
+}
+
+/** Shared breathing/working pulse used by the Top Bar icon. */
+@Composable
+private fun infiniteIconScale(label: String, durationMillis: Int, from: Float, to: Float): Float {
+    val transition = rememberInfiniteTransition(label = "apk_icon_$label")
+    val value by transition.animateFloat(
+        initialValue = from,
+        targetValue = to,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = durationMillis, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "apk_icon_${label}_scale",
+    )
+    return value
+}
+
+@Composable
+private fun rememberApkIconScale(motion: ApkIconMotion): Float = when (motion) {
+    ApkIconMotion.BREATHING_WITH_DOTS -> infiniteIconScale("breath", 1500, 0.90f, 1.05f)
+    ApkIconMotion.WORKING -> infiniteIconScale("work", 700, 0.94f, 1.07f)
+    ApkIconMotion.TRANSFER -> infiniteIconScale("transfer", 950, 0.96f, 1.04f)
+    else -> 1f
+}
+
+/** One-shot pop when a task reaches COMPLETED. */
+@Composable
+private fun rememberCompletePop(motion: ApkIconMotion): Float {
+    if (motion != ApkIconMotion.COMPLETE) return 1f
+    val scale = remember { Animatable(0.72f) }
+    LaunchedEffect(Unit) {
+        scale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+        )
     }
-    val localFailed = androidBuildPhase == AndroidBuildPhase.FAILED || androidBuildPhase == AndroidBuildPhase.CANCELLED
-    if (cloudStatus == CloudBuildStatus.FAILED || cloudStatus == CloudBuildStatus.BLOCKED || localFailed) {
-        return TopBarApkIconVisualState.FAILED
+    return scale.value
+}
+
+/** Three travelling dots: the agent is thinking. */
+@Composable
+private fun ThinkingDots(color: Color, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "apk_thinking_dots")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "apk_thinking_dots_phase",
+    )
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { index ->
+            val distance = ((phase - index + 3f) % 3f)
+            val alpha = (1f - distance / 3f).coerceIn(0.22f, 1f)
+            Box(
+                modifier = Modifier
+                    .size(2.5.dp)
+                    .background(color.copy(alpha = alpha), CircleShape),
+            )
+        }
     }
-    return TopBarApkIconVisualState.IDLE
+}
+
+/** Small dot orbiting the Android icon: the agent is working on code. */
+@Composable
+private fun OrbitingDot(color: Color, modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "apk_orbiting_dot")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "apk_orbiting_dot_angle",
+    )
+    Box(
+        modifier = modifier.graphicsLayer { rotationZ = angle },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(3.5.dp)
+                .background(color, CircleShape),
+        )
+    }
 }
 
 /**
  * Permanent Top App Bar Android APK Build Manager button + anchored popup.
  *
- * - Always displays the real Android robot vector icon on the top-right of the Top App Bar.
- * - Turns ORANGE with a spinning ring + gentle pulse animation while building / analyzing / auto-fixing.
- * - Turns GREEN when build succeeds, RED when build fails/blocked, neutral when idle.
+ * The icon is now a pure function of the central [TaskLifecycleState] produced by
+ * [resolveTopBarTaskLifecycle], so the header can never disagree with the chat/build pipeline:
+ *
+ *  - IDLE / up-to-date          neutral, static, popup opens
+ *  - THINKING                   neutral, breathing + travelling dots, tap does NOT open popup
+ *  - CODING / PUSHING           orange, working pulse + orbiting dot
+ *  - WAITING_FOR_BUILD / BUILDING / REPAIRING   orange + rotating ring
+ *  - DOWNLOADING / VERIFYING / SUMMARIZING      orange + transfer pulse with the real status
+ *  - COMPLETED                  green + check badge
+ *  - FAILED                     red (only for states that cannot continue)
  */
 @Composable
 fun TopBarApkBuildManager(
@@ -941,80 +1175,110 @@ fun TopBarApkBuildManager(
         !record.apkPath.isNullOrBlank() &&
         java.io.File(record.apkPath).let { it.isFile && it.length() > 0L }
 
-    val iconVisualState = resolveTopBarApkIconState(
-        cloudBuildRunning = state.cloudBuildRunning,
-        cloudStatus = activeStatus,
-        latestApkVerified = latestApkVerified,
-        androidBuildPhase = state.androidBuildPhase,
-    )
-    val isActive = iconVisualState == TopBarApkIconVisualState.BUILDING
-    val apkReady = !isActive && latestApkVerified
-    val isSucceeded = iconVisualState == TopBarApkIconVisualState.SUCCEEDED
-    val isBlockedOrFailed = iconVisualState == TopBarApkIconVisualState.FAILED
+    // Central lifecycle — the single source of truth for the icon and the popup.
+    val lifecycle = resolveTopBarTaskLifecycle(state, record)
+    val appearance = ApkIconAppearance.resolve(lifecycle.state)
+
+    val isActive = lifecycle.state.isActive
+    val apkReady = latestApkVerified && !isActive
+    val isBlockedOrFailed = lifecycle.state == TaskLifecycleState.FAILED
 
     val projectName = state.activeProject?.name
         ?: record?.repositoryFullName?.substringAfter('/')
         ?: ""
 
-    val iconTint = when (iconVisualState) {
-        TopBarApkIconVisualState.BUILDING -> OrqenBuildOrange
-        TopBarApkIconVisualState.SUCCEEDED -> OrqenEmerald
-        TopBarApkIconVisualState.FAILED -> OrqenBuildRed
-        TopBarApkIconVisualState.IDLE -> MaterialTheme.colorScheme.onSurface
+    val iconTint = when (appearance.color) {
+        ApkIconColor.ORANGE -> OrqenBuildOrange
+        ApkIconColor.GREEN -> OrqenEmerald
+        ApkIconColor.RED -> OrqenBuildRed
+        ApkIconColor.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val badgeColor = when (iconVisualState) {
-        TopBarApkIconVisualState.BUILDING -> OrqenBuildOrange
-        TopBarApkIconVisualState.SUCCEEDED -> OrqenEmerald
-        TopBarApkIconVisualState.FAILED -> OrqenBuildRed
-        TopBarApkIconVisualState.IDLE -> Color.Transparent
+    val badgeColor = when (appearance.color) {
+        ApkIconColor.ORANGE -> OrqenBuildOrange
+        ApkIconColor.GREEN -> OrqenEmerald
+        ApkIconColor.RED -> OrqenBuildRed
+        ApkIconColor.NEUTRAL -> Color.Transparent
     }
 
-    val pulseScale = if (isActive) {
-        val transition = rememberInfiniteTransition(label = "apk_build_pulse")
-        val animatedScale by transition.animateFloat(
-            initialValue = 0.94f,
-            targetValue = 1.08f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 750, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "apk_build_pulse_scale",
-        )
-        animatedScale
-    } else {
-        1f
+    // While the agent is thinking the popup must not open; close it if it already was.
+    LaunchedEffect(appearance.popupEnabled) {
+        if (!appearance.popupEnabled) expanded = false
     }
+
+    val pulseScale = rememberApkIconScale(appearance.motion)
+    val completePop = rememberCompletePop(appearance.motion)
 
     Box {
-        IconButton(onClick = {
-            expanded = !expanded
-            if (expanded) onSyncLatest()
-        }) {
+        IconButton(
+            enabled = appearance.clickable,
+            onClick = {
+                if (!appearance.popupEnabled) return@IconButton
+                expanded = !expanded
+                if (expanded) onSyncLatest()
+            },
+        ) {
             Box(
                 modifier = Modifier.size(34.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                // Orange spinning ring AROUND the Android icon while Building / Analyzing / Auto-Fixing
-                if (isActive) {
+                // Rotating ring AROUND the Android icon: a build / repair is running.
+                if (appearance.spinningRing) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(32.dp),
                         strokeWidth = 2.4.dp,
-                        color = OrqenBuildOrange,
-                        trackColor = OrqenBuildOrange.copy(alpha = 0.22f),
+                        color = iconTint,
+                        trackColor = iconTint.copy(alpha = 0.22f),
                     )
+                } else if (appearance.motion == ApkIconMotion.TRANSFER) {
+                    // Artifact transfer / summary: a thin ring so the real status stays visible.
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(31.dp),
+                        strokeWidth = 1.6.dp,
+                        color = iconTint.copy(alpha = 0.55f),
+                        trackColor = Color.Transparent,
+                    )
+                }
+                if (appearance.motion == ApkIconMotion.WORKING) {
+                    OrbitingDot(color = iconTint, modifier = Modifier.size(28.dp))
                 }
                 Icon(
                     imageVector = Icons.Default.Android,
                     contentDescription = stringResource(R.string.cloud_build_manager_title),
                     tint = iconTint,
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(if (appearance.thinkingDots) 16.dp else 20.dp)
                         .graphicsLayer {
-                            scaleX = pulseScale
-                            scaleY = pulseScale
+                            val scale = pulseScale * completePop
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = if (appearance.motion == ApkIconMotion.TRANSFER) 0.92f else 1f
                         },
                 )
-                if (!isActive && badgeColor != Color.Transparent) {
+                if (appearance.thinkingDots) {
+                    ThinkingDots(
+                        color = iconTint,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 5.dp),
+                    )
+                }
+                if (appearance.checkBadge) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(11.dp)
+                            .background(iconTint, CircleShape)
+                            .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(7.dp),
+                        )
+                    }
+                } else if (!isActive && badgeColor != Color.Transparent && !appearance.thinkingDots) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -1025,9 +1289,22 @@ fun TopBarApkBuildManager(
             }
         }
 
+
         val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
         val popupContainerColor = if (isDarkTheme) Color(0xFF1F2726) else Color(0xFFFFFFFF)
         val popupBorderColor = if (isDarkTheme) Color(0xFF42524E) else Color(0xFFBDC7C1)
+
+        // Identity comparison (package / version code / version name / signing certificate /
+        // APK fingerprint) is expensive, so it only runs while the popup is open.
+        val versionSnapshot = remember(record?.apkPath, record?.updatedAtMillis, record?.headSha, expanded) {
+            if (expanded && record != null && latestApkVerified) inspectApkVersionSnapshot(context, record) else null
+        }
+        val popupContent = resolveTopBarApkPopupContent(
+            state = lifecycle.state,
+            hasRecord = record != null,
+            hasApk = latestApkVerified,
+            identityMatches = versionSnapshot?.identityMatchesInstalled == true,
+        )
 
         DropdownMenu(
             expanded = expanded,
@@ -1051,12 +1328,7 @@ fun TopBarApkBuildManager(
                     Icon(
                         imageVector = Icons.Default.Android,
                         contentDescription = null,
-                        tint = when {
-                            isActive -> OrqenBuildOrange
-                            isSucceeded -> OrqenEmerald
-                            isBlockedOrFailed -> OrqenBuildRed
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
+                        tint = iconTint,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
@@ -1067,13 +1339,13 @@ fun TopBarApkBuildManager(
                             fontSize = 14.sp,
                         )
                         Text(
-                            text = stringResource(cloudStatusLabel(activeStatus)),
+                            text = stringResource(lifecycleStatusLabelRes(lifecycle.state, activeStatus)),
                             fontSize = 11.sp,
-                            color = when {
-                                isActive -> OrqenBuildOrange
-                                isSucceeded -> OrqenEmerald
-                                isBlockedOrFailed -> OrqenBuildRed
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            color = when (appearance.color) {
+                                ApkIconColor.ORANGE -> OrqenBuildOrange
+                                ApkIconColor.GREEN -> OrqenEmerald
+                                ApkIconColor.RED -> OrqenBuildRed
+                                ApkIconColor.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -1094,7 +1366,43 @@ fun TopBarApkBuildManager(
                     )
                 }
 
-                if (record == null) {
+                if (popupContent == TopBarApkPopupContent.APK_UP_TO_DATE) {
+                    // The device already runs exactly the newest verified APK: every stale build
+                    // detail, progress bar and install button is removed and only this remains.
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = OrqenEmerald.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, OrqenEmerald.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = OrqenEmerald,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = stringResource(R.string.cloud_apk_latest_version_in_use),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OrqenEmerald,
+                                )
+                                Text(
+                                    text = stringResource(R.string.cloud_apk_latest_version_hint),
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else if (record == null) {
                     Text(
                         text = stringResource(R.string.cloud_build_manager_empty),
                         fontSize = 12.sp,
@@ -1155,10 +1463,8 @@ fun TopBarApkBuildManager(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
 
-                        // Clear Installed Version vs Latest Built APK comparison card
-                        val versionSnapshot = remember(record.apkPath, record.updatedAtMillis, record.headSha, expanded) {
-                            if (expanded && recordReady) inspectApkVersionSnapshot(context, record) else null
-                        }
+                        // Clear Installed Version vs Latest Built APK comparison card.
+                        // The snapshot is computed once per popup opening, above the DropdownMenu.
                         if (versionSnapshot != null) {
                             val (syncLabelRes, syncColor) = when (versionSnapshot.syncStatus) {
                                 ApkInstallSyncStatus.UP_TO_DATE ->
@@ -1301,8 +1607,11 @@ fun TopBarApkBuildManager(
                     }
                 }
 
-                // Bottom control row for active project (Build / Cancel)
-                if (onBuildNow != null || (isActive && onCancelBuild != null)) {
+                // Bottom control row for active project (Build / Cancel).
+                // Hidden when the installed APK already IS the newest build: nothing to do.
+                if (popupContent != TopBarApkPopupContent.APK_UP_TO_DATE &&
+                    (onBuildNow != null || (isActive && onCancelBuild != null))
+                ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),

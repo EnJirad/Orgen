@@ -154,4 +154,7 @@
     <string name="settings_provider_key">Ενεργό κλειδί API</string>
     <string name="settings_provider_none">Μη ρυθμισμένο</string>
     <string name="settings_provider_manage_hint">Η διαχείριση παρόχου, μοντέλου και κλειδιών είναι διαθέσιμη από τον χώρο εργασίας του πράκτορα.</string>
+    <string name="cloud_summary_postbuild_heading">Δημιουργία και επαλήθευση (τελικό)</string>
+    <string name="cloud_summary_postbuild_verified">Το APK λήφθηκε και επαληθεύτηκε · SHA-256 %1$s</string>
+    <string name="cloud_summary_postbuild_failed">Η δημιουργία δεν ολοκληρώθηκε: %1$s</string>
 </resources>

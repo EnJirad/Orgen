@@ -156,4 +156,7 @@
     <string name="settings_provider_key">Active API key</string>
     <string name="settings_provider_none">Not configured</string>
     <string name="settings_provider_manage_hint">Provider, model and key management are available from the agent workspace.</string>
+    <string name="cloud_summary_postbuild_heading">Build &amp; verification (final)</string>
+    <string name="cloud_summary_postbuild_verified">APK downloaded and verified · SHA-256 %1$s</string>
+    <string name="cloud_summary_postbuild_failed">Build did not complete: %1$s</string>
 </resources>

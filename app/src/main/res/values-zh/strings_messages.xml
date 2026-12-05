@@ -183,4 +183,17 @@
     <string name="ws_terminal_leave_body">“%1$s”仍在终端中运行。</string>
     <string name="ws_terminal_leave_stop">停止并返回</string>
     <string name="ws_terminal_leave_keep">继续运行</string>
+    <string name="message_menu_subtitle">消息选项</string>
+    <string name="message_menu_created_at">发送于 %1$s</string>
+    <string name="message_menu_copy">复制</string>
+    <string name="message_menu_select_text">选择文本</string>
+    <string name="message_menu_edit">编辑</string>
+    <string name="message_menu_copied">消息已复制</string>
+    <string name="message_select_title">选择文本</string>
+    <string name="message_select_close">关闭</string>
+    <string name="message_edit_title">编辑消息副本</string>
+    <string name="message_edit_hint">消息文本</string>
+    <string name="message_edit_save">保存</string>
+    <string name="message_edit_cancel">取消</string>
+    <string name="message_edited_label">已编辑</string>
 </resources>
