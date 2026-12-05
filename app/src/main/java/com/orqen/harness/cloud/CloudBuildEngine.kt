@@ -665,7 +665,6 @@ class CloudBuildEngine(
             return null
         }
 
-        store.markDispatched(projectId, sha)
         onProgress(
             CloudBuildProgress(
                 projectId = projectId,
@@ -676,6 +675,13 @@ class CloudBuildEngine(
         )
         val dispatched = runCatching {
             api.dispatchWorkflow(token, repository.fullName, workflowId, branch)
+        }
+        if (dispatched.isSuccess) {
+            // Persist the idempotency marker only after GitHub accepted the dispatch. Marking it
+            // before meant a transient rejection (network drop, 5xx, revoked token) left the commit
+            // permanently marked as "already dispatched", so every retry polled for a run that was
+            // never started and eventually timed out instead of trying again.
+            store.markDispatched(projectId, sha)
         }
         val run = awaitRun(
             token = token,

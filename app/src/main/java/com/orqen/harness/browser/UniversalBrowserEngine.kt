@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -143,25 +144,36 @@ class UniversalBrowserEngine private constructor(
         return target
     }
 
-    suspend fun closeTab(projectId: String, tabId: String): Boolean = withContext(Dispatchers.Main) {
-        val removed = _tabs.value.any { it.projectId == projectId && it.tabId == tabId }
-        if (!removed) return@withContext false
-        webViews.remove(tabId)?.apply {
-            (parent as? ViewGroup)?.removeView(this)
-            stopLoading()
-            destroy()
-        }
-        _tabs.update { list -> list.filterNot { it.tabId == tabId } }
-        if (activeTabByProject[projectId] == tabId) {
-            val next = _tabs.value.firstOrNull { it.projectId == projectId }
-            if (next != null) {
-                activeTabByProject[projectId] = next.tabId
-            } else {
-                activeTabByProject.remove(projectId)
+    /**
+     * Closes a tab under the same lock every navigation uses.
+     *
+     * Without the lock a navigation that had already resolved the tab could recreate a brand-new
+     * WebView for an id that no longer exists (an orphan view that never gets destroyed), and the
+     * pending navigation waited out its full timeout because nothing completed its waiter.
+     */
+    suspend fun closeTab(projectId: String, tabId: String): Boolean = opMutex.withLock {
+        withContext(Dispatchers.Main) {
+            val removed = _tabs.value.any { it.projectId == projectId && it.tabId == tabId }
+            if (!removed) return@withContext false
+            // Release anyone waiting on this tab's navigation before the view disappears.
+            pageLoadWaiters.remove(tabId)?.complete(Unit)
+            webViews.remove(tabId)?.apply {
+                (parent as? ViewGroup)?.removeView(this)
+                stopLoading()
+                destroy()
             }
+            _tabs.update { list -> list.filterNot { it.tabId == tabId } }
+            if (activeTabByProject[projectId] == tabId) {
+                val next = _tabs.value.firstOrNull { it.projectId == projectId }
+                if (next != null) {
+                    activeTabByProject[projectId] = next.tabId
+                } else {
+                    activeTabByProject.remove(projectId)
+                }
+            }
+            recordActivity(projectId, tabId, "browser_close", "Closed tab", ok = true)
+            true
         }
-        recordActivity(projectId, tabId, "browser_close", "Closed tab", ok = true)
-        true
     }
 
     fun toggleBookmark(projectId: String, title: String, url: String) {
@@ -195,8 +207,12 @@ class UniversalBrowserEngine private constructor(
 
     /**
      * Obtains (or creates) the retained [WebView] for [tabId] on the main thread.
-     * Detached cleanly from any previous parent so Compose `AndroidView` can re-attach
-     * without losing page state, scroll position, or cookies.
+     *
+     * This is the *attachment* entry point used by Compose `AndroidView`: a retained view is
+     * detached from whatever parent it had so it can be re-attached without losing page state,
+     * scroll position or cookies. Every non-UI operation must use [webViewForOperation] instead,
+     * because detaching the live view is exactly what made the browser paint an empty black
+     * surface after a navigation.
      */
     @SuppressLint("SetJavaScriptEnabled")
     fun obtainWebView(projectId: String, tabId: String, contextForCustomTabs: Context? = null): WebView {
@@ -206,6 +222,30 @@ class UniversalBrowserEngine private constructor(
             resumeRendering(existing)
             return existing
         }
+        return createWebView(projectId, tabId, contextForCustomTabs)
+    }
+
+    /**
+     * Returns the retained [WebView] for a headless operation without detaching it.
+     *
+     * Navigate/back/forward/reload/snapshot/screenshot all used to call [obtainWebView], which
+     * removed the view from its `ViewGroup`. Compose then kept a reference to a view that was no
+     * longer in the window, so nothing was drawn and the browser looked black while the page had
+     * actually loaded. Loading a URL works on an already attached view, so these operations must
+     * never steal it.
+     */
+    private fun webViewForOperation(
+        projectId: String,
+        tabId: String,
+        contextForCustomTabs: Context? = null,
+    ): WebView = webViews[tabId] ?: createWebView(projectId, tabId, contextForCustomTabs)
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWebView(
+        projectId: String,
+        tabId: String,
+        contextForCustomTabs: Context? = null,
+    ): WebView {
         val pathHandler = WorkspacePathHandler { workspaceRoots[projectId] }
         // A WebView created with the plain application context has no window theme and can paint
         // an empty black surface on several Android builds. Always prefer the Activity context
@@ -429,6 +469,22 @@ class UniversalBrowserEngine private constructor(
                     updateTab(tabId) { it.copy(isLoading = false, lastError = "SSL certificate verification failed") }
                     pageLoadWaiters.remove(tabId)?.complete(Unit)
                 }
+
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?,
+                ): Boolean {
+                    // The WebView renderer was reclaimed (usually out of memory). Returning false
+                    // here kills the whole app; dropping the dead view instead lets the UI rebuild
+                    // a fresh renderer for the same tab and reload its URL.
+                    val dead = view ?: return true
+                    rendererCrashed(
+                        tabId = tabId,
+                        view = dead,
+                        outOfMemory = detail?.didCrash() == false,
+                    )
+                    return true
+                }
             }
         }
         webViews[tabId] = wv
@@ -439,6 +495,31 @@ class UniversalBrowserEngine private constructor(
         runCatching { CookieManager.getInstance().flush() }
         webViews[tabId]?.let { wv ->
             (wv.parent as? ViewGroup)?.removeView(wv)
+        }
+    }
+
+    /**
+     * Drops a dead renderer so the next [obtainWebView] builds a fresh WebView for the same tab.
+     *
+     * [BrowserTabState.rendererGeneration] is bumped so Compose re-creates its `AndroidView`
+     * (a `key` on the tab id alone would keep showing the destroyed view forever).
+     */
+    private fun rendererCrashed(tabId: String, view: WebView, outOfMemory: Boolean) {
+        if (webViews[tabId] === view) webViews.remove(tabId)
+        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+        runCatching { view.destroy() }
+        pageLoadWaiters.remove(tabId)?.complete(Unit)
+        updateTab(tabId) { it.afterRendererCrash(outOfMemory) }
+    }
+
+    /**
+     * Loads [url] into a WebView that was just recreated after a renderer crash. An attached page
+     * that still has its own URL is left untouched, so this is safe to call from the UI factory.
+     */
+    fun restoreUrl(tabId: String, url: String) {
+        if (url.isBlank()) return
+        webViews[tabId]?.let { wv ->
+            if (wv.url.isNullOrBlank()) runCatching { wv.loadUrl(url) }
         }
     }
 
@@ -500,12 +581,17 @@ class UniversalBrowserEngine private constructor(
         val waiter = CompletableDeferred<Unit>()
         pageLoadWaiters[tab.tabId] = waiter
         withContext(Dispatchers.Main) {
-            val wv = obtainWebView(projectId, tab.tabId)
+            val wv = webViewForOperation(projectId, tab.tabId)
             ensureLaidOut(wv, tab.viewport)
             wv.loadUrl(targetUrl)
         }
-        withTimeoutOrNull(timeoutMs) { waiter.await() }
+        val loadedInTime = withTimeoutOrNull(timeoutMs) { waiter.await() } != null
         pageLoadWaiters.remove(tab.tabId)
+        if (!loadedInTime) {
+            // A page routed to a Custom Tab or blocked by a popup never reports onPageFinished, so
+            // the tab would otherwise keep its spinner and dimming overlay forever.
+            updateTab(tab.tabId) { if (it.isLoading) it.copy(isLoading = false, progress = 0) else it }
+        }
         delay(250)
         val snap = extractSnapshotInternal(projectId, tab.tabId)
         recordActivity(projectId, tab.tabId, "browser_navigate", snap.url.ifBlank { targetUrl }, ok = snap.error == null)
@@ -515,7 +601,7 @@ class UniversalBrowserEngine private constructor(
     suspend fun back(projectId: String, tabId: String? = null): BrowserPageSnapshot = opMutex.withLock {
         val tab = resolveTab(projectId, tabId)
         withContext(Dispatchers.Main) {
-            val wv = obtainWebView(projectId, tab.tabId)
+            val wv = webViewForOperation(projectId, tab.tabId)
             if (wv.canGoBack()) wv.goBack()
         }
         delay(350)
@@ -527,7 +613,7 @@ class UniversalBrowserEngine private constructor(
     suspend fun forward(projectId: String, tabId: String? = null): BrowserPageSnapshot = opMutex.withLock {
         val tab = resolveTab(projectId, tabId)
         withContext(Dispatchers.Main) {
-            val wv = obtainWebView(projectId, tab.tabId)
+            val wv = webViewForOperation(projectId, tab.tabId)
             if (wv.canGoForward()) wv.goForward()
         }
         delay(350)
@@ -541,10 +627,13 @@ class UniversalBrowserEngine private constructor(
         val waiter = CompletableDeferred<Unit>()
         pageLoadWaiters[tab.tabId] = waiter
         withContext(Dispatchers.Main) {
-            obtainWebView(projectId, tab.tabId).reload()
+            webViewForOperation(projectId, tab.tabId).reload()
         }
-        withTimeoutOrNull(10_000L) { waiter.await() }
+        val reloadedInTime = withTimeoutOrNull(10_000L) { waiter.await() } != null
         pageLoadWaiters.remove(tab.tabId)
+        if (!reloadedInTime) {
+            updateTab(tab.tabId) { if (it.isLoading) it.copy(isLoading = false, progress = 0) else it }
+        }
         delay(250)
         extractSnapshotInternal(projectId, tab.tabId).also {
             recordActivity(projectId, tab.tabId, "browser_reload", it.url, ok = it.error == null)
@@ -768,12 +857,16 @@ class UniversalBrowserEngine private constructor(
         val outFile = File(dir, fileName)
         val result = withContext(Dispatchers.Main) {
             runCatching {
-                val wv = obtainWebView(projectId, tab.tabId)
+                val wv = webViewForOperation(projectId, tab.tabId)
                 ensureLaidOut(wv, tab.viewport)
                 val w = wv.width.coerceAtLeast(360).coerceAtMost(1440)
                 val h = wv.height.coerceAtLeast(640).coerceAtMost(2400)
                 val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bitmap)
+                // An ARGB bitmap starts fully transparent, so a view that cannot paint would be
+                // saved as a "successful" black/transparent screenshot. Paint the page background
+                // first and only then draw the view on top of it.
+                canvas.drawColor(android.graphics.Color.WHITE)
                 wv.draw(canvas)
                 FileOutputStream(outFile).use { fos ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
@@ -873,7 +966,7 @@ class UniversalBrowserEngine private constructor(
 
     private suspend fun evalRawJs(projectId: String, tabId: String, script: String): BrowserEvalResult {
         return withContext(Dispatchers.Main) {
-            val wv = obtainWebView(projectId, tabId)
+            val wv = webViewForOperation(projectId, tabId)
             val deferred = CompletableDeferred<String?>()
             runCatching {
                 wv.evaluateJavascript(script) { value -> deferred.complete(value) }

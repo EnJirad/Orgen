@@ -2,6 +2,8 @@ package com.orqen.harness.aipass
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -257,7 +259,29 @@ class AiPassBridgeAdapter(
         return emptyList()
     }
 
+    /**
+     * Registers the running job so [cancelRequest] can really stop an exchange.
+     *
+     * `activeJob` was read by [cancelRequest] but never assigned, so Stop did nothing and the
+     * request kept running until its own timeout.
+     */
     override suspend fun sendMessage(
+        config: AiPassProviderConfig,
+        secret: String,
+        systemPrompt: String,
+        userPrompt: String,
+    ): AiPassTransportResult {
+        val self = currentCoroutineContext()[Job]
+        val previous = activeJob.getAndSet(self)
+        if (previous != null && previous !== self && previous.isActive) previous.cancel()
+        return try {
+            exchange(config, secret, systemPrompt, userPrompt)
+        } finally {
+            activeJob.compareAndSet(self, null)
+        }
+    }
+
+    private suspend fun exchange(
         config: AiPassProviderConfig,
         secret: String,
         systemPrompt: String,
@@ -342,6 +366,8 @@ class AiPassBridgeAdapter(
     }
 
     override fun cancelRequest() {
+        // Stop the in-page polling loop as well as the coroutine; the loop is what actually waits.
+        AiPassWebBridge.cancel()
         activeJob.getAndSet(null)?.cancel()
     }
 
@@ -387,9 +413,17 @@ class AiPassBridgeAdapter(
                     message = "AiPASS web page did not finish the answer in time. Check the AiPASS tab and try again.",
                 )
                 AiPassWebBridgeResult.NotAttached -> Unit
-                AiPassWebBridgeResult.NotSignedIn -> Unit
-                AiPassWebBridgeResult.ComposerNotFound -> Unit
-                is AiPassWebBridgeResult.Failed -> Unit
+                AiPassWebBridgeResult.NotSignedIn -> return AiPassTransportResult.Failure(
+                    message = "Sign in to AiPASS in the AiPASS tab, then send the message again. " +
+                        "Nothing was sent to the site.",
+                )
+                AiPassWebBridgeResult.ComposerNotFound -> return AiPassTransportResult.Failure(
+                    message = "The AiPASS page has no chat composer right now. Open an AiPASS chat " +
+                        "in the AiPASS tab and try again.",
+                )
+                is AiPassWebBridgeResult.Failed -> return AiPassTransportResult.Failure(
+                    message = "AiPASS web bridge could not reach the site: ${webResult.reason}",
+                )
             }
         }
         val outgoing = AiPassOutgoingRequest(
@@ -399,7 +433,13 @@ class AiPassBridgeAdapter(
             userPrompt = combinedPrompt,
         )
         val requestId = manualTransport.sendMessage(outgoing)
-        val envelope = manualTransport.awaitResponseCompletion(requestId)
+        val envelope = withTimeoutOrNull(MANUAL_EXCHANGE_TIMEOUT_MS) {
+            manualTransport.awaitResponseCompletion(requestId)
+        } ?: return AiPassTransportResult.Failure(
+            message = "No AiPASS reply arrived within " +
+                "${MANUAL_EXCHANGE_TIMEOUT_MS / 60_000} minutes. Open the AiPASS tab, sign in, " +
+                "and send the message again.",
+        )
         return when (envelope.status) {
             AiPassResponseStatus.COMPLETED -> AiPassTransportResult.Success(
                 content = envelope.content,
@@ -467,6 +507,12 @@ class AiPassBridgeAdapter(
     }
 
     companion object {
+        /**
+         * How long a manual (paste-in-the-dock) exchange may wait for a human. Bounded so a chat
+         * turn can never hang forever when nobody answers.
+         */
+        const val MANUAL_EXCHANGE_TIMEOUT_MS: Long = 180_000L
+
         const val UNSUPPORTED_PORTAL_REASON =
             "AiPASS web portal (de.aipass.net) uses browser-only session authentication without an official mobile developer API, and Chrome Extensions cannot run on Android WebView. Use Manual Work Order Exchange or connect an authorized AiPASS session bridge."
 

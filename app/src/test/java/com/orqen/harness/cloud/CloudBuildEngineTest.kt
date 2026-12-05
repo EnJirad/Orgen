@@ -542,4 +542,61 @@ class CloudBuildEngineTest {
             failure.message.contains("workflow_dispatch"),
         )
     }
+
+    @Test
+    fun aTransientDispatchFailureStaysEligibleForTheNextAttempt() = runBlocking {
+        // Regression: the idempotency marker used to be written BEFORE the dispatch request, so a
+        // transient rejection left the commit permanently marked as "already dispatched". Every
+        // later retry then polled for a run that was never queued and timed out instead of asking
+        // GitHub again.
+        val sha = "0".repeat(39) + "1"
+        val apk = validApk()
+        val runs = mutableMapOf<String, GitHubWorkflowRun>()
+        var dispatches = 0
+        val api = object : FakeApi(
+            runsBySha = runs,
+            artifactsByRun = mapOf(
+                100L to listOf(GitHubArtifact(7L, "orqen-apk-5", apk.size.toLong(), "https://api.github.com/blob")),
+            ),
+            artifactBytes = artifactZip(apk),
+        ) {
+            override fun dispatchWorkflow(token: String, fullName: String, workflowId: Long, ref: String) {
+                dispatches++
+                if (dispatches == 1) throw GitHubApiException(503, "Service Unavailable")
+                runs[sha] = run(100L, sha, conclusion = "success")
+            }
+        }
+        val git = FakeGit(listOf("app/src/main/Main.kt"))
+        val store = CloudBuildStore(InMemoryStorage())
+        // The same worktree for both attempts: the second one re-reads the workflow file the first
+        // attempt installed, which is what makes the manual dispatch fallback eligible.
+        val root = workspace()
+
+        val first = engine(api, git, store).run(
+            projectId = "project-1",
+            projectName = "Demo",
+            repository = repo(),
+            root = root,
+            guestPath = "/workspace/demo",
+            plan = plan(),
+            commitMessage = "feat: initial app",
+        )
+        assertTrue("The first attempt must report the dispatch failure", first is CloudBuildOutcome.Failure)
+        assertFalse(
+            "A dispatch GitHub rejected must not be remembered as already dispatched",
+            store.hasDispatched("project-1", git.head),
+        )
+
+        val second = engine(api, git, store).run(
+            projectId = "project-1",
+            projectName = "Demo",
+            repository = repo(),
+            root = root,
+            guestPath = "/workspace/demo",
+            plan = plan(),
+            commitMessage = "feat: initial app",
+        )
+        assertTrue("The retry must be able to start the workflow again", second is CloudBuildOutcome.Success)
+        assertEquals("The workflow must be dispatched once per attempt", 2, dispatches)
+    }
 }

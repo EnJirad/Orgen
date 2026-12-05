@@ -55,11 +55,36 @@ data class BrowserTabState(
     val canGoForward: Boolean = false,
     val viewport: BrowserViewportConfig = BrowserViewportConfig(),
     val lastError: String? = null,
+    /**
+     * Incremented when the WebView renderer dies. The UI keys its `AndroidView` on this value so a
+     * dead view is replaced by a fresh renderer instead of being shown as a black rectangle.
+     */
+    val rendererGeneration: Int = 0,
     val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
-data class BrowserElement(
-    val id: Int,
+/**
+ * State transition applied when a tab's WebView renderer dies (usually out of memory).
+ *
+ * Bumping [BrowserTabState.rendererGeneration] is what makes the UI drop the dead `AndroidView`
+ * and build a fresh renderer; without it the tab keeps showing a dead (black) surface.
+ */
+internal fun BrowserTabState.afterRendererCrash(outOfMemory: Boolean): BrowserTabState = copy(
+    isLoading = false,
+    progress = 0,
+    rendererGeneration = rendererGeneration + 1,
+    lastError = if (outOfMemory) {
+        RENDERER_OUT_OF_MEMORY_MESSAGE
+    } else {
+        RENDERER_STOPPED_MESSAGE
+    },
+    updatedAtMillis = System.currentTimeMillis(),
+)
+
+internal const val RENDERER_OUT_OF_MEMORY_MESSAGE = "The page ran out of memory; the renderer was restarted."
+internal const val RENDERER_STOPPED_MESSAGE = "The page renderer stopped; it was restarted."
+
+data class BrowserElement(    val id: Int,
     val tag: String,
     val type: String? = null,
     val name: String? = null,

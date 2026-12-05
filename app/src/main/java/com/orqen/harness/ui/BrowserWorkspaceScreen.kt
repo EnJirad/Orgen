@@ -443,10 +443,38 @@ fun BrowserWorkspaceScreen(
 
         // Main WebView Surface
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // The WebView is ALWAYS composed, even for an empty tab. Previously it only existed
+            // once `url` was non-blank, so the very first navigation created it without an
+            // Activity context (the engine had to fall back to the application context) and the
+            // Activity-aware creation path was effectively dead code.
+            // Re-create the AndroidView when the renderer died (rendererGeneration changes), so
+            // a crashed page is replaced by a fresh renderer instead of a dead black surface.
+            key(activeTab.tabId, activeTab.rendererGeneration) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        val webView = engine.obtainWebView(
+                            projectId,
+                            activeTab.tabId,
+                            contextForCustomTabs = ctx,
+                        )
+                        // After a renderer restart the WebView is brand new; put the tab's URL
+                        // back so the user does not have to navigate again.
+                        engine.restoreUrl(activeTab.tabId, activeTab.url)
+                        webView
+                    },
+                    update = { webView ->
+                        // Compose may re-attach a retained WebView after a tab switch or a
+                        // recomposition; resuming its renderer keeps the page painted.
+                        engine.resumeRendering(webView)
+                    },
+                )
+            }
             if (activeTab.url.isBlank()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
                         .padding(24.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -470,53 +498,39 @@ fun BrowserWorkspaceScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            } else {
-                key(activeTab.tabId) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            engine.obtainWebView(projectId, activeTab.tabId, contextForCustomTabs = ctx)
-                        },
-                        update = { webView ->
-                            // Compose may re-attach a retained WebView after a tab switch or a
-                            // recomposition; resuming its renderer keeps the page painted.
-                            engine.resumeRendering(webView)
-                        },
-                    )
+            }
+            // A themed backdrop + progress indicator means a slow or failing navigation never
+            // looks like an unexplained black screen.
+            if (activeTab.isLoading && activeTab.progress in 0..99) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = OrqenEmerald)
                 }
-                // A themed backdrop + progress indicator means a slow or failing navigation never
-                // looks like an unexplained black screen.
-                if (activeTab.isLoading && activeTab.progress in 0..99) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.65f)),
-                        contentAlignment = Alignment.Center,
+            }
+            activeTab.lastError?.takeIf { activeTab.url.isNotBlank() }?.let { error ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f),
+                    modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator(color = OrqenEmerald)
-                    }
-                }
-                activeTab.lastError?.takeIf { activeTab.url.isNotBlank() }?.let { error ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f),
-                        modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = error,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextButton(onClick = {
-                                scope.launch { engine.reload(projectId, activeTab.tabId) }
-                            }) {
-                                Text(stringResource(R.string.browser_retry), fontSize = 11.sp)
-                            }
+                        Text(
+                            text = error,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton(onClick = {
+                            scope.launch { engine.reload(projectId, activeTab.tabId) }
+                        }) {
+                            Text(stringResource(R.string.browser_retry), fontSize = 11.sp)
                         }
                     }
                 }

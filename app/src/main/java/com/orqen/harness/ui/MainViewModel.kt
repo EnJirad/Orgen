@@ -4924,10 +4924,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Syncs the active project's APK Build Manager with the latest GitHub Actions run.
      * Prevents getting stuck on an old failed/interrupted build after cancelling or
      * updating the app mid-build.
+     *
+     * A held completion is deliberately left alone here: [resumePendingCloudCompletion] owns it
+     * and applies [com.orqen.harness.cloud.CloudCompletionPolicy] to decide whether the stored APK
+     * belongs to the current HEAD. Running both at once could also download into the same `apk/`
+     * folder concurrently and leave the record pointing at a file the other writer just deleted.
      */
     fun syncLatestCloudBuild() {
         val project = _state.value.activeProject ?: return
         if (cloudBuildJob?.isActive == true) return
+        val pendingChatId = _state.value.activeChatId
+        if (pendingChatId != null && cloudStore.loadPendingCompletion(project.id, pendingChatId) != null) return
         viewModelScope.launch {
             val root = runCatching { projectWorkspaceRoot(project) }.getOrNull() ?: return@launch
             val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id) ?: return@launch
@@ -4949,11 +4956,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (synced.status == CloudBuildStatus.SUCCEEDED && !synced.apkPath.isNullOrBlank()) {
+                // Refresh the installed-vs-built comparison for the Top Bar APK Build Manager.
+                // Publishing a held summary stays with the resume path, which verifies the commit.
                 refreshAndroidApkInfoSuspending(project)
-                val activeChatId = _state.value.activeChatId
-                if (activeChatId != null && cloudStore.loadPendingCompletion(project.id, activeChatId) != null) {
-                    attachCloudBuildResult(project, synced, activeChatId)
-                }
             }
         }
     }
@@ -4964,7 +4969,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val chatId = _state.value.activeChatId
         if (chatId != null) {
             cloudStore.loadPendingCompletion(project.id, chatId)?.let { pending ->
-                val retrying = pending.copy(buildStatus = CloudBuildStatus.PREPARING_REPOSITORY, failureMessage = null)
+                // An explicit user retry starts with a fresh automatic-retry budget; otherwise a
+                // held turn whose interrupted builds exhausted the budget could never be retried.
+                val retrying = pending.copy(
+                    buildStatus = CloudBuildStatus.PREPARING_REPOSITORY,
+                    failureMessage = null,
+                    attemptsUsed = 0,
+                )
                 cloudStore.savePendingCompletion(retrying)
                 _state.update { it.copy(pendingCloudCompletion = retrying) }
             }
@@ -5081,7 +5092,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Pure conversational turns (clean worktree, an APK already built) must not sit in a fake
      * "building" state, so the worktree is inspected first:
      * - uncommitted changes  -> run the full push + Auto Build cycle;
-     * - nothing to publish   -> reuse the verified APK (or build once if none exists yet);
+     * - clean worktree, APK built from the current HEAD -> reuse it and finish now;
+     * - clean worktree, APK from another commit -> run the build cycle, which publishes nothing
+     *   and waits for the GitHub Actions run of the current HEAD instead of dispatching a
+     *   duplicate build (the agent frequently commits and pushes itself);
      * - no repository yet    -> ask the user to link one instead of faking a build.
      */
     private fun runDeferredCloudCompletion(
@@ -5137,13 +5151,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val record = cloudStore.loadRecord(project.id)
-            val existingApk = record?.apkPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+            val localHead = localHeadSha(project, root)
             when {
-                record != null && existingApk != null -> {
-                    // Nothing to publish: keep the already verified APK and finish the turn now.
-                    finishPendingFromExistingBuild(project, current, record)
+                com.orqen.harness.cloud.CloudCompletionPolicy.canReuseApk(record, current, localHead) -> {
+                    // The stored APK was produced from the commit that is checked out right now, so
+                    // nothing has to be rebuilt and this turn finishes with that APK immediately.
+                    finishPendingFromExistingBuild(project, current, requireNotNull(record))
                 }
                 repository != null -> {
+                    // The worktree is clean but the stored APK does not belong to HEAD (the agent
+                    // committed and pushed itself, or a stale build was left behind). The build
+                    // cycle publishes nothing new and then waits for the workflow run of the
+                    // current HEAD, so the APK still contains this turn's changes.
                     startCloudBuild(
                         project,
                         repository,
@@ -5160,6 +5179,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     finishWithoutBuild(null, failed = false)
                 }
             }
+        }
+    }
+
+    /**
+     * The project worktree's current `HEAD`, used to prove that a stored APK was built from the
+     * code that is checked out now. Returns null when git or the runtime is not available yet;
+     * [com.orqen.harness.cloud.CloudCompletionPolicy] then falls back to the record timestamp.
+     */
+    private suspend fun localHeadSha(project: Project, root: File?): String? {
+        if (root == null) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                ProjectPublisher(root, projectGuestRoot(project), cloudGitRunner()).currentHead()
+            }.getOrNull()
         }
     }
 
@@ -5237,8 +5270,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     runDeferredCloudCompletion(project, pending)
                 }
                 record.status == CloudBuildStatus.SUCCEEDED -> {
-                    val apk = record.apkPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
-                    if (apk != null) {
+                    // A restart must never publish an APK that predates this turn, so the stored
+                    // record is only reused when it really was built from the current HEAD.
+                    val root = runCatching { projectWorkspaceRoot(project) }.getOrNull()
+                    val localHead = localHeadSha(project, root)
+                    if (com.orqen.harness.cloud.CloudCompletionPolicy.canReuseApk(record, pending, localHead)) {
                         finishPendingFromExistingBuild(project, pending, record)
                     } else {
                         runDeferredCloudCompletion(project, pending)
@@ -5252,10 +5288,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 else -> {
                     // The build was interrupted (process death / app update). Nothing is running
-                    // in this process, so the record is inconsistent: retry while budget remains.
+                    // in this process, so the record is inconsistent. Retry only while the
+                    // persisted budget lasts: the counter used to be read but never incremented,
+                    // so a turn whose build kept dying relaunched a GitHub Actions run on every
+                    // app resume, forever.
                     recoverInterruptedCloudBuild(record)
-                    if (pending.attemptsUsed < pending.retryBudget) {
-                        runDeferredCloudCompletion(project, pending)
+                    val retry = pending.copy(
+                        attemptsUsed = pending.attemptsUsed + 1,
+                        buildStatus = CloudBuildStatus.PREPARING_REPOSITORY,
+                    )
+                    if (retry.attemptsUsed <= retry.retryBudget) {
+                        cloudStore.savePendingCompletion(retry)
+                        if (_state.value.activeChatId == chatId) {
+                            _state.update { it.copy(pendingCloudCompletion = retry) }
+                        }
+                        runDeferredCloudCompletion(project, retry)
                     } else {
                         val message = str(R.string.cloud_unrecoverable_max_attempts)
                         markPendingCloudBuildFailed(

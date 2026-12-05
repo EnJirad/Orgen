@@ -6,7 +6,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -71,6 +73,13 @@ object AiPassWebBridge {
     @Volatile
     private var cancelled: Boolean = false
 
+    /**
+     * Serialises round trips. The bridge drives one page, so two overlapping [ask] calls would
+     * type into the same composer, scrape the same bubble and attribute one answer to the other
+     * request.
+     */
+    private val askGate = Mutex()
+
     fun attach(webView: WebView) {
         webViewRef = WeakReference(webView)
         _snapshot.value = _snapshot.value.copy(attached = true, lastError = null, pageUrl = webView.url.orEmpty())
@@ -85,6 +94,15 @@ object AiPassWebBridge {
     }
 
     fun isAttached(): Boolean = webViewRef?.get() != null
+
+    /**
+     * Reads [WebView.url] on the main thread. `getUrl()` is main-thread only, and the bridge is
+     * called from IO dispatchers (the AI Pass runtime), so reading it directly was undefined
+     * behaviour.
+     */
+    private suspend fun currentUrlOf(webView: WebView): String = withContext(Dispatchers.Main) {
+        runCatching { webView.url.orEmpty() }.getOrDefault("")
+    }
 
     fun isBusy(): Boolean = _snapshot.value.busy
 
@@ -104,14 +122,39 @@ object AiPassWebBridge {
     ): AiPassWebBridgeResult {
         val webView = webViewRef?.get() ?: return AiPassWebBridgeResult.NotAttached
         if (prompt.isBlank()) return AiPassWebBridgeResult.Failed("Empty prompt")
+        if (!askGate.tryLock()) {
+            return AiPassWebBridgeResult.Failed("Another AI Pass request is already running.")
+        }
         cancelled = false
+        // Never type project content into a third-party page: the embedded view can be sitting on
+        // an SSO hop (auth0/line/supabase) or an error page when a message is dispatched.
+        val pageUrlBeforePrompt = currentUrlOf(webView)
+        when (AiPassPromptTargetPolicy.decide(pageUrlBeforePrompt)) {
+            AiPassPromptTarget.NO_PAGE -> {
+                askGate.unlock()
+                _snapshot.value = _snapshot.value.copy(busy = false, lastError = "page-not-loaded")
+                return AiPassWebBridgeResult.Failed(
+                    "The AiPASS page has not loaded yet. Open the AiPASS tab and wait for the chat to appear.",
+                )
+            }
+            AiPassPromptTarget.NOT_AIPASS_PAGE -> {
+                askGate.unlock()
+                val host = AiPassPromptTargetPolicy.hostOf(pageUrlBeforePrompt).orEmpty()
+                _snapshot.value = _snapshot.value.copy(busy = false, lastError = "not-aipass-page")
+                return AiPassWebBridgeResult.Failed(
+                    "The AiPASS tab is showing \"$host\", which is not an AiPASS page, so nothing was typed. " +
+                        "Open the AiPASS chat page and send the message again.",
+                )
+            }
+            AiPassPromptTarget.AIPASS_PAGE -> Unit
+        }
         val startedAt = System.currentTimeMillis()
         _snapshot.value = _snapshot.value.copy(
             attached = true,
             busy = true,
             lastError = null,
             lastPromptAtMs = startedAt,
-            pageUrl = runCatching { webView.url.orEmpty() }.getOrDefault(""),
+            pageUrl = pageUrlBeforePrompt,
         )
         try {
             val baseline = probe(webView) ?: AiPassReplyProbe.Empty
@@ -140,12 +183,19 @@ object AiPassWebBridge {
                     quietStreak++
                     if (quietStreak >= quietPollsBeforeComplete) {
                         val answer = probe.text.trim()
+                        if (answer.isBlank() || sameMessage(answer, prompt)) {
+                            // The scrape matched the prompt itself (a user bubble) or an empty
+                            // node. Never hand that back as the model's answer: keep waiting so
+                            // the assistant's real reply can appear.
+                            quietStreak = 0
+                            continue
+                        }
                         val finishedAt = System.currentTimeMillis()
                         _snapshot.value = _snapshot.value.copy(
                             busy = false,
                             lastReplyAtMs = finishedAt,
                             pageTitle = probe.title,
-                            pageUrl = runCatching { webView.url.orEmpty() }.getOrDefault(""),
+                            pageUrl = currentUrlOf(webView),
                         )
                         return AiPassWebBridgeResult.Success(answer, finishedAt - startedAt)
                     }
@@ -156,6 +206,10 @@ object AiPassWebBridge {
             }
             _snapshot.value = _snapshot.value.copy(busy = false, lastError = "timeout")
             return AiPassWebBridgeResult.Timeout
+        } catch (cancelledError: CancellationException) {
+            // Structured cancellation (Stop) must propagate instead of being reported as a
+            // failure that the coordinator would try to repair.
+            throw cancelledError
         } catch (error: Throwable) {
             _snapshot.value = _snapshot.value.copy(
                 busy = false,
@@ -164,6 +218,7 @@ object AiPassWebBridge {
             return AiPassWebBridgeResult.Failed(error.message ?: error.javaClass.simpleName)
         } finally {
             _snapshot.value = _snapshot.value.copy(busy = false)
+            askGate.unlock()
         }
     }
 
@@ -173,7 +228,7 @@ object AiPassWebBridge {
         val title = runCatching { decodeJsString(evaluate(webView, "document.title || ''")) }.getOrDefault("")
         _snapshot.value = _snapshot.value.copy(
             attached = true,
-            pageUrl = runCatching { webView.url.orEmpty() }.getOrDefault(""),
+            pageUrl = currentUrlOf(webView),
             pageTitle = title,
         )
         return _snapshot.value
@@ -303,6 +358,7 @@ object AiPassWebBridge {
     const val DEFAULT_QUIET_POLLS: Int = 2
     private const val POLL_INTERVAL_MS: Long = 900L
     private const val EVAL_TIMEOUT_MS: Long = 10_000L
+    private val WHITESPACE_RUN = Regex("\\s+")
 
     /**
      * Submits the composer the same way the page's own send button does, falling back to a real
@@ -368,6 +424,65 @@ object AiPassWebBridge {
 
     /** Stable identifier for one web round trip. */
     fun newRequestId(): String = "aipass-web-" + UUID.randomUUID()
+
+    /**
+     * True when [scraped] is the text that was just typed into the composer.
+     *
+     * The fallback scrape looks at generic message nodes, and the user's own bubble is one of
+     * them. Treating that echo as the answer made the app forward the prompt back to the executor.
+     * Whitespace and case are normalised because the page may reflow the text.
+     */
+    internal fun sameMessage(scraped: String, prompt: String): Boolean =
+        normalizeReply(scraped) == normalizeReply(prompt)
+
+    private fun normalizeReply(value: String): String =
+        value.trim().replace(WHITESPACE_RUN, " ").lowercase()
+}
+
+/** Whether the currently displayed page may receive typed AiPASS prompts. */
+internal enum class AiPassPromptTarget {
+    /** The embedded page is an AiPASS page, so typing there is intended. */
+    AIPASS_PAGE,
+
+    /** The page belongs to a third party (SSO hop, consent screen, error page). */
+    NOT_AIPASS_PAGE,
+
+    /** Nothing is loaded yet. */
+    NO_PAGE,
+}
+
+/**
+ * Guards prompt injection by origin.
+ *
+ * The bridge used to type project content into whatever page happened to be on screen, including
+ * identity-provider hops such as `auth0.com`, `line.me` or `supabase.co`. Those pages must never
+ * receive Orqen's project text, so only an AiPASS-owned origin is allowed to be typed into.
+ */
+internal object AiPassPromptTargetPolicy {
+
+    private val OWNED_DOMAINS = listOf("aipass.go.th", "aipass.net")
+
+    fun decide(url: String): AiPassPromptTarget {
+        val host = hostOf(url) ?: return AiPassPromptTarget.NO_PAGE
+        return if (isOwnedHost(host)) {
+            AiPassPromptTarget.AIPASS_PAGE
+        } else {
+            AiPassPromptTarget.NOT_AIPASS_PAGE
+        }
+    }
+
+    fun hostOf(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return null
+        val parsed = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        val host = parsed.host?.lowercase()?.trim()?.trimEnd('.')
+        return host?.takeIf { it.isNotBlank() }
+    }
+
+    fun isOwnedHost(host: String): Boolean {
+        val normalised = host.lowercase().trim().trimEnd('.')
+        return OWNED_DOMAINS.any { domain -> normalised == domain || normalised.endsWith(".$domain") }
+    }
 }
 
 /** What the page currently shows for the last assistant bubble. */
