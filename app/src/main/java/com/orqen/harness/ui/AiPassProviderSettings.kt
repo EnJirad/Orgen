@@ -94,6 +94,7 @@ fun AiPassProviderSettingsCard(
     onSaveConfig: (AiPassProviderConfig, String) -> Unit,
     onActivateAiPass: (AiPassProviderConfig, String) -> Unit,
     onTestConnection: suspend (AiPassProviderConfig, String) -> AiPassTransportResult,
+    onOpenAiPassWeb: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -252,20 +253,38 @@ fun AiPassProviderSettingsCard(
                     }
                 }
 
-                // Primary Session-First Action: Sign in to AiPASS (opens authorized AiPASS portal)
-                Button(
-                    onClick = {
-                        connectionState = AiPassConnectionState.AUTHENTICATING
-                        testStatusOk = null
-                        testStatusMessage = null
-                        runCatching { uriHandler.openUri(AiPassSessionBridgeDefaults.PORTAL_URL) }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                    shape = RoundedCornerShape(12.dp),
+                // Primary Embedded Web Action: Open AiPASS Web inside Orqen + Disconnect
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.aipass_sign_in_cta), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Button(
+                        onClick = {
+                            connectionState = AiPassConnectionState.AUTHENTICATING
+                            testStatusOk = null
+                            testStatusMessage = null
+                            onOpenAiPassWeb()
+                        },
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.aipass_open_web_cta), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    if (connectionState != AiPassConnectionState.NOT_CONNECTED) {
+                        OutlinedButton(
+                            onClick = {
+                                connectionState = AiPassConnectionState.NOT_CONNECTED
+                                testStatusOk = null
+                                testStatusMessage = null
+                            },
+                            modifier = Modifier.height(44.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(stringResource(R.string.aipass_disconnect_cta), fontSize = 12.sp)
+                        }
+                    }
                 }
 
                 // Mode toggle: Authorized Session Bridge vs Manual Work Order Exchange

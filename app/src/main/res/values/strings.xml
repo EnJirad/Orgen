@@ -603,4 +603,25 @@
     <string name="cloud_build_manager_repair_history">Auto-fix history (%1$d)</string>
     <string name="cloud_build_now">Build APK</string>
     <string name="cloud_build_manager_empty">No APK builds yet</string>
+    <string name="aipass_open_web_cta">Open AiPASS Web</string>
+    <string name="aipass_disconnect_cta">Disconnect</string>
+    <string name="aipass_web_title">AiPASS Web</string>
+    <string name="aipass_web_open_external">Open in browser</string>
+    <string name="aipass_web_logout">Log out</string>
+    <string name="aipass_web_network_error">Could not load AiPASS Web</string>
+    <string name="aipass_manual_dock_title">Manual Work Order Exchange</string>
+    <string name="aipass_copy_work_order">Copy Work Order</string>
+    <string name="aipass_paste_reply_hint">Paste AiPASS reply here…</string>
+    <string name="aipass_phase_analyzing">AiPASS is analyzing…</string>
+    <string name="aipass_phase_planning">AiPASS is planning…</string>
+    <string name="aipass_phase_executing">Executor is coding…</string>
+    <string name="aipass_phase_executor_asking">Executor is asking for guidance…</string>
+    <string name="aipass_phase_reviewing">AiPASS is reviewing…</string>
+    <string name="aipass_phase_paused">Paused</string>
+    <string name="aipass_phase_completed">Completed</string>
+    <string name="aipass_phase_blocked">Blocked</string>
+    <string name="aipass_phase_cancelled">Cancelled</string>
+    <string name="aipass_timeline_header">Collaboration (%1$d rounds · %2$d msgs)</string>
+    <string name="aipass_usage_breakdown_title">Role usage breakdown</string>
+    <string name="aipass_usage_unknown">Unknown</string>
 </resources>

@@ -603,4 +603,25 @@
     <string name="cloud_build_manager_repair_history">ประวัติการแก้ไขอัตโนมัติ (%1$d)</string>
     <string name="cloud_build_now">บิลด์ APK</string>
     <string name="cloud_build_manager_empty">ยังไม่มีประวัติการบิลด์ APK</string>
+    <string name="aipass_open_web_cta">เปิดหน้าเว็บ AiPASS</string>
+    <string name="aipass_disconnect_cta">ตัดการเชื่อมต่อ</string>
+    <string name="aipass_web_title">หน้าเว็บ AiPASS</string>
+    <string name="aipass_web_open_external">เปิดในเบราว์เซอร์</string>
+    <string name="aipass_web_logout">ออกจากระบบ</string>
+    <string name="aipass_web_network_error">ไม่สามารถโหลดหน้าเว็บ AiPASS ได้</string>
+    <string name="aipass_manual_dock_title">แลกเปลี่ยน Work Order แบบแมนนวล</string>
+    <string name="aipass_copy_work_order">คัดลอกใบงาน</string>
+    <string name="aipass_paste_reply_hint">วางคำตอบจาก AiPASS ที่นี่…</string>
+    <string name="aipass_phase_analyzing">AiPASS กำลังวิเคราะห์…</string>
+    <string name="aipass_phase_planning">AiPASS กำลังวางแผน…</string>
+    <string name="aipass_phase_executing">Executor กำลังเขียนโค้ด…</string>
+    <string name="aipass_phase_executor_asking">Executor กำลังขอคำแนะนำ…</string>
+    <string name="aipass_phase_reviewing">AiPASS กำลังตรวจสอบ…</string>
+    <string name="aipass_phase_paused">หยุดชั่วคราว</string>
+    <string name="aipass_phase_completed">เสร็จสมบูรณ์</string>
+    <string name="aipass_phase_blocked">ติดขัด (Blocked)</string>
+    <string name="aipass_phase_cancelled">ยกเลิกแล้ว</string>
+    <string name="aipass_timeline_header">ไทม์ไลน์การทำงานร่วมกัน (%1$d รอบ · %2$d ข้อความ)</string>
+    <string name="aipass_usage_breakdown_title">สรุปการใช้งานแยกตามบทบาท</string>
+    <string name="aipass_usage_unknown">ไม่ทราบ (Unknown)</string>
 </resources>

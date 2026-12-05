@@ -328,6 +328,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
     val navigationState = rememberSaveableStateHolder()
     var showSkills by rememberSaveable { mutableStateOf(false) }
     var showMcpServers by rememberSaveable { mutableStateOf(false) }
+    var showAiPassWeb by rememberSaveable { mutableStateOf(false) }
     val activeProjectId = state.activeProject?.id
     var draftSkill by rememberSaveable(activeProjectId, state.activeChatId) { mutableStateOf<String?>(null) }
     when {
@@ -419,6 +420,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onContinue = viewModel::finishBackgroundSetup,
             )
         showMcpServers -> McpServersScreen(onBack = { showMcpServers = false })
+        showAiPassWeb -> AiPassWebScreen(onClose = { showAiPassWeb = false })
         showSkills -> SkillsScreen(
             projectId = activeProjectId,
             onBack = { showSkills = false },
@@ -512,6 +514,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onDownloadCloudApkPath = { path -> viewModel.downloadCloudApk(path) },
                 onRetryPendingCloudBuild = viewModel::retryPendingCloudBuild,
                 onOpenCloudRun = viewModel::openCloudRun,
+                onOpenAiPassWeb = { showAiPassWeb = true },
                 onUpdateChatDraft = viewModel::updateChatDraft,
             )
         }
@@ -520,6 +523,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 state, viewModel, projectsListState,
                 onOpenSkills = { showSkills = true },
                 onOpenMcpServers = { showMcpServers = true },
+                onOpenAiPassWeb = { showAiPassWeb = true },
             )
         }
     }
@@ -2546,6 +2550,7 @@ private fun RootScreenHost(
     projectsListState: LazyListState,
     onOpenSkills: () -> Unit,
     onOpenMcpServers: () -> Unit,
+    onOpenAiPassWeb: () -> Unit = {},
 ) {
     var screen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
@@ -2632,6 +2637,7 @@ private fun RootScreenHost(
                     onDownloadCloudApkPath = { path -> viewModel.downloadCloudApk(apkPath = path) },
                     onOpenCloudRun = viewModel::openCloudRun,
                     onCancelCloudBuild = viewModel::cancelCloudBuild,
+                    onOpenAiPassWeb = onOpenAiPassWeb,
                 )
                 RootScreen.AGENT -> AgentScreen(
                     state = state,
@@ -2660,6 +2666,7 @@ private fun RootScreenHost(
                     onSaveAiPassConfig = viewModel::saveAiPassConfig,
                     onActivateAiPass = viewModel::activateAiPass,
                     onTestAiPassConnection = viewModel::testAiPassConnection,
+                    onOpenAiPassWeb = onOpenAiPassWeb,
                 )
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
@@ -3735,6 +3742,7 @@ private fun ProjectsScreen(
     onDownloadCloudApkPath: (String?) -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
     onCancelCloudBuild: () -> Unit = {},
+    onOpenAiPassWeb: () -> Unit = {},
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
@@ -3762,6 +3770,15 @@ private fun ProjectsScreen(
                 modifier = Modifier.padding(top = 8.dp),
                 title = { Row(verticalAlignment = Alignment.CenterVertically) { BrandMark(compact = true); Spacer(Modifier.width(9.dp)); Text("Orqen", fontWeight = FontWeight.Bold) } },
                 actions = {
+                    if (state.agentKind == AgentKind.AIPASS) {
+                        IconButton(onClick = onOpenAiPassWeb) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = stringResource(R.string.aipass_open_web_cta),
+                                tint = OrqenEmerald,
+                            )
+                        }
+                    }
                     TopBarApkBuildManager(
                         state = state,
                         onBuildNow = null,
@@ -4622,6 +4639,7 @@ private fun WorkspaceScreen(
     onDownloadCloudApkPath: (String?) -> Unit = { onDownloadCloudApk() },
     onRetryPendingCloudBuild: () -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
+    onOpenAiPassWeb: () -> Unit = {},
     onUpdateChatDraft: (String) -> Unit = {},
 ) {
     // Leaving while a terminal command runs asks whether to stop it or keep it running.
@@ -4898,6 +4916,15 @@ private fun WorkspaceScreen(
                 },
                 navigationIcon = { IconButton(onClick = requestBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.tab_projects)) } },
                 actions = {
+                    if (state.agentKind == AgentKind.AIPASS) {
+                        IconButton(onClick = onOpenAiPassWeb) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = stringResource(R.string.aipass_open_web_cta),
+                                tint = OrqenEmerald,
+                            )
+                        }
+                    }
                     TopBarApkBuildManager(
                         state = state,
                         onBuildNow = if (isAndroidProject) onRetryPendingCloudBuild else null,

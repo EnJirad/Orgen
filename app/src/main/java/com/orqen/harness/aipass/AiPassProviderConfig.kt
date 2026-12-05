@@ -74,6 +74,7 @@ data class AiPassProviderConfig(
     val executorReasoningEffort: String = "low",
     val permissionPolicy: AiPassPermissionPolicy = AiPassPermissionPolicy.REQUIRE_APPROVAL,
     // Workflow limits & context policy
+    val maxCollaborationRounds: Int = CollaborationLimits.DEFAULT_MAX_ROUNDS,
     val maxIterations: Int = 6,
     val maxRetriesPerTask: Int = 2,
     val taskTimeoutSeconds: Int = 300,
@@ -96,6 +97,7 @@ data class AiPassProviderConfig(
         plannerModel = plannerModel.trim(),
         executorAgent = sanitizeExecutorAgent(executorAgent),
         executorModel = executorModel.trim(),
+        maxCollaborationRounds = maxCollaborationRounds.coerceIn(1, 30),
         maxIterations = maxIterations.coerceIn(1, 20),
         maxRetriesPerTask = maxRetriesPerTask.coerceIn(0, 5),
         taskTimeoutSeconds = taskTimeoutSeconds.coerceIn(30, 1800),
@@ -114,6 +116,7 @@ data class AiPassProviderConfig(
         put("executorModel", executorModel)
         put("executorReasoningEffort", executorReasoningEffort)
         put("permissionPolicy", permissionPolicy.storageId)
+        put("maxCollaborationRounds", maxCollaborationRounds)
         put("maxIterations", maxIterations)
         put("maxRetriesPerTask", maxRetriesPerTask)
         put("taskTimeoutSeconds", taskTimeoutSeconds)
@@ -151,6 +154,7 @@ data class AiPassProviderConfig(
                 executorModel = json.optString("executorModel", providerKind.defaultModel),
                 executorReasoningEffort = json.optString("executorReasoningEffort", "low"),
                 permissionPolicy = AiPassPermissionPolicy.fromStorage(json.optString("permissionPolicy")),
+                maxCollaborationRounds = json.optInt("maxCollaborationRounds", CollaborationLimits.DEFAULT_MAX_ROUNDS).coerceIn(1, 30),
                 maxIterations = json.optInt("maxIterations", 6).coerceIn(1, 20),
                 maxRetriesPerTask = json.optInt("maxRetriesPerTask", 2).coerceIn(0, 5),
                 taskTimeoutSeconds = json.optInt("taskTimeoutSeconds", 300).coerceIn(30, 1800),
