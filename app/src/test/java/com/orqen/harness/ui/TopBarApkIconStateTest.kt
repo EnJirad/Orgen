@@ -185,4 +185,13 @@ class TopBarApkIconStateTest {
             ),
         )
     }
+
+    @Test
+    fun formatNumericVersionLabelReturnsCleanNumbersOnly() {
+        assertEquals("1.0.48", formatNumericVersionLabel("1.0.48", 1048L))
+        assertEquals("1.0.47", formatNumericVersionLabel("1.0.0+ci47", 1047L))
+        assertEquals("2.1.3", formatNumericVersionLabel("v2.1.3-beta", 213L))
+        assertEquals("1048", formatNumericVersionLabel(null, 1048L))
+        assertEquals("—", formatNumericVersionLabel(null, null))
+    }
 }

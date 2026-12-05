@@ -104,7 +104,14 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()?.let { versionCode = it }
-        providers.gradleProperty("appVersionName").orNull?.let { versionName = it }
+        providers.gradleProperty("appVersionName").orNull?.let { raw ->
+            val ciMatch = Regex("""^(\d+\.\d+)(?:\.\d+)?\+ci(\d+)$""", RegexOption.IGNORE_CASE).matchEntire(raw.trim())
+            versionName = if (ciMatch != null) {
+                "${ciMatch.groupValues[1]}.${ciMatch.groupValues[2]}"
+            } else {
+                raw.trim().replace(Regex("""[^0-9.]"""), "").trim('.').ifEmpty { "1.0.0" }
+            }
+        }
 
         ndk.abiFilters += "arm64-v8a"
 

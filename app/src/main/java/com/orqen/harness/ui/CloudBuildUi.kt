@@ -67,6 +67,7 @@ import android.os.Build
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -832,15 +833,29 @@ private fun inspectApkVersionSnapshot(context: Context, record: CloudBuildRecord
 private fun formatShortTime(millis: Long?): String? {
     if (millis == null || millis <= 0L) return null
     return runCatching {
-        SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date(millis))
+        SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(millis))
     }.getOrNull()
 }
 
-private fun formatVersionLabel(versionName: String?, versionCode: Long?): String = when {
-    !versionName.isNullOrBlank() && versionCode != null -> "v$versionName ($versionCode)"
-    !versionName.isNullOrBlank() -> "v$versionName"
-    versionCode != null -> "code $versionCode"
-    else -> "—"
+/**
+ * Formats an APK/app version into a clean numeric-only string (e.g. "1.0.48")
+ * with no English letters or prefixes like "v", "+ci", or "code".
+ */
+fun formatNumericVersionLabel(versionName: String?, versionCode: Long?): String {
+    val raw = versionName?.trim().orEmpty()
+    if (raw.isNotEmpty()) {
+        // Convert legacy "1.0.0+ci47" -> "1.0.47" and strip any non-numeric letters cleanly.
+        val legacyCiMatch = Regex("""^(\d+\.\d+)(?:\.\d+)?\+ci(\d+)$""", RegexOption.IGNORE_CASE).matchEntire(raw)
+        if (legacyCiMatch != null) {
+            return "${legacyCiMatch.groupValues[1]}.${legacyCiMatch.groupValues[2]}"
+        }
+        val numericOnly = raw
+            .replace(Regex("""^[vV]+"""), "")
+            .replace(Regex("""[^0-9.]"""), "")
+            .trim('.')
+        if (numericOnly.isNotEmpty()) return numericOnly
+    }
+    return versionCode?.toString() ?: "—"
 }
 
 /** Visual state for the Top App Bar Android APK Build icon. */
@@ -1010,12 +1025,18 @@ fun TopBarApkBuildManager(
             }
         }
 
+        val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val popupContainerColor = if (isDarkTheme) Color(0xFF1F2726) else Color(0xFFFFFFFF)
+        val popupBorderColor = if (isDarkTheme) Color(0xFF42524E) else Color(0xFFBDC7C1)
+
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier
-                .widthIn(min = 310.dp, max = 356.dp)
-                .background(MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(14.dp),
+            containerColor = popupContainerColor,
+            shadowElevation = 14.dp,
+            border = BorderStroke(1.2.dp, popupBorderColor),
+            modifier = Modifier.widthIn(min = 310.dp, max = 356.dp),
         ) {
             Column(
                 modifier = Modifier
@@ -1177,16 +1198,14 @@ fun TopBarApkBuildManager(
                                     }
                                     val installedText = if (versionSnapshot.installedOnDevice) {
                                         listOfNotNull(
-                                            formatVersionLabel(versionSnapshot.installedVersionName, versionSnapshot.installedVersionCode),
+                                            formatNumericVersionLabel(versionSnapshot.installedVersionName, versionSnapshot.installedVersionCode),
                                             formatShortTime(versionSnapshot.installedAtMillis),
                                         ).joinToString(" · ")
                                     } else {
                                         stringResource(R.string.cloud_apk_not_installed_value)
                                     }
                                     val builtText = listOfNotNull(
-                                        formatVersionLabel(versionSnapshot.builtVersionName, versionSnapshot.builtVersionCode),
-                                        versionSnapshot.builtRunNumber?.let { "#$it" },
-                                        versionSnapshot.builtCommitSha,
+                                        formatNumericVersionLabel(versionSnapshot.builtVersionName, versionSnapshot.builtVersionCode),
                                         formatShortTime(versionSnapshot.builtAtMillis),
                                     ).joinToString(" · ")
                                     Text(
