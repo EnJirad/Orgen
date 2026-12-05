@@ -6,7 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 data class CloudBuildConfig(
-    val maxRepairAttempts: Int = 5,
+    val maxRepairAttempts: Int = DEFAULT_MAX_REPAIR_ATTEMPTS,
     val runTimeoutMs: Long = 30 * 60_000L,
     val workflowDiscoveryTimeoutMs: Long = 5 * 60_000L,
     /** How long a push is given to queue a run before the workflow is dispatched. */
@@ -15,7 +15,11 @@ data class CloudBuildConfig(
     val maxPollMs: Long = 60_000L,
     val maxIdenticalFailures: Int = 2,
     val artifactDirectory: String = ".orqen/artifacts/apk",
-)
+) {
+    companion object {
+        const val DEFAULT_MAX_REPAIR_ATTEMPTS = 5
+    }
+}
 
 sealed interface CloudBuildOutcome {
     data class Success(val record: CloudBuildRecord, val apk: DownloadedApk) : CloudBuildOutcome
@@ -118,11 +122,15 @@ class CloudBuildEngine(
         guestPath: String,
         plan: AndroidBuildPlan,
         commitMessage: String,
+        taskId: String? = null,
+        chatId: String? = null,
         fixer: (suspend (diagnostics: List<BuildDiagnostic>, prompt: String, attempt: Int) -> Boolean)? = null,
     ): CloudBuildOutcome {
         var record = store.loadRecord(projectId)?.copy(projectId = projectId) ?: CloudBuildRecord(projectId = projectId)
         val startedAt = clock()
         record = record.copy(
+            chatId = chatId ?: record.chatId,
+            taskId = taskId ?: record.taskId,
             status = CloudBuildStatus.PREPARING_REPOSITORY,
             message = "Preparing the Git repository",
             messageKey = CloudMessageKey.PREPARING_REPOSITORY,
@@ -130,7 +138,10 @@ class CloudBuildEngine(
             startedAtMillis = startedAt,
             finishedAtMillis = null,
             attempt = 0,
+            retryBudget = config.maxRepairAttempts,
+            blockedReason = null,
             lastError = null,
+            repairAttempts = emptyList(),
             updatedAtMillis = clock(),
         ).also(::publishRecord)
 
@@ -254,7 +265,30 @@ class CloudBuildEngine(
                     return CloudBuildOutcome.Success(record, downloaded)
                 }
 
-                // --- failure path -------------------------------------------
+                // --- failure path: analyze error logs before deciding fix vs blocked ---
+                record = record.copy(
+                    status = CloudBuildStatus.ANALYZING_ERROR,
+                    message = "Analyzing build error logs from run #${completed.runNumber}",
+                    messageKey = CloudMessageKey.RUN_FAILED,
+                    messageArgs = listOf(completed.runNumber.toString()),
+                    updatedAtMillis = clock(),
+                ).also(::publishRecord)
+                onProgress(
+                    CloudBuildProgress(
+                        projectId = projectId,
+                        status = CloudBuildStatus.ANALYZING_ERROR,
+                        message = record.message,
+                        messageKey = record.messageKey,
+                        messageArgs = record.messageArgs,
+                        runId = completed.id,
+                        headSha = completed.headSha,
+                        runNumber = completed.runNumber,
+                        runHtmlUrl = completed.htmlUrl,
+                        attempt = attempt,
+                        logTail = record.logTail,
+                        record = record,
+                    ),
+                )
                 val failureLog = collectFailureLog(token, repositoryState, completed)
                 val diagnostics = BuildLogParser.extract(failureLog)
                 val signature = BuildLogParser.failureSignature(diagnostics, failureLog)
@@ -263,7 +297,7 @@ class CloudBuildEngine(
 
                 val logFile = persistLog(root, completed, failureLog)
                 record = record.copy(
-                    status = CloudBuildStatus.FAILED,
+                    status = CloudBuildStatus.ANALYZING_ERROR,
                     message = "GitHub Actions run #${completed.runNumber} failed",
                     messageKey = CloudMessageKey.RUN_FAILED,
                     messageArgs = listOf(completed.runNumber.toString()),
@@ -701,8 +735,14 @@ class CloudBuildEngine(
     }.getOrNull()
 
     private fun fail(record: CloudBuildRecord, reason: UnrecoverableBuildReason, message: String): CloudBuildOutcome.Failure {
+        val terminalStatus = if (reason == UnrecoverableBuildReason.CANCELLED) {
+            CloudBuildStatus.FAILED
+        } else {
+            CloudBuildStatus.BLOCKED
+        }
         val failed = record.copy(
-            status = CloudBuildStatus.FAILED,
+            status = terminalStatus,
+            blockedReason = reason,
             message = message,
             lastError = message,
             finishedAtMillis = clock(),

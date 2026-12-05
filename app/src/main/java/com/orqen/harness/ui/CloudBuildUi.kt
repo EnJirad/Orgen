@@ -1,5 +1,11 @@
 package com.orqen.harness.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,14 +18,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -27,11 +38,14 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,10 +57,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,7 +86,9 @@ private fun cloudStatusLabel(status: CloudBuildStatus): Int = when (status) {
     CloudBuildStatus.DOWNLOADING_APK -> R.string.cloud_status_downloading_apk
     CloudBuildStatus.SUCCEEDED -> R.string.cloud_status_succeeded
     CloudBuildStatus.FAILED -> R.string.cloud_status_failed
+    CloudBuildStatus.ANALYZING_ERROR -> R.string.cloud_status_analyzing_error
     CloudBuildStatus.AI_FIXING -> R.string.cloud_status_ai_fixing
+    CloudBuildStatus.BLOCKED -> R.string.cloud_status_blocked
 }
 
 /**
@@ -87,8 +106,8 @@ private fun cloudRecordMessage(record: CloudBuildRecord): String? {
 private fun CloudStatusDot(status: CloudBuildStatus) {
     val color = when (status) {
         CloudBuildStatus.SUCCEEDED -> OrqenEmerald
-        CloudBuildStatus.FAILED -> MaterialTheme.colorScheme.error
-        CloudBuildStatus.AI_FIXING -> MaterialTheme.colorScheme.tertiary
+        CloudBuildStatus.FAILED, CloudBuildStatus.BLOCKED -> MaterialTheme.colorScheme.error
+        CloudBuildStatus.ANALYZING_ERROR, CloudBuildStatus.AI_FIXING -> MaterialTheme.colorScheme.tertiary
         CloudBuildStatus.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.primary
     }
@@ -342,23 +361,11 @@ fun CloudBuildStatusCard(
                     Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (record.status in listOf(
-                    CloudBuildStatus.PREPARING_REPOSITORY, CloudBuildStatus.PUSHING_CHANGES,
-                    CloudBuildStatus.WAITING_FOR_ACTIONS, CloudBuildStatus.BUILDING_APK,
-                    CloudBuildStatus.RUNNING_TESTS, CloudBuildStatus.DOWNLOADING_APK,
-                    CloudBuildStatus.AI_FIXING,
-                )
-            ) {
+            if (record.status.isActive) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
-        if (record.status in listOf(
-                CloudBuildStatus.PREPARING_REPOSITORY, CloudBuildStatus.PUSHING_CHANGES,
-                CloudBuildStatus.WAITING_FOR_ACTIONS, CloudBuildStatus.BUILDING_APK,
-                CloudBuildStatus.RUNNING_TESTS, CloudBuildStatus.DOWNLOADING_APK,
-                CloudBuildStatus.AI_FIXING,
-            )
-        ) {
+        if (record.status.isActive) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
         if (record.status == CloudBuildStatus.SUCCEEDED && record.apkPath != null) {
@@ -695,4 +702,259 @@ private fun formatCloudBuildDuration(seconds: Long): String = when {
     seconds >= 3_600L -> "%dh %dm".format(seconds / 3_600L, (seconds % 3_600L) / 60L)
     seconds >= 60L -> "%dm %ds".format(seconds / 60L, seconds % 60L)
     else -> "${seconds}s"
+}
+
+/**
+ * Top App Bar APK Build Manager button + anchored popup.
+ *
+ * - Spins continuously during Build, Error Analysis, AI Auto-Fix, and Rebuild.
+ * - Opens an anchored popup below the Top App Bar without affecting the running Agent or Build.
+ * - Shows real status, attempt count / retry budget, retry history, live build logs,
+ *   and Download / Install buttons when the verified APK is ready.
+ */
+@Composable
+fun TopBarApkBuildManager(
+    state: AppUiState,
+    onBuildNow: () -> Unit,
+    onCancelBuild: () -> Unit,
+    onInstallApk: () -> Unit,
+    onDownloadApk: () -> Unit,
+    onOpenRun: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val record = state.cloudBuild
+    val status = when {
+        state.cloudBuildRunning -> state.cloudBuildStatus
+        record != null -> record.status
+        else -> state.cloudBuildStatus
+    }
+    val isActive = state.cloudBuildRunning || status.isActive
+    val apkReady = status == CloudBuildStatus.SUCCEEDED && !record?.apkPath.isNullOrBlank()
+    val isBlockedOrFailed = status == CloudBuildStatus.BLOCKED || status == CloudBuildStatus.FAILED
+
+    val infiniteTransition = rememberInfiniteTransition(label = "topBarBuildSpin")
+    val spinAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "topBarBuildRotation",
+    )
+
+    val badgeColor = when {
+        isActive -> MaterialTheme.colorScheme.primary
+        apkReady -> OrqenEmerald
+        isBlockedOrFailed -> MaterialTheme.colorScheme.error
+        else -> Color.Transparent
+    }
+
+    Box {
+        IconButton(onClick = { expanded = !expanded }) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isActive) Icons.Default.Sync else Icons.Default.Build,
+                    contentDescription = stringResource(R.string.cloud_build_manager_title),
+                    tint = when {
+                        isActive -> MaterialTheme.colorScheme.primary
+                        apkReady -> OrqenEmerald
+                        isBlockedOrFailed -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier
+                        .size(21.dp)
+                        .graphicsLayer {
+                            rotationZ = if (isActive) spinAngle else 0f
+                        },
+                )
+                if (badgeColor != Color.Transparent) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(7.dp)
+                            .background(badgeColor, CircleShape),
+                    )
+                }
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .widthIn(min = 300.dp, max = 350.dp)
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Header
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CloudStatusDot(status)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.cloud_build_manager_title),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                        )
+                        Text(
+                            text = stringResource(cloudStatusLabel(status)),
+                            fontSize = 11.sp,
+                            color = when {
+                                apkReady -> OrqenEmerald
+                                isBlockedOrFailed -> MaterialTheme.colorScheme.error
+                                isActive -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    IconButton(onClick = { expanded = false }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                if (isActive) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                // Live status detail + Build count / Retry budget
+                val statusDetail = state.cloudBuildMessage
+                    ?: record?.let { cloudRecordMessage(it) }
+                    ?: record?.lastError
+                if (!statusDetail.isNullOrBlank()) {
+                    Text(
+                        text = statusDetail,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = if (isBlockedOrFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                val attempts = record?.attempt ?: 0
+                val budget = record?.retryBudget ?: com.orqen.harness.cloud.CloudBuildConfig.DEFAULT_MAX_REPAIR_ATTEMPTS
+                val metaParts = buildList {
+                    record?.runNumber?.let { add("#$it") }
+                    record?.headSha?.take(7)?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    add(stringResource(R.string.cloud_build_manager_attempts, attempts + 1, budget + 1))
+                }
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                // Auto-fix retry history
+                val repairs = record?.repairAttempts.orEmpty()
+                if (repairs.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Text(
+                        text = stringResource(R.string.cloud_build_manager_repair_history, repairs.size),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    repairs.takeLast(3).forEach { item ->
+                        Text(
+                            text = "#${item.attempt}: ${item.summary}",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                // Build Logs preview
+                val logText = state.cloudBuildLogTail.ifBlank { record?.logTail.orEmpty() }.ifBlank { record?.lastError.orEmpty() }
+                if (logText.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 140.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(8.dp),
+                        ) {
+                            Text(
+                                text = logText.takeLast(2_400),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+
+                // Actions: Download & Install when APK is ready
+                if (apkReady && record != null) {
+                    CloudApkSummary(record)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { expanded = false; onInstallApk() },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Default.InstallMobile, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(stringResource(R.string.cloud_install_apk), fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { expanded = false; onDownloadApk() },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Default.Download, null, Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(stringResource(R.string.cloud_download_apk), fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                // Control row: Cancel / Rebuild / View on GitHub
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isActive) {
+                        OutlinedButton(
+                            onClick = { onCancelBuild() },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(stringResource(R.string.action_cancel), fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onBuildNow() },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Default.Refresh, null, Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(stringResource(R.string.cloud_build_now), fontSize = 11.sp)
+                        }
+                    }
+                    record?.runHtmlUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                        TextButton(onClick = { onOpenRun(url) }) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.cloud_view_on_github), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

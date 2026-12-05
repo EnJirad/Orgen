@@ -16,15 +16,18 @@ enum class CloudBuildStatus {
     DOWNLOADING_APK,
     SUCCEEDED,
     FAILED,
+    ANALYZING_ERROR,
     AI_FIXING,
+    BLOCKED,
     ;
 
-    val isTerminal: Boolean get() = this == SUCCEEDED || this == FAILED
+    val isTerminal: Boolean get() = this == SUCCEEDED || this == FAILED || this == BLOCKED
 
     val isActive: Boolean
         get() = this == PREPARING_REPOSITORY || this == PUSHING_CHANGES ||
             this == WAITING_FOR_ACTIONS || this == BUILDING_APK ||
-            this == RUNNING_TESTS || this == DOWNLOADING_APK || this == AI_FIXING
+            this == RUNNING_TESTS || this == DOWNLOADING_APK ||
+            this == ANALYZING_ERROR || this == AI_FIXING
 }
 
 /** Where a project is published. One project maps to exactly one GitHub repository. */
@@ -63,6 +66,8 @@ data class BuildRepairAttempt(
 data class CloudBuildRecord(
     val projectId: String,
     val chatId: String? = null,
+    /** Stable Task ID preserved across Build → Analyze → Auto-Fix → Rebuild. */
+    val taskId: String? = null,
     /** Stable ChatMessage ID this build result is bound to when published inline in chat. */
     val messageId: String? = null,
     val status: CloudBuildStatus = CloudBuildStatus.IDLE,
@@ -84,6 +89,9 @@ data class CloudBuildRecord(
     val apkPackageName: String? = null,
     val apkVersionName: String? = null,
     val attempt: Int = 0,
+    val retryBudget: Int = CloudBuildConfig.DEFAULT_MAX_REPAIR_ATTEMPTS,
+    val blockedReason: UnrecoverableBuildReason? = null,
+    val notifiedRunId: Long? = null,
     val lastError: String? = null,
     val logTail: String = "",
     val logFile: String? = null,
@@ -104,11 +112,16 @@ data class PendingCloudCompletion(
     val projectId: String,
     val chatId: String,
     val messageId: String,
+    val taskId: String = messageId,
     val summaryText: String,
     val turnTelemetryJson: String? = null,
     val workReportJson: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val buildStatus: CloudBuildStatus = CloudBuildStatus.PREPARING_REPOSITORY,
+    val retryBudget: Int = CloudBuildConfig.DEFAULT_MAX_REPAIR_ATTEMPTS,
+    val attemptsUsed: Int = 0,
+    val blockedReason: UnrecoverableBuildReason? = null,
+    val fixedIssuesSummary: List<String> = emptyList(),
     val failureMessage: String? = null,
     val published: Boolean = false,
     val notificationSent: Boolean = false,

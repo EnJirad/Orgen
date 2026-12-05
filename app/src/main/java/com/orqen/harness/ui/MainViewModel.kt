@@ -520,6 +520,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val cloudGitHubApi: GitHubApi = GitHubRestApi()
     private val cloudTokenProvider = GitHubCliTokenProvider { arguments -> runGitHubCli(arguments) }
     private var cloudBuildJob: Job? = null
+    @Volatile private var autoFixRepairInFlight: Boolean = false
+    @Volatile private var activeAutoFixRepairDone: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
     private var pendingBuildOnlyAfterConnect = false
     @Volatile private var gitHubCredentialsReady = false
     private val workspaceGit = WorkspaceGit(installer, application.cacheDir)
@@ -4584,7 +4586,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startCloudBuild(project, repository)
     }
 
-    private fun startCloudBuild(project: Project, repository: ProjectRepository) {
+    private fun startCloudBuild(
+        project: Project,
+        repository: ProjectRepository,
+        taskId: String? = null,
+        targetChatId: String? = null,
+    ) {
         if (cloudBuildJob?.isActive == true) {
             _state.update { it.copy(toastMessage = str(R.string.cloud_build_already_running)) }
             return
@@ -4598,7 +4605,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(toastMessage = str(R.string.cloud_not_an_android_project)) }
             return
         }
-        val chatId = _state.value.activeChatId
+        val chatId = targetChatId ?: _state.value.activeChatId
+        val activePending = chatId?.let { cloudStore.loadPendingCompletion(project.id, it) }
+        val effectiveTaskId = taskId ?: activePending?.taskId ?: UUID.randomUUID().toString()
         val startedAt = System.currentTimeMillis()
         _state.update {
             it.copy(
@@ -4655,6 +4664,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         guestPath = projectGuestRoot(project),
                         plan = requireNotNull(AndroidWorkflowTemplate.detect(root)),
                         commitMessage = cloudCommitMessage(project),
+                        taskId = effectiveTaskId,
+                        chatId = chatId,
                         fixer = { _, prompt, _ -> repairBuildWithAgent(project, prompt) },
                     )
                 }
@@ -4666,8 +4677,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             markPendingCloudBuildFailed(project.id, chatId, missingMsg)
                             _state.update {
                                 it.copy(
+                                    isRunning = false,
+                                    activeSessionId = null,
                                     cloudBuildRunning = false,
-                                    cloudBuildStatus = CloudBuildStatus.FAILED,
+                                    cloudBuildStatus = CloudBuildStatus.BLOCKED,
                                     cloudBuildMessage = missingMsg,
                                     androidBuildRunning = false,
                                     androidBuildPhase = AndroidBuildPhase.FAILED,
@@ -4679,9 +4692,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             succeeded = true
                             val saved = attachCloudBuildResult(project, outcome.record, chatId)
+                            val finishedAt = System.currentTimeMillis()
                             val message = str(R.string.cloud_build_succeeded)
                             _state.update {
                                 it.copy(
+                                    isRunning = false,
+                                    activeSessionId = null,
+                                    taskFinishedAtMillis = finishedAt,
+                                    currentTaskRequest = null,
                                     cloudBuildRunning = false,
                                     cloudBuildStatus = CloudBuildStatus.SUCCEEDED,
                                     cloudBuildMessage = message,
@@ -4694,7 +4712,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     androidBuildMessage = message,
                                     androidBuildIssues = emptyList(),
                                     androidBuildLog = outcome.record.logTail,
-                                    androidBuildFinishedAtMillis = System.currentTimeMillis(),
+                                    androidBuildFinishedAtMillis = finishedAt,
                                     androidBuildApkPath = saved.apkPath,
                                     androidBuildApkSizeBytes = saved.apkSizeBytes,
                                     toastMessage = message,
@@ -4706,11 +4724,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     is CloudBuildOutcome.Failure -> {
                         val message = cloudFailureMessage(outcome)
-                        markPendingCloudBuildFailed(project.id, chatId, message)
+                        markPendingCloudBuildFailed(project.id, chatId, message, outcome.reason)
                         _state.update {
                             it.copy(
+                                isRunning = false,
+                                activeSessionId = null,
+                                taskFinishedAtMillis = System.currentTimeMillis(),
+                                currentTaskRequest = null,
                                 cloudBuildRunning = false,
-                                cloudBuildStatus = CloudBuildStatus.FAILED,
+                                cloudBuildStatus = outcome.record.status,
                                 cloudBuildMessage = message,
                                 cloudBuild = outcome.record,
                                 cloudRepository = cloudStore.loadRepository(project.id) ?: it.cloudRepository,
@@ -4730,9 +4752,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } catch (cancelled: CancellationException) {
-                markPendingCloudBuildFailed(project.id, chatId, str(R.string.cloud_cancelled))
+                markPendingCloudBuildFailed(project.id, chatId, str(R.string.cloud_cancelled), UnrecoverableBuildReason.CANCELLED)
                 _state.update {
                     it.copy(
+                        isRunning = false,
+                        activeSessionId = null,
                         cloudBuildRunning = false,
                         cloudBuildStatus = CloudBuildStatus.FAILED,
                         cloudBuildMessage = str(R.string.cloud_cancelled),
@@ -4749,8 +4773,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 markPendingCloudBuildFailed(project.id, chatId, message)
                 _state.update {
                     it.copy(
+                        isRunning = false,
+                        activeSessionId = null,
                         cloudBuildRunning = false,
-                        cloudBuildStatus = CloudBuildStatus.FAILED,
+                        cloudBuildStatus = CloudBuildStatus.BLOCKED,
                         cloudBuildMessage = message,
                         androidBuildRunning = false,
                         androidBuildPhase = AndroidBuildPhase.FAILED,
@@ -4762,21 +4788,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 cloudBuildJob = null
-                finishAndroidBuildForegroundService(
-                    project,
-                    _state.value.cloudBuildMessage ?: str(R.string.cloud_build_failed_title),
-                    failed = !succeeded,
-                )
+                val runId = _state.value.cloudBuild?.runId
+                val alreadyNotified = succeeded && runId != null && cloudStore.hasNotified(project.id, runId)
+                if (succeeded && runId != null && !alreadyNotified) {
+                    cloudStore.markNotified(project.id, runId)
+                }
+                if (!alreadyNotified) {
+                    finishAndroidBuildForegroundService(
+                        project,
+                        _state.value.cloudBuildMessage ?: str(R.string.cloud_build_failed_title),
+                        failed = !succeeded,
+                    )
+                }
             }
         }
     }
 
     fun cancelCloudBuild() {
+        autoFixRepairInFlight = false
+        activeAutoFixRepairDone?.complete(false)
+        activeAutoFixRepairDone = null
         if (cloudBuildJob == null) return
         cloudBuildJob?.cancel()
         cloudBuildJob = null
         _state.update {
             it.copy(
+                isRunning = false,
+                activeSessionId = null,
                 cloudBuildRunning = false,
                 cloudBuildStatus = CloudBuildStatus.FAILED,
                 cloudBuildMessage = str(R.string.cloud_cancelled),
@@ -4841,10 +4879,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startCloudBuildOrAskRepository()
     }
 
-    private fun markPendingCloudBuildFailed(projectId: String, chatId: String?, failureMessage: String) {
+    private fun markPendingCloudBuildFailed(
+        projectId: String,
+        chatId: String?,
+        failureMessage: String,
+        reason: UnrecoverableBuildReason? = null,
+    ) {
         if (chatId.isNullOrBlank()) return
         val existing = cloudStore.loadPendingCompletion(projectId, chatId) ?: return
-        val failed = existing.copy(buildStatus = CloudBuildStatus.FAILED, failureMessage = failureMessage)
+        val terminalStatus = if (reason == UnrecoverableBuildReason.CANCELLED) {
+            CloudBuildStatus.FAILED
+        } else {
+            CloudBuildStatus.BLOCKED
+        }
+        val failed = existing.copy(
+            buildStatus = terminalStatus,
+            blockedReason = reason,
+            failureMessage = failureMessage,
+        )
         cloudStore.savePendingCompletion(failed)
         if (_state.value.activeProject?.id == projectId && _state.value.activeChatId == chatId) {
             _state.update { it.copy(pendingCloudCompletion = failed) }
@@ -4909,17 +4961,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun repairBuildWithAgent(project: Project, prompt: String): Boolean {
-        if (_state.value.activeProject?.id != project.id) return false
-        return withContext(Dispatchers.Main) {
-            if (_state.value.isRunning) {
-                withTimeoutOrNull(5 * 60_000L) { _state.first { !it.isRunning } }
+        val current = _state.value
+        val provider = current.provider
+        val history = current.messages.takeLast(8)
+        val completion = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        autoFixRepairInFlight = true
+        activeAutoFixRepairDone = completion
+        return try {
+            withContext(Dispatchers.Main) {
+                _state.update {
+                    it.copy(
+                        isRunning = true,
+                        liveThinking = true,
+                        toastMessage = str(R.string.cloud_ai_fixing),
+                    )
+                }
             }
-            if (_state.value.isRunning) return@withContext false
-            _state.update {
-                it.copy(toastMessage = str(R.string.cloud_ai_fixing))
+            val sessionId = activeRuntime().startSession(
+                projectId = project.id,
+                projectSlug = project.slug,
+                projectKind = project.kind,
+                prompt = prompt,
+                conversationHistory = history,
+                provider = provider,
+                selectedSkill = null,
+            )
+            withContext(Dispatchers.Main) {
+                _state.update { it.copy(activeSessionId = sessionId) }
             }
-            startPrompt(project, prompt, emptyList(), null)
-            withTimeoutOrNull(30 * 60_000L) { _state.first { !it.isRunning } } != null
+            withTimeoutOrNull(30 * 60_000L) { completion.await() } == true
+        } catch (cancelled: CancellationException) {
+            runCatching { activeRuntime().stopActiveSession() }
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        } finally {
+            autoFixRepairInFlight = false
+            activeAutoFixRepairDone = null
         }
     }
 
@@ -4984,7 +5062,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             append('\n')
             append(str(R.string.cloud_chat_result_time, formatCloudTimestamp(withChat.finishedAtMillis ?: System.currentTimeMillis())))
         }
-        val finalText = pending?.summaryText?.takeIf(String::isNotBlank) ?: fallbackSummary
+        val baseText = pending?.summaryText?.takeIf(String::isNotBlank) ?: fallbackSummary
+        val finalText = if (withChat.repairAttempts.isNotEmpty()) {
+            buildString {
+                append(baseText)
+                append("\n\n")
+                append(str(R.string.cloud_summary_autofix_heading, withChat.repairAttempts.size))
+                withChat.repairAttempts.forEach { fix ->
+                    append("\n- #")
+                    append(fix.attempt)
+                    append(": ")
+                    append(fix.summary.take(180))
+                }
+            }
+        } else {
+            baseText
+        }
         val restoredTelemetry = pending?.turnTelemetryJson?.let { raw ->
             runCatching { com.orqen.harness.intelligence.TurnTelemetry.fromJson(org.json.JSONObject(raw)) }.getOrNull()
         }
@@ -4993,7 +5086,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fromUser = false,
             text = finalText,
             turnTelemetry = restoredTelemetry,
-            cloudBuildResult = withChat,
+            cloudBuildResult = null,
         )
 
         // Persist directly to the target chat even if the user switched chats during build,
@@ -5066,9 +5159,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         CloudBuildStatus.BUILDING_APK -> AndroidBuildStage.COMPILING
         CloudBuildStatus.RUNNING_TESTS -> AndroidBuildStage.COMPILING
         CloudBuildStatus.DOWNLOADING_APK -> AndroidBuildStage.PACKAGING
+        CloudBuildStatus.ANALYZING_ERROR -> AndroidBuildStage.COMPILING
         CloudBuildStatus.AI_FIXING -> AndroidBuildStage.COMPILING
         CloudBuildStatus.SUCCEEDED -> AndroidBuildStage.COMPLETE
-        CloudBuildStatus.FAILED -> AndroidBuildStage.FAILED
+        CloudBuildStatus.FAILED, CloudBuildStatus.BLOCKED -> AndroidBuildStage.FAILED
         CloudBuildStatus.IDLE -> AndroidBuildStage.IDLE
     }
 
@@ -5080,6 +5174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tokenProvider = cloudTokenProvider,
         store = cloudStore,
         publisherFactory = { root, guestPath -> ProjectPublisher(root, guestPath, cloudGitRunner()) },
+        config = CloudBuildConfig(maxRepairAttempts = cloudStore.retryBudget),
         onProgress = onProgress,
     )
 
@@ -6487,10 +6582,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopTask() {
-        if (!_state.value.isRunning) return
+        val buildActive = cloudBuildJob?.isActive == true
+        if (!_state.value.isRunning && !buildActive) return
         steeringToFollowUp = false
         pendingFollowUps.clear()
         _state.update { it.copy(queuedFollowUps = emptyList()) }
+        if (buildActive) cancelCloudBuild()
         AgentRunHost.stop(_state.value.agentKind)
         _state.value.activeProject?.let { clearAgentRunMarker(it.id) }
         viewModelScope.launch { activeRuntime().stopActiveSession() }
@@ -6813,8 +6910,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun onRuntimeEvent(event: RuntimeEvent) {
+        if (autoFixRepairInFlight && (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed)) {
+            // Intermediate AI auto-fix round inside the self-healing build loop:
+            // keep Agent in Running state, suppress premature summary & notification,
+            // and hand control straight back to CloudBuildEngine to rebuild.
+            val repairSucceeded = event is RuntimeEvent.SessionCompleted
+            streamCoalescer.reset()
+            streamingSessionId = null
+            _state.update { it.copy(liveAnswer = "", liveAnswerId = "", activeSessionId = null, liveThinking = false) }
+            activeAutoFixRepairDone?.complete(repairSucceeded)
+            return
+        }
         val deferCompletionForCloudBuild =
             event is RuntimeEvent.SessionCompleted && shouldDeferCompletionForCloudBuild(_state.value.activeProject)
+        var deferredBuildTarget: Pair<Project, com.orqen.harness.cloud.PendingCloudCompletion>? = null
         if (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) {
             // The agent turn is over, so the host no longer owns an agent process.
             // If a Cloud Build APK is still required, hold the completion notification until
@@ -7047,20 +7156,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         nowMillis = finishedAt,
                     )
                     if (deferCompletionForCloudBuild && current.activeProject != null && current.activeChatId != null && pendingSummaryText.isNotBlank()) {
-                        // Hold final summary as PendingCloudCompletion until Cloud Build APK succeeds!
+                        // Hold final summary as PendingCloudCompletion and KEEP Agent Running
+                        // until Cloud Build + Auto-Fix + APK Verification succeed!
                         val withoutLiveAnswer = finishWorkSegment(current.copy(liveAnswer = "", liveAnswerId = ""), finishedAt)
+                        val msgId = current.liveAnswerId.ifBlank { UUID.randomUUID().toString() }
                         val pending = com.orqen.harness.cloud.PendingCloudCompletion(
                             projectId = current.activeProject.id,
                             chatId = current.activeChatId,
-                            messageId = current.liveAnswerId.ifBlank { UUID.randomUUID().toString() },
+                            messageId = msgId,
+                            taskId = msgId,
                             summaryText = pendingSummaryText,
                             turnTelemetryJson = turnTelemetry?.toJson()?.toString(),
                             createdAtMillis = finishedAt,
                             buildStatus = CloudBuildStatus.PREPARING_REPOSITORY,
+                            retryBudget = cloudStore.retryBudget,
                         )
                         cloudStore.savePendingCompletion(pending)
+                        deferredBuildTarget = current.activeProject to pending
                         withoutLiveAnswer.copy(
-                            isRunning = false,
+                            isRunning = true,
                             activeSessionId = null,
                             pendingCloudCompletion = pending,
                             activity = listOf(
@@ -7071,7 +7185,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 ),
                             ) + current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
                             taskFinishedAtMillis = null,
-                            currentTaskRequest = null,
                         )
                     } else {
                         val committed = attachWorkReport(
@@ -7145,7 +7258,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // final results. If Android kills the process, the last displayed timeline
         // is restored as an interrupted work block rather than disappearing.
         persistMessages(includeLiveProcess = true)
-        if (event is RuntimeEvent.SessionCompleted) maybeAutoPublishAndroidProject()
+        val pendingLaunch = deferredBuildTarget
+        if (pendingLaunch != null) {
+            val (proj, pending) = pendingLaunch
+            val repo = _state.value.cloudRepository ?: cloudStore.loadRepository(proj.id)
+            if (repo != null && cloudBuildJob?.isActive != true) {
+                startCloudBuild(proj, repo, taskId = pending.taskId, targetChatId = pending.chatId)
+            }
+        } else if (event is RuntimeEvent.SessionCompleted) {
+            maybeAutoPublishAndroidProject()
+        }
     }
 
     private fun retryWithNextApiKey(event: RuntimeEvent.SessionFailed): Boolean {

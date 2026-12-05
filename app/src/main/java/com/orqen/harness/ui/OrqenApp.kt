@@ -4881,16 +4881,19 @@ private fun WorkspaceScreen(
                 navigationIcon = { IconButton(onClick = requestBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.tab_projects)) } },
                 actions = {
                     if (isAndroidProject) {
-                        IconButton(
-                            onClick = { showAndroidBuild = true },
-                            enabled = !state.isRunning && !state.projectTerminalRunning,
-                        ) {
-                            if (state.androidBuildRunning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Default.PlayArrow, stringResource(R.string.ws_build_run_android))
-                        }
+                        TopBarApkBuildManager(
+                            state = state,
+                            onBuildNow = onStartCloudBuild,
+                            onCancelBuild = onCancelCloudBuild,
+                            onInstallApk = onInstallCloudApk,
+                            onDownloadApk = onDownloadCloudApk,
+                            onOpenRun = onOpenCloudRun,
+                        )
                     }
                     ProjectChatsButton(onClick = { showChats = true })
-                    if (state.isRunning) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+                    if (state.isRunning && !state.cloudBuildRunning) {
+                        CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
@@ -6603,17 +6606,6 @@ private fun ChatTab(
                     } else {
                         Column(Modifier.fillMaxWidth()) {
                             MessageBubble(message, onRunInTerminal, onOpenAttachment)
-                            if (!message.fromUser && message.cloudBuildResult != null) {
-                                val record = message.cloudBuildResult
-                                Spacer(Modifier.height(8.dp))
-                                CloudBuildChatResultCard(
-                                    record = record,
-                                    onInstall = { onInstallCloudApkPath(record.apkPath) },
-                                    onDownload = { onDownloadCloudApkPath(record.apkPath) },
-                                    onOpenLogs = { inspectedCloudLogsRecord = record },
-                                    onOpenRun = onOpenCloudRun,
-                                )
-                            }
                             if (!message.fromUser && message.turnTelemetry != null) {
                                 CompactTurnUsageFooter(
                                     telemetry = message.turnTelemetry,
@@ -6634,44 +6626,8 @@ private fun ChatTab(
                         )
                     }
                 }
-                activeCloudBuild?.let { record ->
-                    item(key = "cloud-build-live") {
-                        CloudBuildStatusCard(
-                            record = record,
-                            onOpenRun = onOpenCloudRun,
-                            onInstall = onInstallCloudApk,
-                            onDownload = onDownloadCloudApk,
-                            onOpenLogs = { inspectedCloudLogsRecord = record },
-                        )
-                    }
-                }
-                if (activeCloudBuild == null && pendingCloudCompletion != null) {
-                    if (pendingCloudCompletion.buildStatus == CloudBuildStatus.FAILED) {
-                        item(key = "cloud-build-failed-${pendingCloudCompletion.messageId}") {
-                            CloudBuildFailedRetryCard(
-                                failureMessage = pendingCloudCompletion.failureMessage
-                                    ?: stringResource(R.string.cloud_build_failed_title),
-                                onRetry = onRetryPendingCloudBuild,
-                            )
-                        }
-                    } else {
-                        item(key = "cloud-build-pending-${pendingCloudCompletion.messageId}") {
-                            CloudBuildStatusCard(
-                                record = CloudBuildRecord(
-                                    projectId = pendingCloudCompletion.projectId,
-                                    chatId = pendingCloudCompletion.chatId,
-                                    messageId = pendingCloudCompletion.messageId,
-                                    status = pendingCloudCompletion.buildStatus,
-                                    messageKey = com.orqen.harness.cloud.CloudMessageKey.PREPARING_REPOSITORY,
-                                ),
-                                onOpenRun = onOpenCloudRun,
-                                onInstall = onInstallCloudApk,
-                                onDownload = onDownloadCloudApk,
-                                onOpenLogs = {},
-                            )
-                        }
-                    }
-                }
+                // APK build status, logs, and Download/Install actions live exclusively in
+                // the Top App Bar APK Build Manager popup — keeping the chat timeline clean.
                 if (telemetryDisplayConfig.showAgentActivity && (liveProcess.isNotEmpty() || thinkingActive)) {
                     item(key = "live-claude-process") {
                         LiveClaudeProcess(

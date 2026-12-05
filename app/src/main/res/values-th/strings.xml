@@ -595,4 +595,11 @@
     <string name="skills_bg_notif_done_title">ติดตั้ง Skill สำเร็จ</string>
     <string name="skills_bg_notif_done_body">%1$s พร้อมใช้งานในแชททันที</string>
     <string name="skills_bg_notif_failed_title">ติดตั้ง Skill ไม่สำเร็จ</string>
+    <string name="cloud_status_analyzing_error">กำลังวิเคราะห์ข้อผิดพลาดของ Build…</string>
+    <string name="cloud_status_blocked">ติดขัด (Blocked)</string>
+    <string name="cloud_summary_autofix_heading">ข้อผิดพลาดของ Build ที่ AI แก้ไขอัตโนมัติ (%1$d รายการ):</string>
+    <string name="cloud_build_manager_title">จัดการบิลด์ APK</string>
+    <string name="cloud_build_manager_attempts">รอบบิลด์ %1$d / %2$d</string>
+    <string name="cloud_build_manager_repair_history">ประวัติการแก้ไขอัตโนมัติ (%1$d)</string>
+    <string name="cloud_build_now">บิลด์ APK</string>
 </resources>

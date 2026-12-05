@@ -65,6 +65,22 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
             storage.put(BUILD_ONLY_KEY, value.toString())
         }
 
+    /** Configurable automatic build-fix retry budget (clamped 1..10, default 5). */
+    var retryBudget: Int
+        get() = storage.get(RETRY_BUDGET_KEY)?.toIntOrNull()?.coerceIn(1, 10)
+            ?: CloudBuildConfig.DEFAULT_MAX_REPAIR_ATTEMPTS
+        set(value) {
+            storage.put(RETRY_BUDGET_KEY, value.coerceIn(1, 10).toString())
+        }
+
+    /** Deduplication guard so a verified build run never sends more than one completion notification. */
+    fun hasNotified(projectId: String, runId: Long): Boolean =
+        storage.get(notifiedRunKey(projectId))?.toLongOrNull() == runId
+
+    fun markNotified(projectId: String, runId: Long) {
+        storage.put(notifiedRunKey(projectId), runId.toString())
+    }
+
     /** Clears cloud state for a project (repository link and build record). */
     fun clearProject(projectId: String) {
         removeRepository(projectId)
@@ -86,6 +102,7 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
     }
 
     private fun pendingKey(projectId: String, chatId: String) = "$PENDING_PREFIX$projectId/$chatId"
+    private fun notifiedRunKey(projectId: String) = "$NOTIFIED_RUN_PREFIX$projectId"
 
     private fun repositoryKey(projectId: String) = "$REPOSITORY_PREFIX$projectId"
     private fun recordKey(projectId: String) = "$RECORD_PREFIX$projectId"
@@ -125,16 +142,26 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
 
     private fun parsePendingCompletion(raw: String): PendingCloudCompletion? = runCatching {
         val json = JSONObject(raw)
+        val messageId = json.getString("messageId")
         PendingCloudCompletion(
             projectId = json.getString("projectId"),
             chatId = json.getString("chatId"),
-            messageId = json.getString("messageId"),
+            messageId = messageId,
+            taskId = json.optString("taskId").ifBlank { messageId },
             summaryText = json.optString("summaryText"),
             turnTelemetryJson = json.optString("turnTelemetryJson").takeIf(String::isNotBlank),
             workReportJson = json.optString("workReportJson").takeIf(String::isNotBlank),
             createdAtMillis = json.optLong("createdAtMillis", 0L),
             buildStatus = runCatching { CloudBuildStatus.valueOf(json.optString("buildStatus")) }
                 .getOrDefault(CloudBuildStatus.PREPARING_REPOSITORY),
+            retryBudget = json.optInt("retryBudget", CloudBuildConfig.DEFAULT_MAX_REPAIR_ATTEMPTS).coerceIn(1, 10),
+            attemptsUsed = json.optInt("attemptsUsed", 0).coerceAtLeast(0),
+            blockedReason = json.optString("blockedReason").takeIf(String::isNotBlank)?.let {
+                runCatching { UnrecoverableBuildReason.valueOf(it) }.getOrNull()
+            },
+            fixedIssuesSummary = json.optJSONArray("fixedIssuesSummary")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf(String::isNotBlank) }
+            }.orEmpty(),
             failureMessage = json.optString("failureMessage").takeIf(String::isNotBlank),
             published = json.optBoolean("published", false),
             notificationSent = json.optBoolean("notificationSent", false),
@@ -145,11 +172,16 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         put("projectId", projectId)
         put("chatId", chatId)
         put("messageId", messageId)
+        put("taskId", taskId)
         put("summaryText", summaryText)
         put("turnTelemetryJson", turnTelemetryJson.orEmpty())
         put("workReportJson", workReportJson.orEmpty())
         put("createdAtMillis", createdAtMillis)
         put("buildStatus", buildStatus.name)
+        put("retryBudget", retryBudget)
+        put("attemptsUsed", attemptsUsed)
+        put("blockedReason", blockedReason?.name.orEmpty())
+        put("fixedIssuesSummary", JSONArray().apply { fixedIssuesSummary.forEach(::put) })
         put("failureMessage", failureMessage.orEmpty())
         put("published", published)
         put("notificationSent", notificationSent)
@@ -161,7 +193,9 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         private const val REPOSITORY_PREFIX = "repository:"
         private const val RECORD_PREFIX = "record:"
         private const val PENDING_PREFIX = "pending:"
+        private const val NOTIFIED_RUN_PREFIX = "notified_run:"
         private const val BUILD_ONLY_KEY = "settings:github_actions_build_only"
+        private const val RETRY_BUDGET_KEY = "settings:github_actions_retry_budget"
 
         fun create(context: Context): CloudBuildStore =
             CloudBuildStore(SharedPreferencesCloudBuildStorage(context))
@@ -169,6 +203,7 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         fun encodeRecordJson(record: CloudBuildRecord): JSONObject = JSONObject().apply {
             put("projectId", record.projectId)
             put("chatId", record.chatId.orEmpty())
+            put("taskId", record.taskId.orEmpty())
             put("messageId", record.messageId.orEmpty())
             put("status", record.status.name)
             put("message", record.message.orEmpty())
@@ -188,6 +223,9 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
             put("apkPackageName", record.apkPackageName.orEmpty())
             put("apkVersionName", record.apkVersionName.orEmpty())
             put("attempt", record.attempt)
+            put("retryBudget", record.retryBudget)
+            put("blockedReason", record.blockedReason?.name.orEmpty())
+            put("notifiedRunId", record.notifiedRunId ?: 0L)
             put("lastError", record.lastError.orEmpty())
             put("logTail", record.logTail)
             put("logFile", record.logFile.orEmpty())
@@ -218,6 +256,7 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         fun parseRecordJson(json: JSONObject): CloudBuildRecord = CloudBuildRecord(
             projectId = json.getString("projectId"),
             chatId = json.optString("chatId").takeIf(String::isNotBlank),
+            taskId = json.optString("taskId").takeIf(String::isNotBlank),
             messageId = json.optString("messageId").takeIf(String::isNotBlank),
             status = runCatching { CloudBuildStatus.valueOf(json.optString("status")) }
                 .getOrDefault(CloudBuildStatus.IDLE),
@@ -240,6 +279,11 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
             apkPackageName = json.optString("apkPackageName").takeIf(String::isNotBlank),
             apkVersionName = json.optString("apkVersionName").takeIf(String::isNotBlank),
             attempt = json.optInt("attempt", 0),
+            retryBudget = json.optInt("retryBudget", CloudBuildConfig.DEFAULT_MAX_REPAIR_ATTEMPTS).coerceIn(1, 10),
+            blockedReason = json.optString("blockedReason").takeIf(String::isNotBlank)?.let {
+                runCatching { UnrecoverableBuildReason.valueOf(it) }.getOrNull()
+            },
+            notifiedRunId = json.optLong("notifiedRunId", 0L).takeIf { it > 0L },
             lastError = json.optString("lastError").takeIf(String::isNotBlank),
             logTail = json.optString("logTail"),
             logFile = json.optString("logFile").takeIf(String::isNotBlank),

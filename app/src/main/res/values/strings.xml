@@ -595,4 +595,11 @@
     <string name="skills_bg_notif_done_title">Skill installed</string>
     <string name="skills_bg_notif_done_body">%1$s is ready to use in chat.</string>
     <string name="skills_bg_notif_failed_title">Skill installation failed</string>
+    <string name="cloud_status_analyzing_error">Analyzing build error…</string>
+    <string name="cloud_status_blocked">Blocked</string>
+    <string name="cloud_summary_autofix_heading">Build errors auto-fixed (%1$d):</string>
+    <string name="cloud_build_manager_title">APK Build Manager</string>
+    <string name="cloud_build_manager_attempts">Build %1$d / %2$d</string>
+    <string name="cloud_build_manager_repair_history">Auto-fix history (%1$d)</string>
+    <string name="cloud_build_now">Build APK</string>
 </resources>
