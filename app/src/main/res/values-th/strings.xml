@@ -627,4 +627,8 @@
     <string name="projects_quick_project_desc">เริ่มแชทและเขียนโค้ดทันทีโดยไม่ต้องตั้งค่า</string>
     <string name="projects_new_project_desc">ตั้งชื่อโปรเจกต์และเลือกเทมเพลต (เช่น Android หรือโปรเจกต์เปล่า)</string>
     <string name="projects_import_short">นำเข้า</string>
+    <string name="aipass_web_state_loading">กำลังโหลด…</string>
+    <string name="aipass_web_state_loaded">โหลดหน้าเว็บแล้ว</string>
+    <string name="aipass_web_state_signed_in">เปิดหน้าแชทเว็บแล้ว</string>
+    <string name="aipass_web_state_error">โหลดไม่สำเร็จ</string>
 </resources>

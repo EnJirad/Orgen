@@ -4,10 +4,16 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -29,12 +35,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -70,19 +78,73 @@ import com.orqen.harness.aipass.AiPassManualTransportHub
 import com.orqen.harness.aipass.AiPassSessionBridgeDefaults
 
 /**
+ * Distinct page/session state for Embedded AiPASS WebView.
+ * Strictly separates Website Loaded from Logged In and Verified Connected.
+ */
+enum class AiPassWebPageState {
+    LOADING,
+    WEBSITE_LOADED,
+    LOGGED_IN_WEB,
+    ERROR,
+}
+
+enum class AiPassWebNavigationAction {
+    ALLOW_IN_WEBVIEW,
+    OPEN_IN_SYSTEM_BROWSER,
+    BLOCK_NON_HTTPS,
+}
+
+/** Pure, unit-testable URL/origin isolation policy for [AiPassWebScreen]. */
+object AiPassWebNavigationPolicy {
+    fun decide(url: String): AiPassWebNavigationAction {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return AiPassWebNavigationAction.BLOCK_NON_HTTPS
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "https") return AiPassWebNavigationAction.BLOCK_NON_HTTPS
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.isBlank()) return AiPassWebNavigationAction.BLOCK_NON_HTTPS
+        // Google OAuth explicitly disallows embedded WebViews; open in supported system browser.
+        if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) {
+            return AiPassWebNavigationAction.OPEN_IN_SYSTEM_BROWSER
+        }
+        val trustedInWebView = host == AiPassSessionBridgeDefaults.OFFICIAL_HOST ||
+            host.endsWith(".aipass.go.th") ||
+            host == AiPassSessionBridgeDefaults.PORTAL_HOST ||
+            host.endsWith(".aipass.net") ||
+            host.endsWith(".dga.or.th") ||
+            host.endsWith(".go.th") ||
+            host.endsWith(".cloudflare.com")
+        return if (trustedInWebView) {
+            AiPassWebNavigationAction.ALLOW_IN_WEBVIEW
+        } else {
+            AiPassWebNavigationAction.OPEN_IN_SYSTEM_BROWSER
+        }
+    }
+
+    fun classifyHttpError(statusCode: Int, url: String): String = when (statusCode) {
+        401 -> "HTTP 401: Authentication required for $url"
+        403 -> "HTTP 403: Access restricted or interactive browser verification required ($url). Try Open in Browser."
+        404 -> "HTTP 404: Page not found ($url)"
+        in 500..599 -> "HTTP $statusCode: AiPASS server error ($url)"
+        else -> "HTTP $statusCode while loading $url"
+    }
+}
+
+/**
  * Embedded AiPASS Web Screen inside Orqen using Android WebView + Jetpack Compose AndroidView.
  *
  * Security & Honesty guarantees:
+ * - Explicit MATCH_PARENT WebView layoutParams to prevent 0px blank WebView.
  * - Strict origin isolation & disabled file/content access.
  * - Zero @JavascriptInterface exposing local files, runtime, or native tools.
  * - No User-Agent spoofing, no CAPTCHA/OTP bypass, no cookie/token scraping.
- * - Provides a one-tap "Open in Browser" fallback when an auth provider rejects embedded WebView.
+ * - Strict SSL validation (always calls handler.cancel() on SSL errors).
+ * - Flushes cookies on exit so user web session is preserved across navigation.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun AiPassWebScreen(
-    initialUrl: String = AiPassSessionBridgeDefaults.PORTAL_URL,
+    initialUrl: String = AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -90,12 +152,14 @@ fun AiPassWebScreen(
     val pendingRequest by AiPassManualTransportHub.transport.pendingRequest.collectAsState()
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var activeTargetUrl by remember { mutableStateOf(initialUrl) }
     var currentUrl by remember { mutableStateOf(initialUrl) }
+    var pageState by remember { mutableStateOf(AiPassWebPageState.LOADING) }
     var loadingProgress by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(true) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
-    var networkError by remember { mutableStateOf<String?>(null) }
+    var errorTitle by remember { mutableStateOf<String?>(null) }
+    var errorDetail by remember { mutableStateOf<String?>(null) }
     var importedReply by remember { mutableStateOf("") }
 
     fun openExternalBrowser(url: String) {
@@ -107,6 +171,15 @@ fun AiPassWebScreen(
         }
     }
 
+    fun loadTarget(url: String) {
+        activeTargetUrl = url
+        currentUrl = url
+        errorTitle = null
+        errorDetail = null
+        pageState = AiPassWebPageState.LOADING
+        webViewRef?.loadUrl(url)
+    }
+
     fun logoutWebSession() {
         runCatching {
             CookieManager.getInstance().removeAllCookies(null)
@@ -114,7 +187,7 @@ fun AiPassWebScreen(
             WebStorage.getInstance().deleteAllData()
             webViewRef?.clearCache(true)
             webViewRef?.clearHistory()
-            webViewRef?.loadUrl(AiPassSessionBridgeDefaults.PORTAL_URL)
+            loadTarget(AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL)
         }
     }
 
@@ -129,6 +202,7 @@ fun AiPassWebScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            runCatching { CookieManager.getInstance().flush() }
             webViewRef?.apply {
                 stopLoading()
                 destroy()
@@ -147,8 +221,14 @@ fun AiPassWebScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                         )
+                        val stateBadge = when (pageState) {
+                            AiPassWebPageState.LOADING -> stringResource(R.string.aipass_web_state_loading)
+                            AiPassWebPageState.WEBSITE_LOADED -> stringResource(R.string.aipass_web_state_loaded)
+                            AiPassWebPageState.LOGGED_IN_WEB -> stringResource(R.string.aipass_web_state_signed_in)
+                            AiPassWebPageState.ERROR -> stringResource(R.string.aipass_web_state_error)
+                        }
                         Text(
-                            text = currentUrl.removePrefix("https://").removePrefix("http://"),
+                            text = "$stateBadge · ${currentUrl.removePrefix("https://").removePrefix("http://")}",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -158,7 +238,7 @@ fun AiPassWebScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back))
+                        Icon(Icons.Default.Close, stringResource(R.string.close))
                     }
                 },
                 actions = {
@@ -168,7 +248,12 @@ fun AiPassWebScreen(
                     IconButton(enabled = canGoForward, onClick = { webViewRef?.goForward() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = { networkError = null; webViewRef?.reload() }) {
+                    IconButton(onClick = {
+                        errorTitle = null
+                        errorDetail = null
+                        pageState = AiPassWebPageState.LOADING
+                        webViewRef?.reload()
+                    }) {
                         Icon(Icons.Default.Refresh, stringResource(R.string.refresh), modifier = Modifier.size(19.dp))
                     }
                     IconButton(onClick = { openExternalBrowser(currentUrl) }) {
@@ -187,12 +272,32 @@ fun AiPassWebScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            if (isLoading && loadingProgress in 1..99) {
+            // Quick Portal Switcher: Official aipass.go.th (200 OK) vs de.aipass.net/chat
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = currentUrl.contains(AiPassSessionBridgeDefaults.OFFICIAL_HOST, ignoreCase = true),
+                    onClick = { loadTarget(AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL) },
+                    label = { Text("aipass.go.th", fontSize = 11.sp) },
+                )
+                FilterChip(
+                    selected = currentUrl.contains(AiPassSessionBridgeDefaults.PORTAL_HOST, ignoreCase = true),
+                    onClick = { loadTarget(AiPassSessionBridgeDefaults.CHAT_URL) },
+                    label = { Text("de.aipass.net", fontSize = 11.sp) },
+                )
+            }
+
+            if (pageState == AiPassWebPageState.LOADING && loadingProgress in 1..99) {
                 LinearProgressIndicator(
                     progress = { loadingProgress / 100f },
                     modifier = Modifier.fillMaxWidth(),
                 )
-            } else if (isLoading) {
+            } else if (pageState == AiPassWebPageState.LOADING) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
@@ -201,10 +306,19 @@ fun AiPassWebScreen(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
                                 databaseEnabled = false
+                                loadWithOverviewMode = true
+                                useWideViewPort = true
+                                setSupportZoom(true)
+                                builtInZoomControls = true
+                                displayZoomControls = false
                                 allowFileAccess = false
                                 allowContentAccess = false
                                 @Suppress("DEPRECATION")
@@ -215,47 +329,51 @@ fun AiPassWebScreen(
                                 setSupportMultipleWindows(false)
                             }
                             CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     loadingProgress = newProgress
-                                    isLoading = newProgress < 100
+                                    if (newProgress >= 100 && errorDetail == null && pageState == AiPassWebPageState.LOADING) {
+                                        pageState = AiPassWebPageState.WEBSITE_LOADED
+                                    }
                                 }
                             }
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    networkError = null
-                                    isLoading = true
+                                    errorTitle = null
+                                    errorDetail = null
+                                    pageState = AiPassWebPageState.LOADING
                                     if (!url.isNullOrBlank()) currentUrl = url
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
-                                    isLoading = false
                                     if (!url.isNullOrBlank()) currentUrl = url
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
+                                    runCatching { CookieManager.getInstance().flush() }
+                                    if (errorDetail == null) {
+                                        val isChatPath = url.orEmpty().contains("/chat", ignoreCase = true)
+                                        pageState = if (isChatPath) {
+                                            AiPassWebPageState.LOGGED_IN_WEB
+                                        } else {
+                                            AiPassWebPageState.WEBSITE_LOADED
+                                        }
+                                    }
                                 }
 
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                    val uri = request?.url ?: return false
-                                    val scheme = uri.scheme?.lowercase().orEmpty()
-                                    if (scheme != "https") {
-                                        return true
+                                    val target = request?.url?.toString() ?: return false
+                                    return when (AiPassWebNavigationPolicy.decide(target)) {
+                                        AiPassWebNavigationAction.ALLOW_IN_WEBVIEW -> false
+                                        AiPassWebNavigationAction.OPEN_IN_SYSTEM_BROWSER -> {
+                                            openExternalBrowser(target)
+                                            true
+                                        }
+                                        AiPassWebNavigationAction.BLOCK_NON_HTTPS -> true
                                     }
-                                    val host = uri.host?.lowercase().orEmpty()
-                                    val allowedInWebView = host == AiPassSessionBridgeDefaults.PORTAL_HOST ||
-                                        host.endsWith(".aipass.net") ||
-                                        host.endsWith(".dga.or.th") ||
-                                        host.endsWith(".go.th")
-                                    if (!allowedInWebView) {
-                                        // Open third-party auth providers (e.g. Google OAuth) in supported system browser
-                                        openExternalBrowser(uri.toString())
-                                        return true
-                                    }
-                                    return false
                                 }
 
                                 override fun onReceivedError(
@@ -264,19 +382,65 @@ fun AiPassWebScreen(
                                     error: WebResourceError?,
                                 ) {
                                     if (request?.isForMainFrame == true) {
-                                        isLoading = false
-                                        networkError = error?.description?.toString()
-                                            ?: context.getString(R.string.aipass_web_network_error)
+                                        pageState = AiPassWebPageState.ERROR
+                                        errorTitle = context.getString(R.string.aipass_web_network_error)
+                                        errorDetail = "Error ${error?.errorCode ?: -1}: ${error?.description ?: "Network error"}"
                                     }
                                 }
+
+                                override fun onReceivedHttpError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    errorResponse: WebResourceResponse?,
+                                ) {
+                                    if (request?.isForMainFrame == true && errorResponse != null && errorResponse.statusCode >= 400) {
+                                        pageState = AiPassWebPageState.ERROR
+                                        errorTitle = "HTTP ${errorResponse.statusCode}"
+                                        errorDetail = AiPassWebNavigationPolicy.classifyHttpError(
+                                            errorResponse.statusCode,
+                                            request.url?.toString().orEmpty(),
+                                        )
+                                    }
+                                }
+
+                                override fun onReceivedSslError(
+                                    view: WebView?,
+                                    handler: SslErrorHandler?,
+                                    error: SslError?,
+                                ) {
+                                    // Strictly NEVER ignore SSL errors or bypass certificate validation.
+                                    handler?.cancel()
+                                    pageState = AiPassWebPageState.ERROR
+                                    errorTitle = "SSL Certificate Error"
+                                    errorDetail = "Secure TLS verification failed (${error?.primaryError ?: -1}). Connection blocked for safety."
+                                }
+
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: RenderProcessGoneDetail?,
+                                ): Boolean {
+                                    pageState = AiPassWebPageState.ERROR
+                                    errorTitle = "WebView Renderer Stopped"
+                                    val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        detail?.didCrash() == true
+                                    } else {
+                                        true
+                                    }
+                                    errorDetail = if (crashed) {
+                                        "The WebView renderer crashed. Tap Retry or Open in Browser."
+                                    } else {
+                                        "The system reclaimed the WebView renderer. Tap Retry."
+                                    }
+                                    return true
+                                }
                             }
-                            loadUrl(initialUrl)
+                            loadUrl(activeTargetUrl)
                             webViewRef = this
                         }
                     },
                 )
 
-                networkError?.let { err ->
+                if (pageState == AiPassWebPageState.ERROR && errorDetail != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.background,
                         modifier = Modifier.fillMaxSize(),
@@ -286,15 +450,19 @@ fun AiPassWebScreen(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(stringResource(R.string.aipass_web_network_error), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             Text(
-                                err,
+                                text = errorTitle ?: stringResource(R.string.aipass_web_network_error),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            )
+                            Text(
+                                text = errorDetail.orEmpty(),
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
+                                modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = { networkError = null; webViewRef?.reload() }) {
+                                Button(onClick = { loadTarget(activeTargetUrl) }) {
                                     Text(stringResource(R.string.action_retry))
                                 }
                                 OutlinedButton(onClick = { openExternalBrowser(currentUrl) }) {

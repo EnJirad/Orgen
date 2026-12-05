@@ -55,8 +55,11 @@ enum class AiPassSessionMode(val storageId: String) {
 }
 
 object AiPassSessionBridgeDefaults {
-    const val PORTAL_URL = "https://de.aipass.net/chat"
+    const val OFFICIAL_PORTAL_URL = "https://aipass.go.th/"
+    const val PORTAL_URL = OFFICIAL_PORTAL_URL
+    const val CHAT_URL = "https://de.aipass.net/chat"
     const val PORTAL_HOST = "de.aipass.net"
+    const val OFFICIAL_HOST = "aipass.go.th"
 }
 
 data class AiPassAccountInfo(

@@ -627,4 +627,8 @@
     <string name="projects_quick_project_desc">Start chatting and coding immediately without setup</string>
     <string name="projects_new_project_desc">Name your project and choose a template (Android or blank)</string>
     <string name="projects_import_short">Import</string>
+    <string name="aipass_web_state_loading">Loading…</string>
+    <string name="aipass_web_state_loaded">Website Loaded</string>
+    <string name="aipass_web_state_signed_in">Web Session Active</string>
+    <string name="aipass_web_state_error">Load Failed</string>
 </resources>
