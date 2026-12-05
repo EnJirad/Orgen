@@ -208,4 +208,53 @@ class CloudBuildStoreTest {
         assertTrue(store.claimCompletionNotification("proj-1", "chat-2", "run:43:chat-1"))
         assertTrue(store.claimCompletionNotification("proj-2", "chat-1", "run:43:chat-1"))
     }
+
+    @Test
+    fun aTaskIsNotifiedOnceEvenWhenEveryCompletionPathRuns() {
+        val store = CloudBuildStore(MemoryStorage())
+        // The Task ID is the single deduplication key: the live build job, the recovery worker
+        // after a process death and the "reused existing APK" path all report the same task, and
+        // the user must still get exactly one notification.
+        val taskId = "task-9f21"
+        val paths = listOf("task:$taskId", "task:$taskId", "task:$taskId")
+        val claimed = paths.map { store.claimCompletionNotification("proj-1", "chat-1", it) }
+
+        assertEquals(listOf(true, false, false), claimed)
+    }
+
+    @Test
+    fun aNewTaskInTheSameChatMayNotifyAgain() {
+        val store = CloudBuildStore(MemoryStorage())
+        assertTrue(store.claimCompletionNotification("proj-1", "chat-1", "task:first"))
+        // A different task in the same conversation is a different completion.
+        assertTrue(store.claimCompletionNotification("proj-1", "chat-1", "task:second"))
+        // ... and the first task still cannot notify twice.
+        assertFalse(store.claimCompletionNotification("proj-1", "chat-1", "task:first"))
+    }
+
+    @Test
+    fun pendingCompletionKeepsTheFullRecoveryStateAcrossARestart() {
+        val storage = MemoryStorage()
+        val pending = PendingCloudCompletion(
+            projectId = "proj-1",
+            chatId = "chat-1",
+            messageId = "msg-500",
+            taskId = "task-500",
+            summaryText = "Implemented the feature.",
+            createdAtMillis = 1_700_000_000_000L,
+            buildStatus = CloudBuildStatus.DOWNLOADING_APK,
+            retryBudget = 3,
+            attemptsUsed = 2,
+        )
+        CloudBuildStore(storage).savePendingCompletion(pending)
+
+        // A new process only has the persisted JSON to continue from.
+        val restored = requireNotNull(CloudBuildStore(storage).loadPendingCompletion("proj-1", "chat-1"))
+        assertEquals("msg-500", restored.messageId)
+        assertEquals("task-500", restored.taskId)
+        assertEquals(1_700_000_000_000L, restored.createdAtMillis)
+        assertEquals(CloudBuildStatus.DOWNLOADING_APK, restored.buildStatus)
+        assertEquals(3, restored.retryBudget)
+        assertEquals(2, restored.attemptsUsed)
+    }
 }
