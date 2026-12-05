@@ -383,10 +383,10 @@ class AiPassBridgeAdapter(
                 dataSource = com.orqen.harness.intelligence.UsageDataSource.LOCAL_ESTIMATE,
             )
             AiPassResponseStatus.CANCELLED -> AiPassTransportResult.Failure(
-                message = envelope.error.ifBlank { "Manual AiPASS Web exchange cancelled." },
+                message = envelope.error.orEmpty().ifBlank { "Manual AiPASS Web exchange cancelled." },
             )
             else -> AiPassTransportResult.Failure(
-                message = envelope.error.ifBlank { "Manual AiPASS Web exchange failed." },
+                message = envelope.error.orEmpty().ifBlank { "Manual AiPASS Web exchange failed." },
             )
         }
     }
