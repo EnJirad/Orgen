@@ -42,6 +42,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,8 +53,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.orqen.harness.aipass.AiPassBrowserSessionController
+import com.orqen.harness.aipass.AiPassBrowserSessionState
+import com.orqen.harness.aipass.AiPassCustomTabsLauncher
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -97,7 +106,21 @@ fun AiPassProviderSettingsCard(
     onOpenAiPassWeb: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val browserSessionController = remember(context) { AiPassBrowserSessionController.getInstance(context) }
+    val browserSession by browserSessionController.snapshot.collectAsState()
     val uriHandler = LocalUriHandler.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                browserSessionController.onReturnedToApp()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var sessionMode by rememberSaveable(initialConfig.sessionMode) { mutableStateOf(initialConfig.sessionMode) }
     var endpointUrl by rememberSaveable(initialConfig.endpointUrl) { mutableStateOf(initialConfig.endpointUrl) }
     var wireProtocol by rememberSaveable(initialConfig.wireProtocol) { mutableStateOf(initialConfig.wireProtocol) }
@@ -253,36 +276,88 @@ fun AiPassProviderSettingsCard(
                     }
                 }
 
-                // Primary Embedded Web Action: Open AiPASS Web inside Orqen + Disconnect
+                // Browser Session Status (strictly separate from Coordinator Transport Status)
+                val browserStatusText = when (browserSession.state) {
+                    AiPassBrowserSessionState.IDLE -> stringResource(R.string.aipass_browser_idle)
+                    AiPassBrowserSessionState.BROWSER_OPENED -> stringResource(R.string.aipass_browser_opened)
+                    AiPassBrowserSessionState.AUTHENTICATION_IN_PROGRESS -> stringResource(R.string.aipass_browser_auth_in_progress)
+                    AiPassBrowserSessionState.RETURNED_TO_APP -> stringResource(R.string.aipass_browser_returned)
+                    AiPassBrowserSessionState.AUTHENTICATION_VERIFIED -> stringResource(R.string.aipass_browser_verified)
+                    AiPassBrowserSessionState.WEBVIEW_SESSION_AUTHENTICATED -> stringResource(R.string.aipass_browser_webview_auth)
+                    AiPassBrowserSessionState.TRANSPORT_CONNECTED -> stringResource(R.string.aipass_state_connected)
+                    AiPassBrowserSessionState.SESSION_EXPIRED -> stringResource(R.string.aipass_state_expired)
+                    AiPassBrowserSessionState.AUTHENTICATION_FAILED -> stringResource(R.string.aipass_browser_auth_failed)
+                }
+                Text(
+                    text = "${stringResource(R.string.aipass_browser_session_label)}: $browserStatusText",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                // Primary Browser Actions: Open AiPASS / Sign in with Google via Chrome Custom Tabs
+                // (shares the exact same persistent Chrome browser session; never fakes Connected)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
                         onClick = {
-                            connectionState = AiPassConnectionState.AUTHENTICATING
-                            testStatusOk = null
-                            testStatusMessage = null
-                            onOpenAiPassWeb()
+                            if (AiPassCustomTabsLauncher.launch(context, AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL)) {
+                                browserSessionController.onCustomTabOpened(
+                                    AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL,
+                                    forGoogleAuth = true,
+                                )
+                                connectionState = AiPassConnectionState.AUTHENTICATING
+                            } else {
+                                browserSessionController.onAuthenticationFailed("No compatible browser installed")
+                            }
                         },
                         modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.aipass_open_web_cta), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.aipass_google_signin_cta), fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (connectionState != AiPassConnectionState.NOT_CONNECTED) {
+                    OutlinedButton(
+                        onClick = {
+                            testStatusOk = null
+                            testStatusMessage = null
+                            onOpenAiPassWeb()
+                        },
+                        modifier = Modifier.height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(stringResource(R.string.aipass_open_web_short), fontSize = 12.sp)
+                    }
+                }
+                if (connectionState != AiPassConnectionState.NOT_CONNECTED || browserSession.state != AiPassBrowserSessionState.IDLE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (AiPassCustomTabsLauncher.launch(context, browserSession.lastUrl)) {
+                                    browserSessionController.onCustomTabOpened(browserSession.lastUrl, forGoogleAuth = false)
+                                }
+                            },
+                            modifier = Modifier.weight(1f).height(38.dp),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(stringResource(R.string.aipass_open_custom_tab_short), fontSize = 11.sp)
+                        }
                         OutlinedButton(
                             onClick = {
                                 connectionState = AiPassConnectionState.NOT_CONNECTED
+                                browserSessionController.onDisconnectOrLogout()
                                 testStatusOk = null
                                 testStatusMessage = null
                             },
-                            modifier = Modifier.height(44.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(38.dp),
+                            shape = RoundedCornerShape(10.dp),
                         ) {
-                            Text(stringResource(R.string.aipass_disconnect_cta), fontSize = 12.sp)
+                            Text(stringResource(R.string.aipass_disconnect_cta), fontSize = 11.sp)
                         }
                     }
                 }

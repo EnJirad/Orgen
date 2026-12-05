@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -66,7 +67,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +78,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.orqen.harness.R
+import com.orqen.harness.aipass.AiPassBrowserSessionController
+import com.orqen.harness.aipass.AiPassBrowserSessionState
+import com.orqen.harness.aipass.AiPassCustomTabsLauncher
 import com.orqen.harness.aipass.AiPassManualTransportHub
 import com.orqen.harness.aipass.AiPassSessionBridgeDefaults
 
@@ -148,7 +155,10 @@ fun AiPassWebScreen(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
+    val browserSessionController = remember(context) { AiPassBrowserSessionController.getInstance(context) }
+    val browserSession by browserSessionController.snapshot.collectAsState()
     val pendingRequest by AiPassManualTransportHub.transport.pendingRequest.collectAsState()
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -162,12 +172,22 @@ fun AiPassWebScreen(
     var errorDetail by remember { mutableStateOf<String?>(null) }
     var importedReply by remember { mutableStateOf("") }
 
-    fun openExternalBrowser(url: String) {
-        runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                browserSessionController.onReturnedToApp()
             }
-            context.startActivity(intent)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun openInCustomTab(url: String, forGoogleAuth: Boolean = false) {
+        val launched = AiPassCustomTabsLauncher.launch(context, url)
+        if (launched) {
+            browserSessionController.onCustomTabOpened(url, forGoogleAuth = forGoogleAuth)
+        } else {
+            browserSessionController.onAuthenticationFailed("No compatible browser found to open $url")
         }
     }
 
@@ -187,6 +207,7 @@ fun AiPassWebScreen(
             WebStorage.getInstance().deleteAllData()
             webViewRef?.clearCache(true)
             webViewRef?.clearHistory()
+            browserSessionController.onDisconnectOrLogout()
             loadTarget(AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL)
         }
     }
@@ -256,7 +277,7 @@ fun AiPassWebScreen(
                     }) {
                         Icon(Icons.Default.Refresh, stringResource(R.string.refresh), modifier = Modifier.size(19.dp))
                     }
-                    IconButton(onClick = { openExternalBrowser(currentUrl) }) {
+                    IconButton(onClick = { openInCustomTab(currentUrl, forGoogleAuth = false) }) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.aipass_web_open_external), modifier = Modifier.size(19.dp))
                     }
                     IconButton(onClick = ::logoutWebSession) {
@@ -290,6 +311,32 @@ fun AiPassWebScreen(
                     onClick = { loadTarget(AiPassSessionBridgeDefaults.CHAT_URL) },
                     label = { Text("de.aipass.net", fontSize = 11.sp) },
                 )
+            }
+
+            // Honest notice when returning from Chrome Custom Tabs (separate cookie storage from WebView)
+            if (browserSession.state == AiPassBrowserSessionState.RETURNED_TO_APP && browserSession.usedCustomTabs) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.aipass_custom_tab_cookie_notice),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = { openInCustomTab(AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL, forGoogleAuth = false) },
+                        ) {
+                            Text(stringResource(R.string.aipass_open_custom_tab_short), fontSize = 11.sp)
+                        }
+                    }
+                }
             }
 
             if (pageState == AiPassWebPageState.LOADING && loadingProgress in 1..99) {
@@ -326,7 +373,8 @@ fun AiPassWebScreen(
                                 @Suppress("DEPRECATION")
                                 allowUniversalAccessFromFileURLs = false
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                setSupportMultipleWindows(false)
+                                setSupportMultipleWindows(true)
+                                javaScriptCanOpenWindowsAutomatically = true
                             }
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -337,6 +385,21 @@ fun AiPassWebScreen(
                                     if (newProgress >= 100 && errorDetail == null && pageState == AiPassWebPageState.LOADING) {
                                         pageState = AiPassWebPageState.WEBSITE_LOADED
                                     }
+                                }
+
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: Message?,
+                                ): Boolean {
+                                    // Handle OAuth/login popups cleanly by routing them into Chrome Custom Tabs
+                                    // instead of silently failing inside WebView.
+                                    val hitUrl = view?.hitTestResult?.extra
+                                    val target = hitUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                                        ?: AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL
+                                    openInCustomTab(target, forGoogleAuth = true)
+                                    return false
                                 }
                             }
                             webViewClient = object : WebViewClient() {
@@ -357,6 +420,7 @@ fun AiPassWebScreen(
                                     if (errorDetail == null) {
                                         val isChatPath = url.orEmpty().contains("/chat", ignoreCase = true)
                                         pageState = if (isChatPath) {
+                                            browserSessionController.onWebViewChatPageReached(url.orEmpty())
                                             AiPassWebPageState.LOGGED_IN_WEB
                                         } else {
                                             AiPassWebPageState.WEBSITE_LOADED
@@ -369,7 +433,11 @@ fun AiPassWebScreen(
                                     return when (AiPassWebNavigationPolicy.decide(target)) {
                                         AiPassWebNavigationAction.ALLOW_IN_WEBVIEW -> false
                                         AiPassWebNavigationAction.OPEN_IN_SYSTEM_BROWSER -> {
-                                            openExternalBrowser(target)
+                                            val isGoogle = target.contains("accounts.google.com", ignoreCase = true)
+                                            // For Google OAuth, open the AiPASS portal in Chrome Custom Tabs so
+                                            // Google Login + AiPASS share the same persistent Chrome session.
+                                            val launchUrl = if (isGoogle) AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL else target
+                                            openInCustomTab(launchUrl, forGoogleAuth = isGoogle)
                                             true
                                         }
                                         AiPassWebNavigationAction.BLOCK_NON_HTTPS -> true
@@ -465,7 +533,7 @@ fun AiPassWebScreen(
                                 Button(onClick = { loadTarget(activeTargetUrl) }) {
                                     Text(stringResource(R.string.action_retry))
                                 }
-                                OutlinedButton(onClick = { openExternalBrowser(currentUrl) }) {
+                                OutlinedButton(onClick = { openInCustomTab(currentUrl, forGoogleAuth = false) }) {
                                     Text(stringResource(R.string.aipass_web_open_external))
                                 }
                             }

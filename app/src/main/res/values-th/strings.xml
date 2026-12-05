@@ -631,4 +631,16 @@
     <string name="aipass_web_state_loaded">โหลดหน้าเว็บแล้ว</string>
     <string name="aipass_web_state_signed_in">เปิดหน้าแชทเว็บแล้ว</string>
     <string name="aipass_web_state_error">โหลดไม่สำเร็จ</string>
+    <string name="aipass_browser_session_label">สถานะเซสชันเบราว์เซอร์</string>
+    <string name="aipass_browser_idle">ยังไม่ได้เปิด</string>
+    <string name="aipass_browser_opened">เปิดเบราว์เซอร์แล้ว (Custom Tab)</string>
+    <string name="aipass_browser_auth_in_progress">กำลังเข้าสู่ระบบด้วย Google…</string>
+    <string name="aipass_browser_returned">กลับมาที่ Orqen แล้ว (เซสชันอยู่ใน Custom Tab)</string>
+    <string name="aipass_browser_verified">ยืนยันการเข้าสู่ระบบแล้ว</string>
+    <string name="aipass_browser_webview_auth">เซสชันใน WebView พร้อมใช้งาน</string>
+    <string name="aipass_browser_auth_failed">เข้าสู่ระบบไม่สำเร็จ</string>
+    <string name="aipass_google_signin_cta">เข้าสู่ระบบด้วย Google</string>
+    <string name="aipass_open_web_short">WebView</string>
+    <string name="aipass_open_custom_tab_short">เปิดใน Custom Tab</string>
+    <string name="aipass_custom_tab_cookie_notice">กลับมาจาก Chrome Custom Tabs แล้ว คุกกี้ของ Chrome แยกจาก WebView — แตะ "เปิดใน Custom Tab" เพื่อใช้บัญชี Google ที่ล็อกอินไว้แล้วโดยไม่ต้องล็อกอินใหม่</string>
 </resources>

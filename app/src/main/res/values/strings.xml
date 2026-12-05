@@ -631,4 +631,16 @@
     <string name="aipass_web_state_loaded">Website Loaded</string>
     <string name="aipass_web_state_signed_in">Web Session Active</string>
     <string name="aipass_web_state_error">Load Failed</string>
+    <string name="aipass_browser_session_label">Browser session</string>
+    <string name="aipass_browser_idle">Not opened</string>
+    <string name="aipass_browser_opened">Browser opened (Custom Tab)</string>
+    <string name="aipass_browser_auth_in_progress">Google authentication in progress…</string>
+    <string name="aipass_browser_returned">Returned to Orqen (session kept in Custom Tab)</string>
+    <string name="aipass_browser_verified">Authentication verified</string>
+    <string name="aipass_browser_webview_auth">WebView session active</string>
+    <string name="aipass_browser_auth_failed">Authentication failed</string>
+    <string name="aipass_google_signin_cta">Sign in with Google</string>
+    <string name="aipass_open_web_short">WebView</string>
+    <string name="aipass_open_custom_tab_short">Open in Custom Tab</string>
+    <string name="aipass_custom_tab_cookie_notice">Returned from Chrome Custom Tabs. Chrome cookies are separate from WebView — tap Open in Custom Tab to use your logged-in Google session without signing in again.</string>
 </resources>
