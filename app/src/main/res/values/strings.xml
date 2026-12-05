@@ -624,4 +624,6 @@
     <string name="aipass_timeline_header">Collaboration (%1$d rounds · %2$d msgs)</string>
     <string name="aipass_usage_breakdown_title">Role usage breakdown</string>
     <string name="aipass_usage_unknown">Unknown</string>
+    <string name="projects_quick_project_desc">Start chatting and coding immediately without setup</string>
+    <string name="projects_new_project_desc">Name your project and choose a template (Android or blank)</string>
 </resources>

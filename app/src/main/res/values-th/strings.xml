@@ -624,4 +624,6 @@
     <string name="aipass_timeline_header">ไทม์ไลน์การทำงานร่วมกัน (%1$d รอบ · %2$d ข้อความ)</string>
     <string name="aipass_usage_breakdown_title">สรุปการใช้งานแยกตามบทบาท</string>
     <string name="aipass_usage_unknown">ไม่ทราบ (Unknown)</string>
+    <string name="projects_quick_project_desc">เริ่มแชทและเขียนโค้ดทันทีโดยไม่ต้องตั้งค่า</string>
+    <string name="projects_new_project_desc">ตั้งชื่อโปรเจกต์และเลือกเทมเพลต (เช่น Android หรือโปรเจกต์เปล่า)</string>
 </resources>
