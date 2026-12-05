@@ -88,6 +88,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Every time Orqen comes back to the foreground the chat, the held completion and the APK
+     * Build Manager are re-synced. This is what makes the result of a build that finished while
+     * the app was backgrounded appear immediately instead of only after re-entering the project.
+     */
+    override fun onResume() {
+        super.onResume()
+        if (inRecovery) return
+        mainViewModel.onAppForeground()
+    }
+
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)

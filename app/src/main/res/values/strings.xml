@@ -11,6 +11,7 @@
     <string name="tab_files">Files</string>
     <string name="tab_terminal">Terminal</string>
     <string name="tab_changes">Changes</string>
+    <string name="tab_aipass">AiPASS</string>
     <string name="tab_preview">Browser</string>
 
     <!-- Common Actions -->
@@ -597,6 +598,7 @@
     <string name="skills_bg_notif_failed_title">Skill installation failed</string>
     <string name="cloud_status_analyzing_error">Analyzing build error…</string>
     <string name="cloud_status_blocked">Blocked</string>
+    <string name="cloud_chat_build_failed_note">The GitHub Actions APK build did not finish successfully. The summary above is kept so nothing is lost.</string>
     <string name="cloud_summary_autofix_heading">Build errors auto-fixed (%1$d):</string>
     <string name="cloud_build_manager_title">APK Build Manager</string>
     <string name="cloud_build_manager_attempts">Build %1$d / %2$d</string>
@@ -619,6 +621,7 @@
     <string name="browser_screenshot">Shot</string>
     <string name="browser_clear_data">Clear cookies &amp; site data</string>
     <string name="browser_data_cleared">Browser cookies and site storage cleared</string>
+    <string name="browser_retry">Retry</string>
     <string name="browser_empty_title">Universal Project Browser</string>
     <string name="browser_empty_subtitle">Enter a URL, search query, localhost:port, or tap Preview to open your project.</string>
     <string name="aipass_open_web_cta">Open AiPASS Web</string>

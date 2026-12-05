@@ -312,6 +312,7 @@ private enum class WorkspaceTab(@StringRes val labelRes: Int, val icon: ImageVec
     TERMINAL(R.string.tab_terminal, Icons.Default.Terminal),
     CHANGES(R.string.tab_changes, Icons.Default.Code),
     PREVIEW(R.string.tab_preview, Icons.Default.Preview),
+    AIPASS(R.string.tab_aipass, Icons.Default.Language),
 }
 
 @Composable
@@ -4845,6 +4846,13 @@ private fun WorkspaceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
+    // The AiPASS surface only exists while AiPASS is the active provider; falling back keeps the
+    // workspace valid when the user switches to another agent while that tab was selected.
+    LaunchedEffect(state.agentKind) {
+        if (selectedTab == WorkspaceTab.AIPASS && state.agentKind != AgentKind.AIPASS) {
+            selectedTab = WorkspaceTab.CHAT
+        }
+    }
     var showChats by rememberSaveable { mutableStateOf(false) }
     var showAndroidBuild by rememberSaveable { mutableStateOf(false) }
     val activeChat = state.projectChats.firstOrNull { it.id == state.activeChatId }
@@ -5018,7 +5026,13 @@ private fun WorkspaceScreen(
         },
         bottomBar = {
             if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                WorkspaceTab.entries.filter { it != WorkspaceTab.CHANGES }.forEach { tab ->
+                WorkspaceTab.entries
+                    .filter { it != WorkspaceTab.CHANGES }
+                    // The AiPASS tab is the dedicated AiPASS web surface; it only exists while
+                    // AiPASS is the active provider, so the Chat/Files/Terminal/Browser tabs of
+                    // every other provider stay exactly as before.
+                    .filter { it != WorkspaceTab.AIPASS || state.agentKind == AgentKind.AIPASS }
+                    .forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab,
                         onClick = {
@@ -5176,6 +5190,9 @@ private fun WorkspaceScreen(
                     onUndoFileChange,
                     onKeepFileChange,
                 )
+                WorkspaceTab.AIPASS -> {
+                    AiPassWebScreen(onClose = { selectedTab = WorkspaceTab.CHAT })
+                }
                 WorkspaceTab.PREVIEW -> {
                     val activeProj = state.activeProject
                     val wsRoot = activeProj?.slug?.takeIf { it.isNotBlank() }?.let { slug ->

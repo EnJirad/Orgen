@@ -60,6 +60,8 @@
     <string name="cloud_start_build">สร้าง APK บน GitHub Actions</string>
     <string name="cloud_build_running">กำลังสร้างบน GitHub Actions…</string>
     <string name="cloud_build_already_running">มีการสร้างบนคลาวด์กำลังทำงานอยู่แล้ว</string>
+    <string name="cloud_connect_github_first">กรุณาเชื่อมต่อ GitHub repository ก่อนบิลด์ APK</string>
+    <string name="cloud_no_repository_note">โปรเจกต์นี้ยังไม่ได้เชื่อมต่อ GitHub repository จึงไม่สามารถบิลด์ APK ได้</string>
     <string name="cloud_wait_for_agent">โปรดรอให้ AI ทำงานเสร็จก่อนสร้าง</string>
     <string name="cloud_not_an_android_project">โปรเจกต์นี้ไม่ใช่โปรเจกต์แอนดรอยด์</string>
     <string name="cloud_cancel_build">ยกเลิกการสร้าง</string>

@@ -366,6 +366,32 @@ class AiPassBridgeAdapter(
             }
             append(userPrompt.trim())
         }
+        // Preferred path: the embedded AiPASS page is alive, so the prompt is typed into that
+        // page's own composer and the finished answer is read back — the user just types in the
+        // Orqen chat and never copies anything between the two AIs.
+        if (AiPassWebBridge.isAttached()) {
+            when (val webResult = AiPassWebBridge.ask(combinedPrompt)) {
+                is AiPassWebBridgeResult.Success -> {
+                    totalRequests++
+                    return AiPassTransportResult.Success(
+                        content = webResult.content,
+                        durationMs = webResult.durationMs,
+                        model = "AiPASS Web",
+                        dataSource = com.orqen.harness.intelligence.UsageDataSource.LOCAL_ESTIMATE,
+                    )
+                }
+                AiPassWebBridgeResult.Cancelled -> return AiPassTransportResult.Failure(
+                    message = "AiPASS web request was cancelled.",
+                )
+                AiPassWebBridgeResult.Timeout -> return AiPassTransportResult.Failure(
+                    message = "AiPASS web page did not finish the answer in time. Check the AiPASS tab and try again.",
+                )
+                AiPassWebBridgeResult.NotAttached -> Unit
+                AiPassWebBridgeResult.NotSignedIn -> Unit
+                AiPassWebBridgeResult.ComposerNotFound -> Unit
+                is AiPassWebBridgeResult.Failed -> Unit
+            }
+        }
         val outgoing = AiPassOutgoingRequest(
             workflowId = "aipass-manual",
             sessionId = "aipass-web",

@@ -109,6 +109,20 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         storage.put(dispatchedShaKey(projectId), sha)
     }
 
+    /**
+     * Claims the single Android completion notification for a finished chat turn.
+     *
+     * Two independent code paths can finish the same held summary (the live build job and the
+     * recovery pass that runs when the app returns to the foreground), so the claim is persisted:
+     * only the first caller with a new [token] receives `true`.
+     */
+    fun claimCompletionNotification(projectId: String, chatId: String, token: String): Boolean {
+        val key = "$COMPLETION_NOTIFIED_PREFIX$projectId/$chatId"
+        if (storage.get(key) == token) return false
+        storage.put(key, token)
+        return true
+    }
+
     private fun pendingKey(projectId: String, chatId: String) = "$PENDING_PREFIX$projectId/$chatId"
     private fun notifiedRunKey(projectId: String) = "$NOTIFIED_RUN_PREFIX$projectId"
     private fun dispatchedShaKey(projectId: String) = "$DISPATCHED_SHA_PREFIX$projectId"
@@ -203,6 +217,7 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
         private const val RECORD_PREFIX = "record:"
         private const val PENDING_PREFIX = "pending:"
         private const val NOTIFIED_RUN_PREFIX = "notified_run:"
+        private const val COMPLETION_NOTIFIED_PREFIX = "completion_notified:"
         private const val DISPATCHED_SHA_PREFIX = "dispatched_sha:"
         private const val BUILD_ONLY_KEY = "settings:github_actions_build_only"
         private const val RETRY_BUDGET_KEY = "settings:github_actions_retry_budget"

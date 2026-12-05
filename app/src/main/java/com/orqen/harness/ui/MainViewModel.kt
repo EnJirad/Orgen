@@ -3519,6 +3519,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // user always sees the real remote before pushing or building.
         refreshCloudRepository()
         syncLatestCloudBuild()
+        // A held summary that was waiting for a build when the app was closed must be picked up
+        // here, otherwise the chat looks frozen until the project is reopened a few times.
+        resumePendingCloudCompletion()
         viewModelScope.launch {
             val pending = activeRuntime().loadPendingChanges(project.id)
             if (_state.value.activeProject?.id == project.id) _state.update { it.copy(changes = pending) }
@@ -4601,12 +4604,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository: ProjectRepository,
         taskId: String? = null,
         targetChatId: String? = null,
+        /**
+         * True when the build belongs to the turn that is still marked Running on purpose
+         * (the summary is being held until the APK is ready). Without this the deferred build
+         * refused to start because the agent appeared busy — the turn then hung forever.
+         */
+        allowWhileRunning: Boolean = false,
     ) {
         if (cloudBuildJob?.isActive == true) {
             _state.update { it.copy(toastMessage = str(R.string.cloud_build_already_running)) }
             return
         }
-        if (_state.value.isRunning) {
+        if (_state.value.isRunning && !allowWhileRunning) {
             _state.update { it.copy(toastMessage = str(R.string.cloud_wait_for_agent)) }
             return
         }
@@ -4832,7 +4841,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (succeeded && runId != null && !alreadyNotified) {
                     cloudStore.markNotified(project.id, runId)
                 }
-                if (!alreadyNotified) {
+                // The summary is already written & persisted above (success: APK downloaded,
+                // version synced, card attached; failure: summary published with the failure
+                // note). Only now may Android be told the task finished — exactly once.
+                val token = "${if (succeeded) "run" else "failed"}:${runId ?: 0}:${chatId.orEmpty()}"
+                val claimChat = chatId ?: _state.value.activeChatId
+                val claimed = claimChat == null ||
+                    cloudStore.claimCompletionNotification(project.id, claimChat, token)
+                if (!alreadyNotified && claimed) {
                     finishAndroidBuildForegroundService(
                         project,
                         _state.value.cloudBuildMessage ?: str(R.string.cloud_build_failed_title),
@@ -4956,6 +4972,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startCloudBuildOrAskRepository()
     }
 
+    /**
+     * Publishes the held summary and clears the pending record when a build fails/cancels.
+     *
+     * The AI's summary is NEVER dropped: it is written into the chat together with the failure
+     * note. No notification is sent here — the build job's own `finally` block reports the
+     * failure after this has run, so the user always sees the summary before being told.
+     */
     private fun markPendingCloudBuildFailed(
         projectId: String,
         chatId: String?,
@@ -4964,57 +4987,330 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (chatId.isNullOrBlank()) return
         val existing = cloudStore.loadPendingCompletion(projectId, chatId) ?: return
-        // NEVER let the AI's held summary vanish when a build fails or is cancelled:
-        // publish it safely into the chat along with the build status note.
-        if (existing.summaryText.isNotBlank() && !existing.published) {
-            val messageId = existing.messageId.ifBlank { UUID.randomUUID().toString() }
-            val restoredTelemetry = existing.turnTelemetryJson?.let { raw ->
-                runCatching { com.orqen.harness.intelligence.TurnTelemetry.fromJson(org.json.JSONObject(raw)) }.getOrNull()
-            }
-            val recoveredMessage = ChatMessage(
-                id = messageId,
-                fromUser = false,
-                text = existing.summaryText,
-                turnTelemetry = restoredTelemetry,
-                cloudBuildResult = null,
+        if (!existing.published) {
+            publishPendingSummary(
+                projectId = projectId,
+                chatId = chatId,
+                pending = existing,
+                extraText = failureNote(failureMessage),
             )
-            val isActiveChat = _state.value.activeProject?.id == projectId && _state.value.activeChatId == chatId
-            if (isActiveChat) {
-                _state.update { current ->
-                    val alreadyExists = current.messages.any { it.id == messageId && it.text.isNotBlank() }
-                    current.copy(
-                        messages = if (alreadyExists) current.messages else current.messages + recoveredMessage,
-                        pendingCloudCompletion = null,
-                    )
-                }
-                persistMessages()
-            } else {
-                val savedMessages = preferences.loadMessages(projectId, chatId)
-                val alreadyExists = savedMessages.any { it.id == messageId && it.text.isNotBlank() }
-                if (!alreadyExists) {
-                    preferences.saveMessages(projectId, chatId, savedMessages + recoveredMessage)
-                }
-            }
         }
+        cloudStore.savePendingCompletion(
+            existing.copy(
+                published = true,
+                buildStatus = CloudBuildStatus.FAILED,
+                failureMessage = failureMessage,
+                blockedReason = reason,
+            ),
+        )
         cloudStore.clearPendingCompletion(projectId, chatId)
         if (_state.value.activeProject?.id == projectId && _state.value.activeChatId == chatId) {
             _state.update { it.copy(pendingCloudCompletion = null) }
         }
     }
 
+    /** Human-readable suffix appended to a held summary when the APK build did not succeed. */
+    private fun failureNote(failureMessage: String): String = buildString {
+        append("\n\n---\n\n")
+        append(str(R.string.cloud_chat_build_failed_note))
+        append('\n')
+        append(failureMessage.trim())
+    }
+
+    /**
+     * Writes a held summary into its own chat (active or not) exactly once, identified by the
+     * pending `messageId`, and removes it from the pending store.
+     */
+    private fun publishPendingSummary(
+        projectId: String,
+        chatId: String,
+        pending: com.orqen.harness.cloud.PendingCloudCompletion,
+        extraText: String? = null,
+        fixedIssues: List<String> = emptyList(),
+    ) {
+        val messageId = pending.messageId.ifBlank { UUID.randomUUID().toString() }
+        val restoredTelemetry = pending.turnTelemetryJson?.let { raw ->
+            runCatching { com.orqen.harness.intelligence.TurnTelemetry.fromJson(org.json.JSONObject(raw)) }.getOrNull()
+        }
+        val body = buildString {
+            append(pending.summaryText.trim())
+            if (fixedIssues.isNotEmpty()) {
+                append("\n\n")
+                append(str(R.string.cloud_summary_autofix_heading, fixedIssues.size))
+                fixedIssues.forEach { append("\n- ").append(it.take(180)) }
+            }
+            if (!extraText.isNullOrBlank()) append(extraText)
+        }
+        val message = ChatMessage(
+            id = messageId,
+            fromUser = false,
+            text = body,
+            turnTelemetry = restoredTelemetry,
+            cloudBuildResult = null,
+        )
+        val isActiveChat = _state.value.activeProject?.id == projectId && _state.value.activeChatId == chatId
+        if (isActiveChat) {
+            _state.update { current ->
+                if (current.messages.any { it.id == messageId }) {
+                    current.copy(
+                        messages = current.messages.map {
+                            if (it.id == messageId) it.copy(text = body, turnTelemetry = restoredTelemetry) else it
+                        },
+                    )
+                } else {
+                    current.copy(messages = current.messages + message)
+                }
+            }
+            persistMessages(includeLiveProcess = false)
+        } else {
+            val saved = preferences.loadMessages(projectId, chatId)
+            val index = saved.indexOfFirst { it.id == messageId }
+            val merged = if (index >= 0) {
+                saved.toMutableList().also { it[index] = saved[index].copy(text = body, turnTelemetry = restoredTelemetry) }
+            } else {
+                saved + message
+            }
+            preferences.saveMessages(projectId, chatId, merged)
+        }
+    }
+
+    /**
+     * Decides whether the held summary really needs a new APK build.
+     *
+     * Called right after a turn finishes while "Build with GitHub Actions only" is enabled.
+     * Pure conversational turns (clean worktree, an APK already built) must not sit in a fake
+     * "building" state, so the worktree is inspected first:
+     * - uncommitted changes  -> run the full push + Auto Build cycle;
+     * - nothing to publish   -> reuse the verified APK (or build once if none exists yet);
+     * - no repository yet    -> ask the user to link one instead of faking a build.
+     */
+    private fun runDeferredCloudCompletion(
+        project: Project,
+        pending: com.orqen.harness.cloud.PendingCloudCompletion,
+    ) {
+        viewModelScope.launch {
+            if (cloudBuildJob?.isActive == true) return@launch
+            val current = cloudStore.loadPendingCompletion(project.id, pending.chatId) ?: pending
+            val root = runCatching { projectWorkspaceRoot(project) }.getOrNull()
+            val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id)
+            val changed = if (root == null) {
+                false
+            } else {
+                withContext(Dispatchers.IO) {
+                    runCatching { workspaceGit.status(root, projectGuestRoot(project)).isNotEmpty() }
+                        .getOrDefault(true)
+                }
+            }
+
+            /** Publishes the held summary without an APK so a turn can never hang in Running. */
+            fun finishWithoutBuild(note: String?, failed: Boolean) {
+                publishPendingSummary(project.id, current.chatId, current, extraText = note)
+                cloudStore.clearPendingCompletion(project.id, current.chatId)
+                markDeferredTurnFinished(project)
+                notifyCompletionOnce(
+                    project,
+                    current.chatId,
+                    failed = failed,
+                    token = "no-build:${current.messageId}:${failed}",
+                )
+            }
+
+            if (changed) {
+                if (repository == null) {
+                    // Nothing can be published without a repository: keep the summary and tell
+                    // the user honestly instead of waiting for a build that cannot start.
+                    _state.update { it.copy(toastMessage = str(R.string.cloud_connect_github_first)) }
+                    finishWithoutBuild(failureNote(str(R.string.cloud_no_repository_note)), failed = true)
+                    return@launch
+                }
+                startCloudBuild(
+                    project,
+                    repository,
+                    taskId = current.taskId,
+                    targetChatId = current.chatId,
+                    allowWhileRunning = true,
+                )
+                if (cloudBuildJob?.isActive != true) {
+                    finishWithoutBuild(failureNote(str(R.string.cloud_build_failed_title)), failed = true)
+                }
+                return@launch
+            }
+
+            val record = cloudStore.loadRecord(project.id)
+            val existingApk = record?.apkPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+            when {
+                record != null && existingApk != null -> {
+                    // Nothing to publish: keep the already verified APK and finish the turn now.
+                    finishPendingFromExistingBuild(project, current, record)
+                }
+                repository != null -> {
+                    startCloudBuild(
+                        project,
+                        repository,
+                        taskId = current.taskId,
+                        targetChatId = current.chatId,
+                        allowWhileRunning = true,
+                    )
+                    if (cloudBuildJob?.isActive != true) {
+                        finishWithoutBuild(failureNote(str(R.string.cloud_build_failed_title)), failed = true)
+                    }
+                }
+                else -> {
+                    // No repository, nothing to build: publish the summary honestly, no APK.
+                    finishWithoutBuild(null, failed = false)
+                }
+            }
+        }
+    }
+
+    /** Finishes a held turn using an APK that was already built and verified earlier. */
+    private fun finishPendingFromExistingBuild(
+        project: Project,
+        pending: com.orqen.harness.cloud.PendingCloudCompletion,
+        record: CloudBuildRecord,
+    ) {
+        viewModelScope.launch {
+            refreshAndroidApkInfoSuspending(project)
+            val saved = attachCloudBuildResult(project, record, pending.chatId)
+            markDeferredTurnFinished(project, saved.apkPath)
+            notifyCompletionOnce(
+                project,
+                pending.chatId,
+                failed = false,
+                token = "run:${saved.runId ?: 0}:${pending.messageId}",
+            )
+        }
+    }
+
+    /** Stops the Running state for a held turn and leaves the Top Bar icon in a consistent state. */
+    private fun markDeferredTurnFinished(project: Project, apkPath: String? = null) {
+        val finishedAt = System.currentTimeMillis()
+        saveAndroidBuildRecord(project.id)
+        _state.update {
+            it.copy(
+                isRunning = false,
+                activeSessionId = null,
+                taskFinishedAtMillis = finishedAt,
+                currentTaskRequest = null,
+                cloudBuildRunning = false,
+                pendingCloudCompletion = null,
+                androidBuildApkPath = apkPath ?: it.androidBuildApkPath,
+            )
+        }
+    }
+
+    /**
+     * Sends the one Android completion notification for a finished turn.
+     *
+     * [token] identifies the terminal state (build run id / message id) so the live build job and
+     * the recovery pass can never both notify for the same turn.
+     */
+    private fun notifyCompletionOnce(project: Project, chatId: String, failed: Boolean, token: String) {
+        if (!cloudStore.claimCompletionNotification(project.id, chatId, token)) return
+        finishAgentRunForegroundService(
+            detail = if (failed) {
+                str(R.string.rt_exec_could_not_finish)
+            } else {
+                str(R.string.rt_exec_finished_in, project.name)
+            },
+            failed = failed,
+        )
+    }
+
+    /**
+     * Resumes a held summary after a restart, a process death or a return to the foreground.
+     *
+     * Without this the chat stayed stale until the user left and re-entered the project several
+     * times, because nothing re-checked the pending record once the coroutine that owned the
+     * build was gone.
+     */
+    fun resumePendingCloudCompletion() {
+        val project = _state.value.activeProject ?: return
+        val chatId = _state.value.activeChatId ?: return
+        if (cloudBuildJob?.isActive == true) return
+        val pending = cloudStore.loadPendingCompletion(project.id, chatId) ?: return
+        val record = cloudStore.loadRecord(project.id)
+        viewModelScope.launch {
+            if (cloudBuildJob?.isActive == true) return@launch
+            when {
+                record == null || record.status == CloudBuildStatus.IDLE -> {
+                    runDeferredCloudCompletion(project, pending)
+                }
+                record.status == CloudBuildStatus.SUCCEEDED -> {
+                    val apk = record.apkPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+                    if (apk != null) {
+                        finishPendingFromExistingBuild(project, pending, record)
+                    } else {
+                        runDeferredCloudCompletion(project, pending)
+                    }
+                }
+                record.status == CloudBuildStatus.FAILED || record.status == CloudBuildStatus.BLOCKED -> {
+                    val message = record.message ?: str(R.string.cloud_build_failed_title)
+                    markPendingCloudBuildFailed(project.id, chatId, message, record.blockedReason)
+                    markDeferredTurnFinished(project)
+                    notifyCompletionOnce(project, chatId, failed = true, token = "failed:${record.runId ?: 0}:${pending.messageId}")
+                }
+                else -> {
+                    // The build was interrupted (process death / app update). Nothing is running
+                    // in this process, so the record is inconsistent: retry while budget remains.
+                    recoverInterruptedCloudBuild(record)
+                    if (pending.attemptsUsed < pending.retryBudget) {
+                        runDeferredCloudCompletion(project, pending)
+                    } else {
+                        val message = str(R.string.cloud_unrecoverable_max_attempts)
+                        markPendingCloudBuildFailed(
+                            project.id,
+                            chatId,
+                            message,
+                            UnrecoverableBuildReason.MAX_ATTEMPTS,
+                        )
+                        markDeferredTurnFinished(project)
+                        notifyCompletionOnce(project, chatId, failed = true, token = "abandoned:${pending.messageId}")
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Called whenever Orqen returns to the foreground.
+     *
+     * Re-reads the chat from disk (a build that finished while the screen was detached writes its
+     * summary there), then resumes any held completion and re-syncs the APK Build Manager so the
+     * UI is current immediately instead of only after leaving and re-entering the project.
+     */
+    fun onAppForeground() {
+        val project = _state.value.activeProject ?: return
+        val chatId = _state.value.activeChatId ?: return
+        if (!_state.value.isRunning && !_state.value.cloudBuildRunning) {
+            val saved = preferences.loadMessages(project.id, chatId)
+            val merged = mergePersistedMessages(_state.value.messages, saved)
+            if (merged !== _state.value.messages) {
+                _state.update { it.copy(messages = merged) }
+            }
+        }
+        resumePendingCloudCompletion()
+        syncLatestCloudBuild()
+    }
+
+    /**
+     * True when this turn must stay Running until the GitHub Actions APK cycle finishes.
+     *
+     * Deliberately conservative: as soon as "Build with GitHub Actions only" is enabled and the
+     * project is an Android project linked to a repository, the final summary, the Completed
+     * state AND the Android notification are all held back. Whether a real build is required is
+     * decided afterwards by [runDeferredCloudCompletion] from the worktree state.
+     *
+     * This closes the race that used to notify "task completed" first and only then start a
+     * build because of files left uncommitted by an earlier turn — the user saw "done" while the
+     * APK was still being downloaded and no summary had been written yet.
+     */
     private fun shouldDeferCompletionForCloudBuild(project: Project?): Boolean {
         if ((!cloudStore.buildOnlyEnabled && !_state.value.githubActionsBuildOnly) || project == null) return false
         val root = runCatching { projectWorkspaceRoot(project) }.getOrNull() ?: return false
         if (!_state.value.androidProjectDetected && AndroidWorkflowTemplate.detect(root) == null) return false
         val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id)
-        if (repository == null) return false
-        // Pure conversational Q&A (no file changes and no tool commands) finishes normally;
-        // any coding/build task MUST wait for GitHub Actions APK build + APK sync + summary first.
-        val current = _state.value
-        val hadCodeOrToolWork = turnHadCodeOrToolWork ||
-            current.changes.isNotEmpty() ||
-            current.liveProcess.any { it.isCommand || it.title.startsWith("Running ") || it.title == str(R.string.vm_files_changed) }
-        return hadCodeOrToolWork
+        return repository != null
     }
 
     private fun exportCloudApk(apk: File): String {
@@ -7360,10 +7656,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val pendingLaunch = deferredBuildTarget
         if (pendingLaunch != null) {
             val (proj, pending) = pendingLaunch
-            val repo = _state.value.cloudRepository ?: cloudStore.loadRepository(proj.id)
-            if (repo != null && cloudBuildJob?.isActive != true) {
-                startCloudBuild(proj, repo, taskId = pending.taskId, targetChatId = pending.chatId)
-            }
+            runDeferredCloudCompletion(proj, pending)
         } else if (event is RuntimeEvent.SessionCompleted) {
             maybeAutoPublishAndroidProject()
         }

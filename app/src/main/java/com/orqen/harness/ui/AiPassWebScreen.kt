@@ -83,6 +83,7 @@ import com.orqen.harness.aipass.AiPassBrowserSessionState
 import com.orqen.harness.aipass.AiPassCustomTabsLauncher
 import com.orqen.harness.aipass.AiPassManualTransportHub
 import com.orqen.harness.aipass.AiPassSessionBridgeDefaults
+import com.orqen.harness.aipass.AiPassWebBridge
 
 /**
  * Distinct page/session state for Embedded AiPASS WebView.
@@ -157,17 +158,36 @@ internal object AiPassRetainedWebViewHost {
         val existing = retained
         if (existing != null) {
             (existing.parent as? ViewGroup)?.removeView(existing)
+            // Re-attached after Compose rebuilt the screen: wake the renderer so the page keeps
+            // painting instead of staying on an empty black surface.
+            runCatching {
+                existing.onResume()
+                existing.resumeTimers()
+                existing.invalidate()
+            }
             return existing to false
         }
-        val created = WebView(context.applicationContext).apply {
+        // The Activity context is required for a correctly themed, paintable WebView. Creating it
+        // with applicationContext produced a black surface on several devices.
+        val created = WebView(resolveWindowContext(context)).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            setBackgroundColor(android.graphics.Color.WHITE)
         }
         configure(created)
         retained = created
         return created to true
+    }
+
+    private fun resolveWindowContext(context: android.content.Context): android.content.Context {
+        var current: android.content.Context? = context
+        while (current is android.content.ContextWrapper) {
+            if (current is android.app.Activity) return current
+            current = current.baseContext
+        }
+        return context
     }
 
     fun currentUrl(): String? = retained?.url ?: initializedUrl
@@ -288,6 +308,7 @@ fun AiPassWebScreen(
 
     fun logoutWebSession() {
         runCatching {
+            AiPassWebBridge.detach()
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
             WebStorage.getInstance().deleteAllData()
@@ -658,12 +679,17 @@ fun AiPassWebScreen(
                                     } else {
                                         "The system reclaimed the WebView renderer. Tap Retry."
                                     }
+                                    AiPassWebBridge.detach()
                                     AiPassRetainedWebViewHost.destroyAndClear()
                                     return true
                                 }
                             }
 
                         webViewRef = webView
+                        // Bind the live page to the chat bridge: while this page is open, prompts
+                        // typed in the Orqen chat are typed into AiPASS itself and the finished
+                        // answer is read straight back into the conversation.
+                        AiPassWebBridge.attach(webView)
                         if (newlyCreated || webView.url.isNullOrBlank()) {
                             webView.loadUrl(activeTargetUrl)
                         } else {

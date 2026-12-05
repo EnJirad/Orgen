@@ -11,6 +11,7 @@
     <string name="tab_files">ไฟล์</string>
     <string name="tab_terminal">เทอร์มินัล</string>
     <string name="tab_changes">การเปลี่ยนแปลง</string>
+    <string name="tab_aipass">AiPASS</string>
     <string name="tab_preview">เบราว์เซอร์</string>
 
     <!-- Common Actions -->
@@ -597,6 +598,7 @@
     <string name="skills_bg_notif_failed_title">ติดตั้ง Skill ไม่สำเร็จ</string>
     <string name="cloud_status_analyzing_error">กำลังวิเคราะห์ข้อผิดพลาดของ Build…</string>
     <string name="cloud_status_blocked">ติดขัด (Blocked)</string>
+    <string name="cloud_chat_build_failed_note">การบิลด์ APK บน GitHub Actions ไม่สำเร็จ บทสรุปด้านบนถูกเก็บไว้ให้แล้วเพื่อไม่ให้ข้อมูลหาย</string>
     <string name="cloud_summary_autofix_heading">ข้อผิดพลาดของ Build ที่ AI แก้ไขอัตโนมัติ (%1$d รายการ):</string>
     <string name="cloud_build_manager_title">จัดการบิลด์ APK</string>
     <string name="cloud_build_manager_attempts">รอบบิลด์ %1$d / %2$d</string>
@@ -619,6 +621,7 @@
     <string name="browser_screenshot">แคปหน้าจอ</string>
     <string name="browser_clear_data">ล้างคุกกี้และข้อมูลเว็บ</string>
     <string name="browser_data_cleared">ล้างคุกกี้และข้อมูลเว็บไซต์แล้ว</string>
+    <string name="browser_retry">ลองใหม่</string>
     <string name="browser_empty_title">เบราว์เซอร์กลางสำหรับโปรเจกต์</string>
     <string name="browser_empty_subtitle">พิมพ์ URL, คำค้นหา, localhost:port หรือกด พรีวิว เพื่อเปิดโปรเจกต์ของคุณ</string>
     <string name="aipass_open_web_cta">เปิดหน้าเว็บ AiPASS</string>

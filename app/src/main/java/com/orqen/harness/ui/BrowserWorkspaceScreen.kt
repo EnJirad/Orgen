@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -475,7 +477,48 @@ fun BrowserWorkspaceScreen(
                         factory = { ctx ->
                             engine.obtainWebView(projectId, activeTab.tabId, contextForCustomTabs = ctx)
                         },
+                        update = { webView ->
+                            // Compose may re-attach a retained WebView after a tab switch or a
+                            // recomposition; resuming its renderer keeps the page painted.
+                            engine.resumeRendering(webView)
+                        },
                     )
+                }
+                // A themed backdrop + progress indicator means a slow or failing navigation never
+                // looks like an unexplained black screen.
+                if (activeTab.isLoading && activeTab.progress in 0..99) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.65f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = OrqenEmerald)
+                    }
+                }
+                activeTab.lastError?.takeIf { activeTab.url.isNotBlank() }?.let { error ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f),
+                        modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = error,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TextButton(onClick = {
+                                scope.launch { engine.reload(projectId, activeTab.tabId) }
+                            }) {
+                                Text(stringResource(R.string.browser_retry), fontSize = 11.sp)
+                            }
+                        }
+                    }
                 }
             }
         }

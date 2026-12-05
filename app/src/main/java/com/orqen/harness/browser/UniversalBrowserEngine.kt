@@ -203,14 +203,23 @@ class UniversalBrowserEngine private constructor(
         val existing = webViews[tabId]
         if (existing != null) {
             (existing.parent as? ViewGroup)?.removeView(existing)
+            resumeRendering(existing)
             return existing
         }
         val pathHandler = WorkspacePathHandler { workspaceRoots[projectId] }
-        val wv = WebView(appContext).apply {
+        // A WebView created with the plain application context has no window theme and can paint
+        // an empty black surface on several Android builds. Always prefer the Activity context
+        // supplied by Compose, and fall back to the application context only for headless tooling.
+        val creationContext = resolveWindowContext(contextForCustomTabs ?: appContext)
+        val wv = WebView(creationContext).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            // Never leave the surface unpainted: the page itself draws over this colour, so a slow
+            // or blocked navigation shows a themed backdrop instead of a black rectangle.
+            setBackgroundColor(android.graphics.Color.WHITE)
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -431,6 +440,48 @@ class UniversalBrowserEngine private constructor(
         webViews[tabId]?.let { wv ->
             (wv.parent as? ViewGroup)?.removeView(wv)
         }
+    }
+
+    /**
+     * Wakes a retained WebView back up after Compose re-attaches it.
+     *
+     * A detached WebView stops its renderer timers; without resuming them the view keeps showing
+     * the last frame (or an empty black surface) even though the page is loaded.
+     */
+    fun resumeRendering(webView: WebView) {
+        runCatching {
+            webView.onResume()
+            webView.resumeTimers()
+            webView.invalidate()
+        }
+    }
+
+    /** Resumes the retained WebView of [tabId] after it is attached to the window. */
+    fun resumeWebView(tabId: String) {
+        webViews[tabId]?.let(::resumeRendering)
+    }
+
+    /** Pauses renderer timers while the WebView is off screen, keeping the session alive. */
+    fun pauseWebView(tabId: String) {
+        webViews[tabId]?.let { wv ->
+            runCatching {
+                wv.onPause()
+                wv.pauseTimers()
+            }
+        }
+    }
+
+    /**
+     * Walks [Context] wrappers up to the Activity so the WebView is themed like the window it is
+     * drawn into. Falls back to the given context when no Activity is reachable.
+     */
+    private fun resolveWindowContext(context: Context): Context {
+        var current: Context? = context
+        while (current is android.content.ContextWrapper) {
+            if (current is android.app.Activity) return current
+            current = current.baseContext
+        }
+        return context
     }
 
     suspend fun navigate(

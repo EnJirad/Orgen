@@ -194,4 +194,18 @@ class CloudBuildStoreTest {
         assertEquals(555L, parsed.runId)
         assertEquals(record.apkPath, parsed.apkPath)
     }
+
+    @Test
+    fun completionNotificationIsClaimedOnlyOncePerTurn() {
+        val store = CloudBuildStore(MemoryStorage())
+        // The live build job and the foreground recovery pass both finish the same turn;
+        // only the first claim may produce an Android notification.
+        assertTrue(store.claimCompletionNotification("proj-1", "chat-1", "run:42:chat-1"))
+        assertFalse(store.claimCompletionNotification("proj-1", "chat-1", "run:42:chat-1"))
+        // A genuinely different terminal state (retry, new build) may notify again.
+        assertTrue(store.claimCompletionNotification("proj-1", "chat-1", "run:43:chat-1"))
+        // Chats and projects never share a claim.
+        assertTrue(store.claimCompletionNotification("proj-1", "chat-2", "run:43:chat-1"))
+        assertTrue(store.claimCompletionNotification("proj-2", "chat-1", "run:43:chat-1"))
+    }
 }

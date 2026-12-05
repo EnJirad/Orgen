@@ -60,6 +60,8 @@
     <string name="cloud_start_build">Build APK on GitHub Actions</string>
     <string name="cloud_build_running">Building on GitHub Actions…</string>
     <string name="cloud_build_already_running">A cloud build is already running</string>
+    <string name="cloud_connect_github_first">Connect a GitHub repository before building the APK.</string>
+    <string name="cloud_no_repository_note">No GitHub repository is linked to this project, so no APK could be built.</string>
     <string name="cloud_wait_for_agent">Wait for the AI to finish before building</string>
     <string name="cloud_not_an_android_project">This project is not an Android project</string>
     <string name="cloud_cancel_build">Cancel build</string>
