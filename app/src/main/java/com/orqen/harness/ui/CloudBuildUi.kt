@@ -720,59 +720,43 @@ fun TopBarApkBuildManager(
     state: AppUiState,
     onBuildNow: (() -> Unit)? = null,
     onCancelBuild: (() -> Unit)? = null,
+    onSyncLatest: () -> Unit = {},
     onInstallApkPath: (String?) -> Unit,
     onDownloadApkPath: (String?) -> Unit,
     onOpenRun: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    var expandedLogProjectId by remember { mutableStateOf<String?>(null) }
 
-    val activeRecord = state.cloudBuild
-    val allRecords = remember(state.allCloudBuilds, activeRecord) {
-        val merged = linkedMapOf<String, CloudBuildRecord>()
-        // Always keep the newest record per project (by updatedAtMillis) so a fresh rebuild
-        // immediately supersedes any older failed or stale record.
-        (state.allCloudBuilds + listOfNotNull(activeRecord)).forEach { rec ->
-            val existing = merged[rec.projectId]
-            if (existing == null || rec.updatedAtMillis >= existing.updatedAtMillis) {
-                merged[rec.projectId] = rec
-            }
-        }
-        merged.values
-            .filter { it.status != CloudBuildStatus.IDLE || !it.apkPath.isNullOrBlank() || it.runId != null }
-            .sortedByDescending { it.updatedAtMillis }
-    }
-
-    // Focus the Top App Bar icon state strictly on the latest build (active project if open,
-    // otherwise the most recently updated project build).
-    val latestRecord = remember(state.activeProject?.id, allRecords, activeRecord) {
-        val activeProjectId = state.activeProject?.id
-        if (activeProjectId != null) {
-            allRecords.firstOrNull { it.projectId == activeProjectId } ?: activeRecord
-        } else {
-            allRecords.firstOrNull()
+    // Scoped STRICTLY to the currently open project — never mixes builds from other projects.
+    val activeProjectId = state.activeProject?.id
+    val record = remember(state.cloudBuild, state.allCloudBuilds, activeProjectId) {
+        if (activeProjectId == null) null
+        else {
+            val candidates = listOfNotNull(
+                state.cloudBuild?.takeIf { it.projectId == activeProjectId },
+                state.allCloudBuilds.firstOrNull { it.projectId == activeProjectId },
+            )
+            candidates.maxByOrNull { it.updatedAtMillis }
+                ?.takeIf { it.status != CloudBuildStatus.IDLE || !it.apkPath.isNullOrBlank() || it.runId != null }
         }
     }
 
     val activeStatus = when {
         state.cloudBuildRunning -> state.cloudBuildStatus
-        latestRecord != null -> latestRecord.status
+        record != null -> record.status
         else -> CloudBuildStatus.IDLE
     }
-    val isActive = state.cloudBuildRunning || activeStatus.isActive || allRecords.any { it.status.isActive }
-    val latestApkVerified = latestRecord?.status == CloudBuildStatus.SUCCEEDED &&
-        !latestRecord.apkPath.isNullOrBlank() &&
-        java.io.File(latestRecord.apkPath).let { it.isFile && it.length() > 0L }
+    val isActive = state.cloudBuildRunning || activeStatus.isActive
+    val latestApkVerified = record?.status == CloudBuildStatus.SUCCEEDED &&
+        !record.apkPath.isNullOrBlank() &&
+        java.io.File(record.apkPath).let { it.isFile && it.length() > 0L }
     val apkReady = !isActive && latestApkVerified
     val isBlockedOrFailed = !isActive && !apkReady &&
         (activeStatus == CloudBuildStatus.BLOCKED || activeStatus == CloudBuildStatus.FAILED)
 
-    val projectNames = remember(state.projects, state.activeProject) {
-        buildMap {
-            state.projects.forEach { put(it.id, it.name) }
-            state.activeProject?.let { put(it.id, it.name) }
-        }
-    }
+    val projectName = state.activeProject?.name
+        ?: record?.repositoryFullName?.substringAfter('/')
+        ?: ""
 
     val badgeColor = when {
         isActive -> MaterialTheme.colorScheme.primary
@@ -782,7 +766,10 @@ fun TopBarApkBuildManager(
     }
 
     Box {
-        IconButton(onClick = { expanded = !expanded }) {
+        IconButton(onClick = {
+            expanded = !expanded
+            if (expanded) onSyncLatest()
+        }) {
             Box(
                 modifier = Modifier.size(32.dp),
                 contentAlignment = Alignment.Center,
@@ -859,6 +846,9 @@ fun TopBarApkBuildManager(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
+                    IconButton(onClick = onSyncLatest, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh), modifier = Modifier.size(16.dp))
+                    }
                     IconButton(onClick = { expanded = false }, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
@@ -868,7 +858,7 @@ fun TopBarApkBuildManager(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
 
-                if (allRecords.isEmpty()) {
+                if (record == null) {
                     Text(
                         text = stringResource(R.string.cloud_build_manager_empty),
                         fontSize = 12.sp,
@@ -876,166 +866,133 @@ fun TopBarApkBuildManager(
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
                 } else {
-                    allRecords.forEachIndexed { index, record ->
-                        if (index > 0) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                        }
-                        val projectName = projectNames[record.projectId]
-                            ?: record.repositoryFullName?.substringAfter('/')
-                            ?: record.projectId
-                        val recordActive = record.status.isActive || (state.cloudBuildRunning && state.activeProject?.id == record.projectId)
-                        val recordReady = record.status == CloudBuildStatus.SUCCEEDED &&
-                            !record.apkPath.isNullOrBlank() &&
-                            java.io.File(record.apkPath).let { it.isFile && it.length() > 0L }
-                        val recordBlocked = record.status == CloudBuildStatus.BLOCKED || record.status == CloudBuildStatus.FAILED
-                        val showLogs = expandedLogProjectId == record.projectId || (allRecords.size == 1 && (recordActive || recordBlocked))
+                    val recordActive = isActive
+                    val recordReady = apkReady
+                    val recordBlocked = isBlockedOrFailed
 
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CloudStatusDot(record.status)
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    text = projectName,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = stringResource(cloudStatusLabel(record.status)),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = when {
-                                        recordReady -> OrqenEmerald
-                                        recordBlocked -> MaterialTheme.colorScheme.error
-                                        recordActive -> MaterialTheme.colorScheme.primary
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-
-                            val detail = if (state.activeProject?.id == record.projectId && !state.cloudBuildMessage.isNullOrBlank()) {
-                                state.cloudBuildMessage
-                            } else {
-                                cloudRecordMessage(record) ?: record.lastError
-                            }
-                            if (!detail.isNullOrBlank()) {
-                                Text(
-                                    text = detail,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    color = if (recordBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-
-                            val metaParts = buildList {
-                                record.runNumber?.let { add("#$it") }
-                                record.headSha?.take(7)?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                add(stringResource(R.string.cloud_build_manager_attempts, record.attempt + 1, record.retryBudget + 1))
-                            }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CloudStatusDot(activeStatus)
+                            Spacer(Modifier.width(7.dp))
                             Text(
-                                text = metaParts.joinToString(" · "),
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = projectName.ifBlank { record.projectId },
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
+                            Text(
+                                text = stringResource(cloudStatusLabel(activeStatus)),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    recordReady -> OrqenEmerald
+                                    recordBlocked -> MaterialTheme.colorScheme.error
+                                    recordActive -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
 
-                            if (record.repairAttempts.isNotEmpty()) {
+                        val detail = state.cloudBuildMessage?.takeIf(String::isNotBlank)
+                            ?: cloudRecordMessage(record)
+                            ?: record.lastError
+                        if (!detail.isNullOrBlank()) {
+                            Text(
+                                text = detail,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = if (recordBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        val metaParts = buildList {
+                            record.runNumber?.let { add("#$it") }
+                            record.headSha?.take(7)?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            add(stringResource(R.string.cloud_build_manager_attempts, record.attempt + 1, record.retryBudget + 1))
+                        }
+                        Text(
+                            text = metaParts.joinToString(" · "),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        if (record.repairAttempts.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.cloud_build_manager_repair_history, record.repairAttempts.size),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            record.repairAttempts.takeLast(2).forEach { fix ->
                                 Text(
-                                    text = stringResource(R.string.cloud_build_manager_repair_history, record.repairAttempts.size),
+                                    text = "#${fix.attempt}: ${fix.summary}",
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                record.repairAttempts.takeLast(2).forEach { fix ->
+                            }
+                        }
+
+                        val logText = state.cloudBuildLogTail.ifBlank { record.logTail }.ifBlank { record.lastError.orEmpty() }
+                        if (logText.isNotBlank() && (recordActive || recordBlocked)) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .heightIn(max = 120.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(8.dp),
+                                ) {
                                     Text(
-                                        text = "#${fix.attempt}: ${fix.summary}",
+                                        text = logText.takeLast(2_000),
+                                        fontFamily = FontFamily.Monospace,
                                         fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
                             }
+                        }
 
-                            val logText = if (state.activeProject?.id == record.projectId && state.cloudBuildLogTail.isNotBlank()) {
-                                state.cloudBuildLogTail
-                            } else {
-                                record.logTail.ifBlank { record.lastError.orEmpty() }
-                            }
-                            if (logText.isNotBlank() && showLogs) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth(),
+                        if (recordReady) {
+                            CloudApkSummary(record)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { expanded = false; onInstallApkPath(record.apkPath) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .heightIn(max = 120.dp)
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(8.dp),
-                                    ) {
-                                        Text(
-                                            text = logText.takeLast(2_000),
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            lineHeight = 14.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
+                                    Icon(Icons.Default.InstallMobile, null, Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(stringResource(R.string.cloud_install_apk), fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { expanded = false; onDownloadApkPath(record.apkPath) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                                ) {
+                                    Icon(Icons.Default.Download, null, Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(stringResource(R.string.cloud_download_apk), fontSize = 11.sp)
                                 }
                             }
+                        }
 
-                            if (recordReady) {
-                                CloudApkSummary(record)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { expanded = false; onInstallApkPath(record.apkPath) },
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                                    ) {
-                                        Icon(Icons.Default.InstallMobile, null, Modifier.size(15.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(stringResource(R.string.cloud_install_apk), fontSize = 11.sp)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { expanded = false; onDownloadApkPath(record.apkPath) },
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                                    ) {
-                                        Icon(Icons.Default.Download, null, Modifier.size(15.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(stringResource(R.string.cloud_download_apk), fontSize = 11.sp)
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                        record.runHtmlUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                            TextButton(
+                                onClick = { onOpenRun(url) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                             ) {
-                                if (logText.isNotBlank() && allRecords.size > 1) {
-                                    TextButton(
-                                        onClick = {
-                                            expandedLogProjectId = if (expandedLogProjectId == record.projectId) null else record.projectId
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(stringResource(R.string.cloud_view_logs), fontSize = 11.sp)
-                                    }
-                                }
-                                record.runHtmlUrl?.takeIf { it.isNotBlank() }?.let { url ->
-                                    TextButton(
-                                        onClick = { onOpenRun(url) },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(13.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(R.string.cloud_open_run), fontSize = 11.sp)
-                                    }
-                                }
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.cloud_open_run), fontSize = 11.sp)
                             }
                         }
                     }

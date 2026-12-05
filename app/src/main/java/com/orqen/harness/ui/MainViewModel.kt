@@ -3511,6 +3511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Opening a project re-checks which GitHub repository it belongs to, so the
         // user always sees the real remote before pushing or building.
         refreshCloudRepository()
+        syncLatestCloudBuild()
         viewModelScope.launch {
             val pending = activeRuntime().loadPendingChanges(project.id)
             if (_state.value.activeProject?.id == project.id) _state.update { it.copy(changes = pending) }
@@ -4884,6 +4885,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(toastMessage = str(R.string.cloud_apk_saved, location)) }
             }.onFailure { error ->
                 _state.update { it.copy(toastMessage = error.message ?: str(R.string.cloud_apk_export_failed)) }
+            }
+        }
+    }
+
+    /**
+     * Syncs the active project's APK Build Manager with the latest GitHub Actions run.
+     * Prevents getting stuck on an old failed/interrupted build after cancelling or
+     * updating the app mid-build.
+     */
+    fun syncLatestCloudBuild() {
+        val project = _state.value.activeProject ?: return
+        if (cloudBuildJob?.isActive == true) return
+        viewModelScope.launch {
+            val root = runCatching { projectWorkspaceRoot(project) }.getOrNull() ?: return@launch
+            val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id) ?: return@launch
+            val synced = withContext(Dispatchers.IO) {
+                runCatching {
+                    cloudEngine(project).syncLatestRun(project.id, repository, root)
+                }.getOrNull()
+            } ?: return@launch
+            if (_state.value.activeProject?.id != project.id || cloudBuildJob?.isActive == true) return@launch
+            val localized = localizedCloudMessage(synced.message, synced.messageKey, synced.messageArgs)
+            _state.update { current ->
+                current.copy(
+                    cloudBuild = synced,
+                    allCloudBuilds = cloudStore.records().sortedByDescending { it.updatedAtMillis },
+                    cloudBuildStatus = synced.status,
+                    cloudBuildMessage = localized ?: synced.message,
+                    cloudBuildLogTail = synced.logTail,
+                    cloudBuildRunning = synced.status.isActive,
+                )
+            }
+            if (synced.status == CloudBuildStatus.SUCCEEDED && !synced.apkPath.isNullOrBlank()) {
+                refreshAndroidApkInfo()
             }
         }
     }

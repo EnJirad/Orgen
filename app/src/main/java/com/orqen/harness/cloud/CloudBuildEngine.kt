@@ -105,6 +105,125 @@ class CloudBuildEngine(
         api.repository(tokenProvider.token(), repository.fullName) != null
     }.getOrDefault(false)
 
+    /**
+     * Fetches the real latest GitHub Actions run for [projectId] so cancelling a build
+     * or updating/restarting the app mid-build NEVER leaves the Build Manager stuck on an
+     * old failed/interrupted run. Automatically downloads & verifies the latest succeeded APK.
+     */
+    suspend fun syncLatestRun(
+        projectId: String,
+        repository: ProjectRepository,
+        root: File,
+    ): CloudBuildRecord? {
+        val token = runCatching { tokenProvider.token() }.getOrNull() ?: return null
+        val triggerInfo = WorkflowTriggerInspector.inspect(root, repository.workflowFile)
+        val workflowId = runCatching { api.workflowId(token, repository.fullName, triggerInfo.workflowPath) }.getOrNull()
+        val runs = runCatching {
+            api.latestWorkflowRuns(token, repository.fullName, workflowId, repository.defaultBranch)
+        }.getOrDefault(emptyList())
+        if (runs.isEmpty()) return store.loadRecord(projectId)
+
+        val current = store.loadRecord(projectId)
+        val inFlight = runs.firstOrNull { it.inProgress || it.status.equals("queued", ignoreCase = true) }
+        val latestSucceeded = runs.firstOrNull { it.succeeded }
+        val newest = runs.maxByOrNull { it.id }
+
+        // 1. If a build is currently running on GitHub Actions, reflect it live immediately.
+        if (inFlight != null) {
+            val synced = CloudBuildRecord(
+                projectId = projectId,
+                chatId = current?.chatId,
+                taskId = current?.taskId,
+                status = if (inFlight.inProgress) CloudBuildStatus.BUILDING_APK else CloudBuildStatus.WAITING_FOR_ACTIONS,
+                message = "GitHub Actions run #${inFlight.runNumber} is building",
+                messageKey = if (inFlight.inProgress) CloudMessageKey.BUILDING_RUN else CloudMessageKey.WAITING_FOR_ACTIONS,
+                messageArgs = if (inFlight.inProgress) listOf(inFlight.runNumber.toString()) else emptyList(),
+                repositoryFullName = repository.fullName,
+                branch = repository.defaultBranch,
+                runId = inFlight.id,
+                workflowId = inFlight.workflowId.takeIf { it > 0L } ?: workflowId,
+                headSha = inFlight.headSha,
+                runNumber = inFlight.runNumber,
+                runHtmlUrl = inFlight.htmlUrl,
+                updatedAtMillis = clock(),
+            )
+            store.saveRecord(synced)
+            return synced
+        }
+
+        // 2. Prefer the latest successful run if it is newer than the saved record, or if the
+        //    saved record was stuck in FAILED/BLOCKED/IDLE or missing its verified APK.
+        val currentApkValid = current?.status == CloudBuildStatus.SUCCEEDED &&
+            !current.apkPath.isNullOrBlank() &&
+            File(current.apkPath).let { it.isFile && it.length() > 0L }
+        if (latestSucceeded != null && (
+                !currentApkValid ||
+                    current?.runId == null ||
+                    latestSucceeded.id > current.runId
+                )
+        ) {
+            val baseRecord = CloudBuildRecord(
+                projectId = projectId,
+                chatId = current?.chatId,
+                taskId = current?.taskId,
+                status = CloudBuildStatus.DOWNLOADING_APK,
+                repositoryFullName = repository.fullName,
+                branch = repository.defaultBranch,
+                runId = latestSucceeded.id,
+                workflowId = latestSucceeded.workflowId.takeIf { it > 0L } ?: workflowId,
+                headSha = latestSucceeded.headSha,
+                runNumber = latestSucceeded.runNumber,
+                runHtmlUrl = latestSucceeded.htmlUrl,
+                updatedAtMillis = clock(),
+            )
+            val downloaded = downloadApk(token, repository, latestSucceeded, current ?: baseRecord, root)
+            if (downloaded != null) {
+                val synced = baseRecord.copy(
+                    status = CloudBuildStatus.SUCCEEDED,
+                    message = "APK built successfully",
+                    messageKey = CloudMessageKey.SUCCEEDED,
+                    apkPath = downloaded.file.absolutePath,
+                    apkSha256 = downloaded.sha256,
+                    apkSizeBytes = downloaded.sizeBytes,
+                    apkPackageName = downloaded.packageName,
+                    apkVersionName = downloaded.versionName,
+                    finishedAtMillis = clock(),
+                    lastError = null,
+                    blockedReason = null,
+                    updatedAtMillis = clock(),
+                )
+                store.saveRecord(synced)
+                return synced
+            }
+        }
+
+        // 3. Otherwise, if the newest run is newer than our stored record, update metadata.
+        if (newest != null && (current?.runId == null || newest.id > current.runId)) {
+            val status = if (newest.succeeded) CloudBuildStatus.SUCCEEDED else CloudBuildStatus.FAILED
+            val synced = CloudBuildRecord(
+                projectId = projectId,
+                chatId = current?.chatId,
+                taskId = current?.taskId,
+                status = status,
+                message = if (newest.succeeded) "APK built successfully" else "GitHub Actions run #${newest.runNumber} failed",
+                messageKey = if (newest.succeeded) CloudMessageKey.SUCCEEDED else CloudMessageKey.RUN_FAILED,
+                messageArgs = if (newest.succeeded) emptyList() else listOf(newest.runNumber.toString()),
+                repositoryFullName = repository.fullName,
+                branch = repository.defaultBranch,
+                runId = newest.id,
+                workflowId = newest.workflowId.takeIf { it > 0L } ?: workflowId,
+                headSha = newest.headSha,
+                runNumber = newest.runNumber,
+                runHtmlUrl = newest.htmlUrl,
+                finishedAtMillis = clock(),
+                updatedAtMillis = clock(),
+            )
+            store.saveRecord(synced)
+            return synced
+        }
+        return current
+    }
+
     // --- full build flow -----------------------------------------------------
 
     /**

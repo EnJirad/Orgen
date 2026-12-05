@@ -514,6 +514,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onInstallCloudApkPath = { path -> viewModel.installCloudBuiltApk(false, path) },
                 onDownloadCloudApkPath = { path -> viewModel.downloadCloudApk(path) },
                 onRetryPendingCloudBuild = viewModel::retryPendingCloudBuild,
+                onSyncLatestCloudBuild = viewModel::syncLatestCloudBuild,
                 onOpenCloudRun = viewModel::openCloudRun,
                 onOpenAiPassWeb = { showAiPassWeb = true },
                 onUpdateChatDraft = viewModel::updateChatDraft,
@@ -3780,14 +3781,6 @@ private fun ProjectsScreen(
                             )
                         }
                     }
-                    TopBarApkBuildManager(
-                        state = state,
-                        onBuildNow = null,
-                        onCancelBuild = onCancelCloudBuild,
-                        onInstallApkPath = onInstallCloudApkPath,
-                        onDownloadApkPath = onDownloadCloudApkPath,
-                        onOpenRun = onOpenCloudRun,
-                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
@@ -4715,6 +4708,7 @@ private fun WorkspaceScreen(
     onInstallCloudApkPath: (String?) -> Unit = { onInstallCloudApk() },
     onDownloadCloudApkPath: (String?) -> Unit = { onDownloadCloudApk() },
     onRetryPendingCloudBuild: () -> Unit = {},
+    onSyncLatestCloudBuild: () -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
     onOpenAiPassWeb: () -> Unit = {},
     onUpdateChatDraft: (String) -> Unit = {},
@@ -5006,6 +5000,7 @@ private fun WorkspaceScreen(
                         state = state,
                         onBuildNow = if (isAndroidProject) onRetryPendingCloudBuild else null,
                         onCancelBuild = onCancelAndroidBuild,
+                        onSyncLatest = onSyncLatestCloudBuild,
                         onInstallApkPath = onInstallCloudApkPath,
                         onDownloadApkPath = onDownloadCloudApkPath,
                         onOpenRun = onOpenCloudRun,
@@ -6650,6 +6645,7 @@ private fun ChatTab(
     onInstallCloudApkPath: (String?) -> Unit = { onInstallCloudApk() },
     onDownloadCloudApkPath: (String?) -> Unit = { onDownloadCloudApk() },
     onRetryPendingCloudBuild: () -> Unit = {},
+    onSyncLatestCloudBuild: () -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
     liveAnswer: String = "",
     liveAnswerId: String = "",

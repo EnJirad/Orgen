@@ -20,6 +20,7 @@ interface GitHubApi {
     fun repository(token: String, fullName: String): GitHubRepositoryInfo?
     fun workflowId(token: String, fullName: String, workflowPath: String): Long?
     fun workflowRuns(token: String, fullName: String, workflowId: Long?, headSha: String): List<GitHubWorkflowRun>
+    fun latestWorkflowRuns(token: String, fullName: String, workflowId: Long?, branch: String? = null): List<GitHubWorkflowRun> = emptyList()
     fun workflowRun(token: String, fullName: String, runId: Long): GitHubWorkflowRun
     fun jobs(token: String, fullName: String, runId: Long): List<GitHubWorkflowJob>
     fun jobLog(token: String, fullName: String, jobId: Long): String
@@ -116,6 +117,25 @@ class GitHubRestApi(
         return (0 until runs.length()).mapNotNull { index ->
             runCatching { runs.getJSONObject(index).toWorkflowRun() }.getOrNull()
         }.filter { it.headSha == headSha }
+    }
+
+    override fun latestWorkflowRuns(
+        token: String,
+        fullName: String,
+        workflowId: Long?,
+        branch: String?,
+    ): List<GitHubWorkflowRun> {
+        val branchParam = branch?.takeIf(String::isNotBlank)?.let { "&branch=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val endpoint = if (workflowId != null) {
+            "$apiBase/repos/${encodePath(fullName)}/actions/workflows/$workflowId/runs?per_page=10$branchParam"
+        } else {
+            "$apiBase/repos/${encodePath(fullName)}/actions/runs?per_page=10$branchParam"
+        }
+        val json = getJson(endpoint, token)
+        val runs = json.optJSONArray("workflow_runs") ?: return emptyList()
+        return (0 until runs.length()).mapNotNull { index ->
+            runCatching { runs.getJSONObject(index).toWorkflowRun() }.getOrNull()
+        }
     }
 
     override fun workflowRun(token: String, fullName: String, runId: Long): GitHubWorkflowRun =

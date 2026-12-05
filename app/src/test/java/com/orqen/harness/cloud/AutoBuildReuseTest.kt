@@ -317,4 +317,71 @@ class AutoBuildReuseTest {
         store.markDispatched("proj-x", "abc123")
         assertTrue(store.hasDispatched("proj-x", "abc123"))
     }
+
+    @Test
+    fun syncLatestRunRecoversStaleFailedBuildToLatestSucceededApk() = runBlocking {
+        val root = androidWorkspace(
+            existingWorkflowName = "android-build.yml",
+            workflowYaml = "on:\n  push:\n    branches: [main]\njobs:\n  build:\n    steps:\n      - run: ./gradlew assembleDebug\n",
+        )
+        val store = CloudBuildStore(MemoryStorage())
+        // Simulate a build that got stuck as FAILED after cancelling or updating the app mid-build (#41)
+        store.saveRecord(
+            CloudBuildRecord(
+                projectId = "proj-sync",
+                status = CloudBuildStatus.FAILED,
+                runId = 410L,
+                runNumber = 41,
+                headSha = "cd01107",
+                message = "Interrupted",
+                updatedAtMillis = 1_000L,
+            ),
+        )
+        val apkZip = fakeApkZipBytes()
+        val api = object : GitHubApi {
+            override fun account(token: String) = "tester"
+            override fun createRepository(token: String, name: String, private: Boolean, description: String) = error("unused")
+            override fun repository(token: String, fullName: String) = null
+            override fun workflowId(token: String, fullName: String, workflowPath: String) = 77L
+            override fun workflowRuns(token: String, fullName: String, workflowId: Long?, headSha: String) = emptyList<GitHubWorkflowRun>()
+            override fun latestWorkflowRuns(token: String, fullName: String, workflowId: Long?, branch: String?) = listOf(
+                GitHubWorkflowRun(
+                    id = 470L,
+                    workflowId = 77L,
+                    runNumber = 47,
+                    headSha = "9a0af09",
+                    status = "completed",
+                    conclusion = "success",
+                    htmlUrl = "https://github.com/demo/app/actions/runs/470",
+                    event = "push",
+                ),
+            )
+            override fun workflowRun(token: String, fullName: String, runId: Long) = error("unused")
+            override fun jobs(token: String, fullName: String, runId: Long) = emptyList<GitHubWorkflowJob>()
+            override fun jobLog(token: String, fullName: String, jobId: Long) = ""
+            override fun artifacts(token: String, fullName: String, runId: Long) = listOf(
+                GitHubArtifact(id = 99L, name = "orqen-debug-apk", sizeInBytes = apkZip.size.toLong(), archiveDownloadUrl = "https://example.invalid/art"),
+            )
+            override fun downloadArtifact(token: String, downloadUrl: String) = apkZip
+        }
+        val engine = CloudBuildEngine(
+            api = api,
+            tokenProvider = object : GitHubTokenProvider { override fun token() = "tok" },
+            store = store,
+            publisherFactory = { r, g -> ProjectPublisher(r, g, fakeGit(listOf("9a0af09"))) },
+        )
+
+        val synced = engine.syncLatestRun(
+            projectId = "proj-sync",
+            repository = ProjectRepository("proj-sync", "demo/app", "https://github.com/demo/app", "https://github.com/demo/app.git"),
+            root = root,
+        )
+        assertNotNull(synced)
+        assertEquals(CloudBuildStatus.SUCCEEDED, synced!!.status)
+        assertEquals(470L, synced.runId)
+        assertEquals(47, synced.runNumber)
+        assertEquals("9a0af09", synced.headSha)
+        assertNotNull(synced.apkPath)
+        assertTrue(File(synced.apkPath!!).isFile)
+    }
 }
