@@ -2349,7 +2349,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val effectiveSecret = secret.trim().ifBlank {
             vault.get(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY).orEmpty()
         }
-        com.orqen.harness.aipass.HttpAiPassTransport().testConnection(config.sanitized(), effectiveSecret)
+        com.orqen.harness.aipass.AiPassBridgeAdapter().testConnection(config.sanitized(), effectiveSecret)
     }
 
     /** Live per-session context telemetry map; observed only by the compact context indicator. */

@@ -37,7 +37,7 @@ class AiPassRuntimeBridge(
     private val vault: ApiKeyVault,
     private val bridgeForExecutor: (AgentKind) -> RuntimeBridge,
     private val activeSessionKey: () -> String,
-    private val transport: AiPassTransport = HttpAiPassTransport(),
+    private val transport: AiPassTransport = AiPassBridgeAdapter(),
 ) : RuntimeBridge {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

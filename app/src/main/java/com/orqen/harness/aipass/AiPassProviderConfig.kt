@@ -60,8 +60,9 @@ enum class AiPassContextPolicy(val storageId: String) {
  */
 data class AiPassProviderConfig(
     // Brain configuration (AiPASS is always the fixed Primary Brain)
+    val sessionMode: AiPassSessionMode = AiPassSessionMode.AUTHORIZED_SESSION_BRIDGE,
     val endpointUrl: String = "",
-    val authType: AiPassAuthType = AiPassAuthType.BEARER_TOKEN,
+    val authType: AiPassAuthType = AiPassAuthType.SESSION_TOKEN,
     val wireProtocol: AiPassWireProtocol = AiPassWireProtocol.OPENAI_CHAT,
     val plannerModel: String = "",
     val customHeaders: String = "",
@@ -101,6 +102,7 @@ data class AiPassProviderConfig(
     )
 
     fun toJson(): JSONObject = JSONObject().apply {
+        put("sessionMode", sessionMode.storageId)
         put("endpointUrl", endpointUrl)
         put("authType", authType.storageId)
         put("wireProtocol", wireProtocol.storageId)
@@ -137,6 +139,7 @@ data class AiPassProviderConfig(
                 ProviderKind.valueOf(json.optString("executorProviderKind", ProviderKind.DEEPSEEK.name))
             }.getOrDefault(ProviderKind.DEEPSEEK)
             return AiPassProviderConfig(
+                sessionMode = AiPassSessionMode.fromStorage(json.optString("sessionMode")),
                 endpointUrl = json.optString("endpointUrl", ""),
                 authType = AiPassAuthType.fromStorage(json.optString("authType")),
                 wireProtocol = AiPassWireProtocol.fromStorage(json.optString("wireProtocol")),

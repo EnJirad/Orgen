@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -61,9 +62,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.orqen.harness.R
+import com.orqen.harness.aipass.AiPassBridgeAdapter
+import com.orqen.harness.aipass.AiPassConnectionState
 import com.orqen.harness.aipass.AiPassContextPolicy
 import com.orqen.harness.aipass.AiPassPermissionPolicy
 import com.orqen.harness.aipass.AiPassProviderConfig
+import com.orqen.harness.aipass.AiPassSessionBridgeDefaults
+import com.orqen.harness.aipass.AiPassSessionMode
 import com.orqen.harness.aipass.AiPassTransportResult
 import com.orqen.harness.aipass.AiPassWireProtocol
 import com.orqen.harness.model.AgentKind
@@ -91,11 +96,23 @@ fun AiPassProviderSettingsCard(
     onTestConnection: suspend (AiPassProviderConfig, String) -> AiPassTransportResult,
 ) {
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
+    var sessionMode by rememberSaveable(initialConfig.sessionMode) { mutableStateOf(initialConfig.sessionMode) }
     var endpointUrl by rememberSaveable(initialConfig.endpointUrl) { mutableStateOf(initialConfig.endpointUrl) }
     var wireProtocol by rememberSaveable(initialConfig.wireProtocol) { mutableStateOf(initialConfig.wireProtocol) }
     var plannerModel by rememberSaveable(initialConfig.plannerModel) { mutableStateOf(initialConfig.plannerModel) }
     var secretInput by rememberSaveable { mutableStateOf("") }
     var secretVisible by rememberSaveable { mutableStateOf(false) }
+    var bridgeDetailsExpanded by rememberSaveable { mutableStateOf(initialConfig.endpointUrl.isNotBlank()) }
+    var connectionState by remember {
+        mutableStateOf(
+            when {
+                initialConfig.sessionMode == AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE -> AiPassConnectionState.UNSUPPORTED_CONNECTION
+                AiPassBridgeAdapter.isUnsupportedWebPortalEndpoint(initialConfig.endpointUrl) -> AiPassConnectionState.UNSUPPORTED_CONNECTION
+                else -> AiPassConnectionState.NOT_CONNECTED
+            },
+        )
+    }
 
     var executorAgent by rememberSaveable(initialConfig.executorAgent) { mutableStateOf(initialConfig.safeExecutorAgent) }
     var executorProviderKind by rememberSaveable(initialConfig.executorProviderKind) { mutableStateOf(initialConfig.executorProviderKind) }
@@ -111,6 +128,7 @@ fun AiPassProviderSettingsCard(
     var testStatusMessage by remember { mutableStateOf<String?>(null) }
 
     fun currentConfig(): AiPassProviderConfig = AiPassProviderConfig(
+        sessionMode = sessionMode,
         endpointUrl = endpointUrl.trim(),
         wireProtocol = wireProtocol,
         plannerModel = plannerModel.trim(),
@@ -198,95 +216,232 @@ fun AiPassProviderSettingsCard(
                     }
                 }
 
-                OutlinedTextField(
-                    value = endpointUrl,
-                    onValueChange = { endpointUrl = it; testStatusMessage = null },
-                    label = { Text(stringResource(R.string.aipass_endpoint_label)) },
-                    placeholder = { Text(stringResource(R.string.aipass_endpoint_placeholder)) },
-                    singleLine = true,
+                // Connection State Badge
+                val (stateLabelRes, stateColor) = when (connectionState) {
+                    AiPassConnectionState.CONNECTED -> R.string.aipass_state_connected to Color(0xFF2E9D72)
+                    AiPassConnectionState.AUTHENTICATING -> R.string.aipass_state_authenticating to OrqenEmerald
+                    AiPassConnectionState.VERIFYING_CONNECTION -> R.string.aipass_state_verifying to OrqenEmerald
+                    AiPassConnectionState.SESSION_EXPIRED -> R.string.aipass_state_expired to MaterialTheme.colorScheme.error
+                    AiPassConnectionState.RECONNECT_REQUIRED -> R.string.aipass_state_reconnect to MaterialTheme.colorScheme.error
+                    AiPassConnectionState.UNSUPPORTED_CONNECTION -> R.string.aipass_state_unsupported to Color(0xFFD97706)
+                    AiPassConnectionState.CONNECTION_ERROR -> R.string.aipass_state_error to MaterialTheme.colorScheme.error
+                    AiPassConnectionState.NOT_CONNECTED -> R.string.aipass_state_not_connected to MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = stateColor.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, stateColor.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(stateColor, RoundedCornerShape(50)),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(stateLabelRes),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = stateColor,
+                        )
+                    }
+                }
 
-                // Wire protocol selector
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        stringResource(R.string.aipass_protocol_label),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            AiPassWireProtocol.OPENAI_CHAT to "OpenAI Chat",
-                            AiPassWireProtocol.ANTHROPIC_MESSAGES to "Anthropic",
-                        ).forEach { (proto, label) ->
-                            val selected = wireProtocol == proto
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) OrqenEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                border = BorderStroke(1.dp, if (selected) OrqenEmerald.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { wireProtocol = proto },
-                            ) {
-                                Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        label,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                // Primary Session-First Action: Sign in to AiPASS (opens authorized AiPASS portal)
+                Button(
+                    onClick = {
+                        connectionState = AiPassConnectionState.AUTHENTICATING
+                        testStatusOk = null
+                        testStatusMessage = null
+                        runCatching { uriHandler.openUri(AiPassSessionBridgeDefaults.PORTAL_URL) }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.aipass_sign_in_cta), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+
+                // Mode toggle: Authorized Session Bridge vs Manual Work Order Exchange
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        AiPassSessionMode.AUTHORIZED_SESSION_BRIDGE to R.string.aipass_mode_session_bridge,
+                        AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE to R.string.aipass_mode_manual_exchange,
+                    ).forEach { (mode, labelRes) ->
+                        val selected = sessionMode == mode
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) OrqenEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, if (selected) OrqenEmerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    sessionMode = mode
+                                    if (mode == AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE) {
+                                        connectionState = AiPassConnectionState.UNSUPPORTED_CONNECTION
+                                    }
+                                },
+                        ) {
+                            Box(Modifier.padding(vertical = 9.dp, horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    stringResource(labelRes),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
                 }
 
-                OutlinedTextField(
-                    value = secretInput,
-                    onValueChange = { secretInput = it; testStatusMessage = null },
-                    label = { Text(stringResource(R.string.aipass_auth_token_label)) },
-                    placeholder = {
-                        Text(
-                            if (hasSavedAiPassSecret) stringResource(R.string.aipass_auth_token_saved)
-                            else stringResource(R.string.providers_quick_key_placeholder),
-                        )
-                    },
-                    singleLine = true,
-                    visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = {
-                        IconButton(onClick = { secretVisible = !secretVisible }) {
-                            Icon(if (secretVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                // Honest feasibility explanation (never fake automated web-extension bridge on Android)
+                Text(
+                    text = stringResource(
+                        if (sessionMode == AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE) {
+                            R.string.aipass_manual_exchange_notice
+                        } else {
+                            R.string.aipass_session_bridge_notice
+                        },
+                    ),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                OutlinedTextField(
-                    value = plannerModel,
-                    onValueChange = { plannerModel = it },
-                    label = { Text(stringResource(R.string.aipass_planner_model_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                )
+                // Collapsible Advanced Bridge Connection (no forced API Key / Base URL / Port on main view)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { bridgeDetailsExpanded = !bridgeDetailsExpanded }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Tune, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(R.string.aipass_advanced_bridge_toggle),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        if (bridgeDetailsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                AnimatedVisibility(visible = bridgeDetailsExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = endpointUrl,
+                            onValueChange = { endpointUrl = it; testStatusMessage = null },
+                            label = { Text(stringResource(R.string.aipass_endpoint_label)) },
+                            placeholder = { Text(stringResource(R.string.aipass_endpoint_placeholder)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+
+                        // Wire protocol selector
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                stringResource(R.string.aipass_protocol_label),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    AiPassWireProtocol.OPENAI_CHAT to "OpenAI Chat",
+                                    AiPassWireProtocol.ANTHROPIC_MESSAGES to "Anthropic",
+                                ).forEach { (proto, label) ->
+                                    val selected = wireProtocol == proto
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) OrqenEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                        border = BorderStroke(1.dp, if (selected) OrqenEmerald.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { wireProtocol = proto },
+                                    ) {
+                                        Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                label,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = secretInput,
+                            onValueChange = { secretInput = it; testStatusMessage = null },
+                            label = { Text(stringResource(R.string.aipass_auth_token_label)) },
+                            placeholder = {
+                                Text(
+                                    if (hasSavedAiPassSecret) stringResource(R.string.aipass_auth_token_saved)
+                                    else stringResource(R.string.providers_quick_key_placeholder),
+                                )
+                            },
+                            singleLine = true,
+                            visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { secretVisible = !secretVisible }) {
+                                    Icon(if (secretVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+
+                        OutlinedTextField(
+                            value = plannerModel,
+                            onValueChange = { plannerModel = it },
+                            label = { Text(stringResource(R.string.aipass_planner_model_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+                }
 
                 OutlinedButton(
                     onClick = {
                         scope.launch {
                             isTesting = true
+                            connectionState = AiPassConnectionState.VERIFYING_CONNECTION
                             testStatusMessage = null
                             val cfg = currentConfig()
                             onSaveConfig(cfg, secretInput.trim())
                             when (val res = onTestConnection(cfg, secretInput.trim())) {
                                 is AiPassTransportResult.Success -> {
+                                    connectionState = AiPassConnectionState.CONNECTED
                                     testStatusOk = true
                                     testStatusMessage = "${res.model.ifBlank { "AiPASS" }} (${res.durationMs}ms)"
                                 }
                                 is AiPassTransportResult.Failure -> {
+                                    connectionState = when {
+                                        cfg.sessionMode == AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE -> AiPassConnectionState.UNSUPPORTED_CONNECTION
+                                        AiPassBridgeAdapter.isUnsupportedWebPortalEndpoint(cfg.endpointUrl) -> AiPassConnectionState.UNSUPPORTED_CONNECTION
+                                        res.httpStatus == 401 -> AiPassConnectionState.SESSION_EXPIRED
+                                        res.httpStatus == 403 || res.requiresHumanAuth -> AiPassConnectionState.RECONNECT_REQUIRED
+                                        else -> AiPassConnectionState.CONNECTION_ERROR
+                                    }
                                     testStatusOk = false
                                     testStatusMessage = res.message
                                 }
@@ -294,7 +449,7 @@ fun AiPassProviderSettingsCard(
                             isTesting = false
                         }
                     },
-                    enabled = !isTesting && endpointUrl.isNotBlank() && (secretInput.isNotBlank() || hasSavedAiPassSecret),
+                    enabled = !isTesting,
                     modifier = Modifier.fillMaxWidth().height(42.dp),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, OrqenEmerald.copy(alpha = 0.6f)),

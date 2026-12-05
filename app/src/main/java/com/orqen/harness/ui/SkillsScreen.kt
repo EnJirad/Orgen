@@ -54,6 +54,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +84,10 @@ import com.orqen.harness.runtime.OnDeviceRea
 import com.orqen.harness.runtime.REA_SKILL
 import com.orqen.harness.runtime.RuntimeInstaller
 import com.orqen.harness.runtime.SkillImport
+import com.orqen.harness.runtime.SkillInstallJob
+import com.orqen.harness.runtime.SkillInstallManager
+import com.orqen.harness.runtime.SkillInstallRequest
+import com.orqen.harness.runtime.SkillInstallState
 import com.orqen.harness.runtime.SkillLibrary
 import com.orqen.harness.runtime.featuredSkills
 import com.orqen.harness.runtime.readSkill
@@ -111,6 +116,9 @@ internal fun SkillsScreen(
     val context = LocalContext.current.applicationContext
     val library = remember(context) { SkillLibrary(context) }
     val rea = remember(context) { OnDeviceRea(context) }
+    val installManager = remember(context) { SkillInstallManager.getInstance(context) }
+    val installJobs by installManager.jobs.collectAsState()
+    val installedRefreshVersion by installManager.installedRefreshVersion.collectAsState()
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val focusManager = LocalFocusManager.current
@@ -218,7 +226,7 @@ internal fun SkillsScreen(
         onlineAttempt++
     }
 
-    LaunchedEffect(library) { refresh() }
+    LaunchedEffect(library, installedRefreshVersion) { refresh() }
     LaunchedEffect(onlineQuery, onlineAttempt) {
         if (onlineQuery.isNotEmpty()) {
             val submitted = onlineQuery
@@ -327,6 +335,14 @@ internal fun SkillsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (busy || !loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (installJobs.isNotEmpty()) {
+                BackgroundSkillInstallStrip(
+                    jobs = installJobs,
+                    onCancel = installManager::cancel,
+                    onRetry = { installManager.retry(it) },
+                    onDismiss = installManager::dismiss,
+                )
+            }
             error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(18.dp))
             }
@@ -387,6 +403,9 @@ internal fun SkillsScreen(
                         }
                         items(discoveredResults, key = { it.name }) { feature ->
                             val known = installed.any { it.name == feature.name }
+                            val activeJob = installJobs.firstOrNull {
+                                it.state.isActive && (it.displayName.equals(feature.title, true) || it.sourceLabel.equals(feature.url, true))
+                            }
                             SkillTile(
                                 title = feature.title,
                                 description = feature.description,
@@ -395,23 +414,35 @@ internal fun SkillsScreen(
                                 } ?: feature.publisher,
                                 rea = feature.name == REA_SKILL,
                                 action = {
-                                    if (known) {
-                                        Text(
+                                    when {
+                                        known -> Text(
                                             stringResource(R.string.skills_installed),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             style = MaterialTheme.typography.labelMedium,
                                         )
-                                    } else OutlinedButton(enabled = loaded && !busy, onClick = {
-                                        operation {
-                                            if (feature.name == REA_SKILL) {
-                                                val directory = rea.prepareSkill()
-                                                withContext(Dispatchers.IO) {
-                                                    library.install(directory, feature.url, targetProject)
-                                                }
-                                                showInstalledSkill()
-                                            } else import(withContext(Dispatchers.IO) { library.stageGitHub(feature.url) })
-                                        }
-                                    }) { Text(stringResource(R.string.skills_install)) }
+                                        activeJob != null -> Text(
+                                            skillInstallStateLabel(activeJob.state),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                        else -> OutlinedButton(enabled = loaded, onClick = {
+                                            val request = if (feature.name == REA_SKILL) {
+                                                SkillInstallRequest.Rea(
+                                                    url = feature.url,
+                                                    displayName = feature.title,
+                                                    projectId = targetProject,
+                                                )
+                                            } else {
+                                                SkillInstallRequest.GitHub(
+                                                    url = feature.url,
+                                                    preferredName = feature.name,
+                                                    displayName = feature.title,
+                                                    projectId = targetProject,
+                                                )
+                                            }
+                                            installManager.enqueue(request)
+                                        }) { Text(stringResource(R.string.skills_install)) }
+                                    }
                                 },
                             )
                         }
@@ -432,23 +463,42 @@ internal fun SkillsScreen(
                         }
                         items(directoryResults, key = { it.id }) { result ->
                             val known = installed.any { it.name == result.name || it.name == result.slug }
+                            val activeJob = installJobs.firstOrNull {
+                                it.state.isActive && it.dedupKey == SkillInstallRequest.GitHub(
+                                    url = result.githubUrl,
+                                    preferredName = result.slug,
+                                    displayName = result.name,
+                                    projectId = targetProject,
+                                ).dedupKey
+                            }
                             SkillTile(
                                 title = result.name,
                                 description = result.repository,
                                 detail = "",
                                 rea = false,
                                 action = {
-                                    if (known) Text(
-                                        stringResource(R.string.skills_installed),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ) else OutlinedButton(enabled = loaded && !busy, onClick = {
-                                        operation {
-                                            import(withContext(Dispatchers.IO) {
-                                                library.stageGitHub(result.githubUrl, result.slug)
-                                            })
-                                        }
-                                    }) { Text(stringResource(R.string.skills_install)) }
+                                    when {
+                                        known -> Text(
+                                            stringResource(R.string.skills_installed),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        activeJob != null -> Text(
+                                            skillInstallStateLabel(activeJob.state),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        else -> OutlinedButton(enabled = loaded, onClick = {
+                                            installManager.enqueue(
+                                                SkillInstallRequest.GitHub(
+                                                    url = result.githubUrl,
+                                                    preferredName = result.slug,
+                                                    displayName = result.name,
+                                                    projectId = targetProject,
+                                                ),
+                                            )
+                                        }) { Text(stringResource(R.string.skills_install)) }
+                                    }
                                 },
                             )
                         }
@@ -558,9 +608,17 @@ internal fun SkillsScreen(
         text = { OutlinedTextField(address, { address = it }, label = { Text(stringResource(R.string.skills_github_address)) }, singleLine = true) },
         confirmButton = {
             TextButton(enabled = address.isNotBlank(), onClick = {
+                val url = address.trim()
                 github = false
-                operation { import(withContext(Dispatchers.IO) { library.stageGitHub(address) }) }
-            }) { Text(stringResource(R.string.skills_find)) }
+                address = ""
+                installManager.enqueue(
+                    SkillInstallRequest.GitHub(
+                        url = url,
+                        displayName = url.substringAfterLast('/').ifBlank { url },
+                        projectId = targetProject,
+                    ),
+                )
+            }) { Text(stringResource(R.string.skills_install)) }
         },
         dismissButton = { TextButton(onClick = { github = false }) { Text(stringResource(R.string.action_cancel)) } },
     )
@@ -719,9 +777,11 @@ internal fun slashSkillQuery(draft: String): String? {
 @Composable
 internal fun ChatSkillPicker(projectId: String, query: String, onChoose: (String) -> Unit) {
     val context = LocalContext.current.applicationContext
+    val refreshVersion by remember(context) { SkillInstallManager.getInstance(context) }
+        .installedRefreshVersion.collectAsState()
     var skills by remember(projectId) { mutableStateOf<List<InstalledSkill>?>(null) }
     var failed by remember(projectId) { mutableStateOf(false) }
-    LaunchedEffect(context, projectId) {
+    LaunchedEffect(context, projectId, refreshVersion) {
         try {
             skills = withContext(Dispatchers.IO) { SkillLibrary(context).installed() }
         } catch (cancelled: CancellationException) {
@@ -792,6 +852,98 @@ internal fun ChatSkillPicker(projectId: String, query: String, onChoose: (String
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun skillInstallStateLabel(state: SkillInstallState): String = stringResource(
+    when (state) {
+        SkillInstallState.QUEUED -> R.string.skills_bg_queued
+        SkillInstallState.DOWNLOADING -> R.string.skills_bg_downloading
+        SkillInstallState.EXTRACTING -> R.string.skills_bg_extracting
+        SkillInstallState.INSTALLING -> R.string.skills_bg_installing
+        SkillInstallState.VERIFYING -> R.string.skills_bg_verifying
+        SkillInstallState.COMPLETED -> R.string.skills_bg_completed
+        SkillInstallState.FAILED -> R.string.skills_bg_failed
+        SkillInstallState.CANCELLED -> R.string.skills_bg_cancelled
+    },
+)
+
+@Composable
+private fun BackgroundSkillInstallStrip(
+    jobs: List<SkillInstallJob>,
+    onCancel: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onDismiss: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        jobs.takeLast(3).reversed().forEach { job ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = job.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (job.state == SkillInstallState.FAILED && !job.error.isNullOrBlank()) {
+                                    "${skillInstallStateLabel(job.state)} · ${job.error}"
+                                } else {
+                                    skillInstallStateLabel(job.state)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (job.state == SkillInstallState.FAILED) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        when {
+                            job.state.isActive -> TextButton(onClick = { onCancel(job.id) }) {
+                                Text(stringResource(R.string.action_cancel))
+                            }
+                            job.state == SkillInstallState.FAILED || job.state == SkillInstallState.CANCELLED -> {
+                                TextButton(onClick = { onRetry(job.id) }) {
+                                    Text(stringResource(R.string.action_retry))
+                                }
+                                IconButton(onClick = { onDismiss(job.id) }) {
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            else -> IconButton(onClick = { onDismiss(job.id) }) {
+                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    if (job.state.isActive) {
+                        LinearProgressIndicator(
+                            progress = { job.progress.coerceIn(0.05f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }

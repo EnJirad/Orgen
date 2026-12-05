@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -66,10 +67,11 @@ import com.orqen.harness.R
 import com.orqen.harness.model.AgentKind
 import com.orqen.harness.runtime.ManagedMcpServer
 import com.orqen.harness.runtime.ManagedMcpServers
+import com.orqen.harness.runtime.McpConnectionReport
 import com.orqen.harness.runtime.McpTransport
 import com.orqen.harness.runtime.importMcpServers
 import com.orqen.harness.runtime.mcpTransport
-import com.orqen.harness.runtime.testMcpConnection
+import com.orqen.harness.runtime.testMcpConnectionDetailed
 import com.orqen.harness.runtime.validateMcpServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +84,7 @@ private data class McpEditor(val server: ManagedMcpServer? = null, val importJso
 
 private sealed interface McpTestStatus {
     data object Running : McpTestStatus
-    data class Connected(val tools: List<String>) : McpTestStatus
+    data class Connected(val report: McpConnectionReport) : McpTestStatus
     data class Failed(val message: String) : McpTestStatus
 }
 
@@ -107,7 +109,7 @@ internal fun McpServersScreen(onBack: () -> Unit) {
         testStatuses[server.name] = McpTestStatus.Running
         scope.launch {
             try {
-                testStatuses[server.name] = McpTestStatus.Connected(testMcpConnection(context, server))
+                testStatuses[server.name] = McpTestStatus.Connected(testMcpConnectionDetailed(context, server))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Exception) {
@@ -263,7 +265,9 @@ private fun McpServerCard(
                     Text(server.name, style = MaterialTheme.typography.titleMedium)
                     Text(
                         stringResource(when (transport) {
+                            McpTransport.AUTO -> R.string.mcp_transport_auto
                             McpTransport.HTTP -> R.string.mcp_remote_http
+                            McpTransport.SSE -> R.string.mcp_legacy_sse
                             McpTransport.STDIO -> R.string.mcp_local_stdio
                             null -> R.string.mcp_legacy_transport
                         }),
@@ -312,9 +316,25 @@ private fun McpServerCard(
             }
             when (testStatus) {
                 is McpTestStatus.Connected -> {
-                    val tools = testStatus.tools
-                    Text(stringResource(R.string.mcp_tools_found, tools.size), style = MaterialTheme.typography.labelLarge)
-                    if (tools.isNotEmpty()) Text(tools.joinToString(", "), style = MaterialTheme.typography.bodySmall)
+                    val report = testStatus.report
+                    val meta = listOfNotNull(
+                        report.transport.takeIf { it.isNotBlank() },
+                        report.protocolVersion.takeIf { it.isNotBlank() }?.let { "MCP $it" },
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(stringResource(R.string.mcp_tools_found, report.tools.size), style = MaterialTheme.typography.labelLarge)
+                    if (report.tools.isNotEmpty()) {
+                        Text(report.tools.joinToString(", "), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (report.resources.isNotEmpty() || report.prompts.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.mcp_extra_capabilities, report.resources.size, report.prompts.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 is McpTestStatus.Failed -> Text(
                     testStatus.message,
@@ -337,7 +357,7 @@ private fun McpEditorDialog(
 ) {
     val previous = form.server
     var agents by remember(form) { mutableStateOf(previous?.agents ?: AgentKind.entries.toSet()) }
-    var transport by remember(form) { mutableStateOf(previous?.let { mcpTransport(it.config) } ?: McpTransport.HTTP) }
+    var transport by remember(form) { mutableStateOf(previous?.let { mcpTransport(it.config) } ?: McpTransport.AUTO) }
     var name by remember(form) { mutableStateOf(previous?.name.orEmpty()) }
     var json by remember(form) { mutableStateOf("") }
     var url by remember(form) {
@@ -372,7 +392,7 @@ private fun McpEditorDialog(
         if (form.importJson) return importMcpServers(json, agents)
         val config = JSONObject(previous?.config?.toString() ?: "{}")
         listOf("type", "url", "serverUrl", "command", "args", "headers", "env").forEach(config::remove)
-        if (transport == McpTransport.HTTP) {
+        if (transport.isRemote) {
             val customHeaders = if (headers.isBlank()) JSONObject() else JSONObject(headers)
             if (bearer.isNotBlank()) {
                 customHeaders.keys().asSequence().filter { it.equals("Authorization", true) }
@@ -380,7 +400,13 @@ private fun McpEditorDialog(
                 customHeaders.put("Authorization", "Bearer ${bearer.trim()}")
             }
             config.remove("cwd")
-            config.put("type", "http").put("url", url.trim()).put("headers", customHeaders)
+            val typeString = when (transport) {
+                McpTransport.AUTO -> "auto"
+                McpTransport.HTTP -> "http"
+                McpTransport.SSE -> "sse"
+                McpTransport.STDIO -> "stdio"
+            }
+            config.put("type", typeString).put("url", url.trim()).put("headers", customHeaders)
         } else {
             config.put("type", "stdio").put("command", command.trim())
             val values = if (args == originalArgsText && originalArgs != null) originalArgs
@@ -413,11 +439,24 @@ private fun McpEditorDialog(
                         minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = transport == McpTransport.AUTO,
+                            onClick = { transport = McpTransport.AUTO },
+                            label = { Text(stringResource(R.string.mcp_transport_auto)) },
+                        )
                         FilterChip(
                             selected = transport == McpTransport.HTTP,
                             onClick = { transport = McpTransport.HTTP },
                             label = { Text(stringResource(R.string.mcp_remote_http)) },
+                        )
+                        FilterChip(
+                            selected = transport == McpTransport.SSE,
+                            onClick = { transport = McpTransport.SSE },
+                            label = { Text(stringResource(R.string.mcp_legacy_sse)) },
                         )
                         FilterChip(
                             selected = transport == McpTransport.STDIO,
@@ -429,7 +468,7 @@ private fun McpEditorDialog(
                         name, { name = it }, label = { Text(stringResource(R.string.mcp_server_name)) },
                         singleLine = true, modifier = Modifier.fillMaxWidth(),
                     )
-                    if (transport == McpTransport.HTTP) {
+                    if (transport.isRemote) {
                         OutlinedTextField(
                             url, { url = it }, label = { Text(stringResource(R.string.mcp_endpoint)) },
                             singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -450,7 +489,7 @@ private fun McpEditorDialog(
                         )
                     }
                     TextButton(onClick = { advanced = !advanced }) { Text(stringResource(R.string.mcp_advanced)) }
-                    if (advanced && transport == McpTransport.HTTP) {
+                    if (advanced && transport.isRemote) {
                         OutlinedTextField(
                             headers, { headers = it }, label = { Text(stringResource(R.string.mcp_headers)) },
                             maxLines = 4, modifier = Modifier.fillMaxWidth(),

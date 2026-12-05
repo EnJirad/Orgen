@@ -19,17 +19,30 @@ internal data class ManagedMcpServer(
     val allowClaudeTools: Boolean = true,
 )
 
-internal enum class McpTransport { HTTP, STDIO }
+internal enum class McpTransport {
+    AUTO,
+    HTTP,
+    SSE,
+    STDIO,
+    ;
+
+    val isRemote: Boolean get() = this == AUTO || this == HTTP || this == SSE
+}
 
 internal fun mcpTransport(config: JSONObject): McpTransport? {
     val command = config.optString("command")
     val endpoint = config.optString("url").ifBlank { config.optString("serverUrl") }
-    return when (config.optString("type")) {
+    return when (config.optString("type").trim().lowercase()) {
         "stdio" -> McpTransport.STDIO.takeIf { command.isNotBlank() && endpoint.isBlank() }
-        "http", "streamable-http" -> McpTransport.HTTP.takeIf { endpoint.isNotBlank() && command.isBlank() }
+        "http", "streamable-http", "streamable_http" ->
+            McpTransport.HTTP.takeIf { endpoint.isNotBlank() && command.isBlank() }
+        "sse", "http-sse", "http_sse" ->
+            McpTransport.SSE.takeIf { endpoint.isNotBlank() && command.isBlank() }
+        "auto" ->
+            McpTransport.AUTO.takeIf { endpoint.isNotBlank() && command.isBlank() }
         "" -> when {
             command.isNotBlank() && endpoint.isBlank() -> McpTransport.STDIO
-            endpoint.isNotBlank() && command.isBlank() -> McpTransport.HTTP
+            endpoint.isNotBlank() && command.isBlank() -> McpTransport.AUTO
             else -> null
         }
         else -> null
@@ -44,7 +57,7 @@ internal fun validateMcpServer(server: ManagedMcpServer) {
     require(server.agents.isNotEmpty()) { "Select at least one agent." }
     val config = server.config
     when (mcpTransport(config)) {
-        McpTransport.HTTP -> {
+        McpTransport.AUTO, McpTransport.HTTP, McpTransport.SSE -> {
             val address = config.optString("url").ifBlank { config.optString("serverUrl") }
             val uri = runCatching { URI(address) }.getOrNull()
             require(uri?.host != null && uri.userInfo == null && uri.fragment == null &&
@@ -63,7 +76,7 @@ internal fun validateMcpServer(server: ManagedMcpServer) {
             }
             requireStringMap(config, "env")
         }
-        null -> error("Choose a Streamable HTTP endpoint or a stdio command.")
+        null -> error("Choose an MCP endpoint (Auto / Streamable HTTP / Legacy SSE) or a stdio command.")
     }
 }
 
@@ -181,20 +194,26 @@ internal fun nativeMcpConfig(kind: AgentKind, config: JSONObject): JSONObject? {
     val transport = mcpTransport(config)
     if (transport == null) return result.takeIf { kind == AgentKind.CLAUDE_CODE }
     if (kind == AgentKind.DEEPSEEK_HARNESS) {
-        val settings = JSONObject().put("transport", if (transport == McpTransport.HTTP) "streamable-http" else "stdio")
-        val fields = if (transport == McpTransport.HTTP) listOf("url", "headers") else listOf("command", "args", "env", "cwd")
+        val dshTransport = when (transport) {
+            McpTransport.SSE -> "sse"
+            McpTransport.AUTO, McpTransport.HTTP -> "streamable-http"
+            McpTransport.STDIO -> "stdio"
+        }
+        val settings = JSONObject().put("transport", dshTransport)
+        val fields = if (transport.isRemote) listOf("url", "headers") else listOf("command", "args", "env", "cwd")
         for (field in fields) {
             val value = if (field == "url") result.optString("url").ifBlank { result.optString("serverUrl") } else result.opt(field)
             if (value != null) settings.put(field, value)
         }
         return settings
     }
-    if (transport == McpTransport.HTTP) {
+    if (transport.isRemote) {
         val endpoint = result.optString("url").ifBlank { result.optString("serverUrl") }
         result.remove("url")
         result.remove("serverUrl")
         result.remove("type")
-        if (kind == AgentKind.CLAUDE_CODE) result.put("type", "http").put("url", endpoint)
+        val claudeType = if (transport == McpTransport.SSE) "sse" else "http"
+        if (kind == AgentKind.CLAUDE_CODE) result.put("type", claudeType).put("url", endpoint)
         else result.put("serverUrl", endpoint)
     } else if (kind == AgentKind.CLAUDE_CODE) {
         result.put("type", "stdio")
@@ -224,7 +243,7 @@ internal fun normalizeMcpConfig(text: String): String? = runCatching {
     keys.forEach { name ->
         val server = servers.optJSONObject(name) ?: return@runCatching null
         val hasCommand = server.optString("command").isNotBlank()
-        val hasUrl = server.optString("url").isNotBlank()
+        val hasUrl = server.optString("url").isNotBlank() || server.optString("serverUrl").isNotBlank()
         if (!hasCommand && !hasUrl) return@runCatching null
     }
     JSONObject().put("mcpServers", servers).toString(2)

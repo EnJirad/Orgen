@@ -1,16 +1,29 @@
 package com.orqen.harness.runtime
 
 import android.content.Context
-import com.orqen.harness.model.AgentKind
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class McpConnectionReport(
+    val tools: List<String>,
+    val resources: List<String> = emptyList(),
+    val prompts: List<String> = emptyList(),
+    val transport: String = "",
+    val protocolVersion: String = "",
+    val serverName: String = "",
+    val capabilities: List<String> = emptyList(),
+)
+
 internal suspend fun testMcpConnection(context: Context, server: ManagedMcpServer): List<String> =
+    testMcpConnectionDetailed(context, server).tools
+
+internal suspend fun testMcpConnectionDetailed(context: Context, server: ManagedMcpServer): McpConnectionReport =
     withContext(Dispatchers.IO) {
         validateMcpServer(server)
         val installer = RuntimeInstaller(context)
@@ -20,8 +33,8 @@ internal suspend fun testMcpConnection(context: Context, server: ManagedMcpServe
             context.assets.open("mcp/probe.cjs").use { input ->
                 File(job, "probe.cjs").outputStream().use { input.copyTo(it) }
             }
-            val config = checkNotNull(nativeMcpConfig(AgentKind.CLAUDE_CODE, server.config))
-            File(job, "server.json").writeText(config.toString())
+            val probeConfig = buildProbeConfig(server.config)
+            File(job, "server.json").writeText(probeConfig.toString())
             val output = File(job, "output")
             val process = installer.process(
                 runtime.proot, runtime.rootfs, job, emptyMap(),
@@ -30,20 +43,27 @@ internal suspend fun testMcpConnection(context: Context, server: ManagedMcpServe
             )
             try {
                 process.outputStream.close()
-                check(withTimeoutOrNull(15_000) {
+                check(withTimeoutOrNull(25_000) {
                     while (process.isAlive) {
-                        check(output.length() <= 128 * 1024) { "The MCP test returned too much output." }
+                        check(output.length() <= 256 * 1024) { "The MCP test returned too much output." }
                         delay(75)
                     }
                     true
                 } == true) { "The MCP connection timed out." }
-                check(output.isFile && output.length() <= 128 * 1024) { "The MCP test returned an invalid result." }
+                check(output.isFile && output.length() <= 256 * 1024) { "The MCP test returned an invalid result." }
                 val result = output.useLines { lines ->
                     lines.mapNotNull { runCatching { JSONObject(it) }.getOrNull() }.lastOrNull()
                 } ?: error("Could not start the MCP connection test.")
                 check(!result.has("error")) { result.optString("error") }
-                val tools = result.getJSONArray("tools")
-                (0 until tools.length()).map(tools::getString)
+                McpConnectionReport(
+                    tools = result.optJSONArray("tools").toStringList(),
+                    resources = result.optJSONArray("resources").toStringList(),
+                    prompts = result.optJSONArray("prompts").toStringList(),
+                    transport = result.optString("transport"),
+                    protocolVersion = result.optString("protocolVersion"),
+                    serverName = result.optString("serverName"),
+                    capabilities = result.optJSONArray("capabilities").toStringList(),
+                )
             } finally {
                 if (process.isAlive) {
                     process.destroyForcibly()
@@ -54,3 +74,20 @@ internal suspend fun testMcpConnection(context: Context, server: ManagedMcpServe
             job.deleteRecursively()
         }
     }
+
+internal fun buildProbeConfig(config: JSONObject): JSONObject {
+    val copy = JSONObject(config.toString())
+    val transport = mcpTransport(copy)
+    val endpoint = copy.optString("url").ifBlank { copy.optString("serverUrl") }
+    when (transport) {
+        McpTransport.AUTO -> copy.put("type", "auto").put("url", endpoint)
+        McpTransport.HTTP -> copy.put("type", "http").put("url", endpoint)
+        McpTransport.SSE -> copy.put("type", "sse").put("url", endpoint)
+        McpTransport.STDIO -> copy.put("type", "stdio")
+        null -> Unit
+    }
+    return copy
+}
+
+private fun JSONArray?.toStringList(): List<String> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { optString(it).takeIf(String::isNotBlank) }
