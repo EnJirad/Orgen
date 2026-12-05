@@ -4918,6 +4918,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (synced.status == CloudBuildStatus.SUCCEEDED && !synced.apkPath.isNullOrBlank()) {
+                val activeChatId = _state.value.activeChatId
+                if (activeChatId != null && cloudStore.loadPendingCompletion(project.id, activeChatId) != null) {
+                    attachCloudBuildResult(project, synced, activeChatId)
+                }
                 refreshAndroidApkInfo()
             }
         }
@@ -4945,19 +4949,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (chatId.isNullOrBlank()) return
         val existing = cloudStore.loadPendingCompletion(projectId, chatId) ?: return
-        val terminalStatus = if (reason == UnrecoverableBuildReason.CANCELLED) {
-            CloudBuildStatus.FAILED
-        } else {
-            CloudBuildStatus.BLOCKED
+        // NEVER let the AI's held summary vanish when a build fails or is cancelled:
+        // publish it safely into the chat along with the build status note.
+        if (existing.summaryText.isNotBlank() && !existing.published) {
+            val messageId = existing.messageId.ifBlank { UUID.randomUUID().toString() }
+            val restoredTelemetry = existing.turnTelemetryJson?.let { raw ->
+                runCatching { com.orqen.harness.intelligence.TurnTelemetry.fromJson(org.json.JSONObject(raw)) }.getOrNull()
+            }
+            val recoveredMessage = ChatMessage(
+                id = messageId,
+                fromUser = false,
+                text = existing.summaryText,
+                turnTelemetry = restoredTelemetry,
+                cloudBuildResult = null,
+            )
+            val isActiveChat = _state.value.activeProject?.id == projectId && _state.value.activeChatId == chatId
+            if (isActiveChat) {
+                _state.update { current ->
+                    val alreadyExists = current.messages.any { it.id == messageId && it.text.isNotBlank() }
+                    current.copy(
+                        messages = if (alreadyExists) current.messages else current.messages + recoveredMessage,
+                        pendingCloudCompletion = null,
+                    )
+                }
+                persistMessages()
+            } else {
+                val savedMessages = preferences.loadMessages(projectId, chatId)
+                val alreadyExists = savedMessages.any { it.id == messageId && it.text.isNotBlank() }
+                if (!alreadyExists) {
+                    preferences.saveMessages(projectId, chatId, savedMessages + recoveredMessage)
+                }
+            }
         }
-        val failed = existing.copy(
-            buildStatus = terminalStatus,
-            blockedReason = reason,
-            failureMessage = failureMessage,
-        )
-        cloudStore.savePendingCompletion(failed)
+        cloudStore.clearPendingCompletion(projectId, chatId)
         if (_state.value.activeProject?.id == projectId && _state.value.activeChatId == chatId) {
-            _state.update { it.copy(pendingCloudCompletion = failed) }
+            _state.update { it.copy(pendingCloudCompletion = null) }
         }
     }
 
@@ -5158,9 +5184,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isActiveChat = _state.value.activeProject?.id == project.id && _state.value.activeChatId == targetChatId
         if (isActiveChat) {
             _state.update { current ->
-                val alreadyExists = current.messages.any {
-                    it.id == boundMessageId || (withChat.runId != null && it.cloudBuildResult?.runId == withChat.runId)
-                }
+                val alreadyExists = current.messages.any { it.id == boundMessageId && it.text.isNotBlank() }
                 current.copy(
                     messages = if (alreadyExists) current.messages else current.messages + unifiedMessage,
                     cloudBuild = withChat,
@@ -5170,9 +5194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             persistMessages()
         } else {
             val savedMessages = preferences.loadMessages(project.id, targetChatId)
-            val alreadyExists = savedMessages.any {
-                it.id == boundMessageId || (withChat.runId != null && it.cloudBuildResult?.runId == withChat.runId)
-            }
+            val alreadyExists = savedMessages.any { it.id == boundMessageId && it.text.isNotBlank() }
             if (!alreadyExists) {
                 preferences.saveMessages(project.id, targetChatId, savedMessages + unifiedMessage)
             }
@@ -7219,7 +7241,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         conversationEstimateTokens = conversationEstimate,
                         nowMillis = finishedAt,
                     )
-                    if (deferCompletionForCloudBuild && current.activeProject != null && current.activeChatId != null) {
+                    val canLaunchDeferredBuild = deferCompletionForCloudBuild &&
+                        current.activeProject != null &&
+                        current.activeChatId != null &&
+                        cloudBuildJob?.isActive != true &&
+                        (_state.value.cloudRepository ?: cloudStore.loadRepository(current.activeProject.id)) != null
+                    if (canLaunchDeferredBuild) {
                         // Hold final summary & completion notification and KEEP Agent Running
                         // until GitHub Actions finishes AND the installable APK is downloaded & verified!
                         val withoutLiveAnswer = finishWorkSegment(current.copy(liveAnswer = "", liveAnswerId = ""), finishedAt)
