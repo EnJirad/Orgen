@@ -522,6 +522,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val cloudTokenProvider = GitHubCliTokenProvider { arguments -> runGitHubCli(arguments) }
     private var cloudBuildJob: Job? = null
     @Volatile private var autoFixRepairInFlight: Boolean = false
+    @Volatile private var turnHadCodeOrToolWork: Boolean = false
     @Volatile private var activeAutoFixRepairDone: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
     private var pendingBuildOnlyAfterConnect = false
     @Volatile private var gitHubCredentialsReady = false
@@ -1974,8 +1975,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshAndroidApkInfo() {
         val project = _state.value.activeProject ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            val info = runCatching {
+        viewModelScope.launch {
+            refreshAndroidApkInfoSuspending(project)
+        }
+    }
+
+    private suspend fun refreshAndroidApkInfoSuspending(project: Project) {
+        val info = withContext(Dispatchers.IO) {
+            runCatching {
                 val projectRoot = findAndroidProjectRoot(projectWorkspaceRoot(project)) ?: return@runCatching null
                 val apk = findDebugApk(projectRoot) ?: return@runCatching null
                 val app = getApplication<Application>()
@@ -1999,8 +2006,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     installedMatches = AndroidAppInstaller.installedMatches(app, apk),
                 )
             }.getOrNull()
-            _state.update { it.copy(androidApkInfo = info) }
         }
+        _state.update { it.copy(androidApkInfo = info) }
     }
 
     fun shareAndroidApk() {
@@ -4713,9 +4720,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         } else {
                             succeeded = true
+                            // Strict ordering:
+                            // 1) APK build & download verified (done above)
+                            // 2) Refresh installed vs built APK metadata & save build record FIRST
+                            //    so the Top App Bar Android icon reflects the NEW version immediately
+                            saveAndroidBuildRecord(project.id)
+                            refreshAndroidApkInfoSuspending(project)
+                            // 3) Write & persist the complete final summary in chat
                             val saved = attachCloudBuildResult(project, outcome.record, chatId)
                             val finishedAt = System.currentTimeMillis()
                             val message = str(R.string.cloud_build_succeeded)
+                            // 4) Stop running state & turn Top Bar Android icon green (notification fires after in finally)
                             _state.update {
                                 it.copy(
                                     isRunning = false,
@@ -4742,7 +4757,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                             saveAndroidBuildRecord(project.id)
-                            refreshAndroidApkInfo()
+                            persistMessages(includeLiveProcess = false)
                         }
                     }
                     is CloudBuildOutcome.Failure -> {
@@ -4918,11 +4933,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (synced.status == CloudBuildStatus.SUCCEEDED && !synced.apkPath.isNullOrBlank()) {
+                refreshAndroidApkInfoSuspending(project)
                 val activeChatId = _state.value.activeChatId
                 if (activeChatId != null && cloudStore.loadPendingCompletion(project.id, activeChatId) != null) {
                     attachCloudBuildResult(project, synced, activeChatId)
                 }
-                refreshAndroidApkInfo()
             }
         }
     }
@@ -4994,9 +5009,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val repository = _state.value.cloudRepository ?: cloudStore.loadRepository(project.id)
         if (repository == null) return false
         // Pure conversational Q&A (no file changes and no tool commands) finishes normally;
-        // any coding/build task MUST wait for GitHub Actions APK build + verification first.
+        // any coding/build task MUST wait for GitHub Actions APK build + APK sync + summary first.
         val current = _state.value
-        val hadCodeOrToolWork = current.changes.isNotEmpty() ||
+        val hadCodeOrToolWork = turnHadCodeOrToolWork ||
+            current.changes.isNotEmpty() ||
             current.liveProcess.any { it.isCommand || it.title.startsWith("Running ") || it.title == str(R.string.vm_files_changed) }
         return hadCodeOrToolWork
     }
@@ -6567,6 +6583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startPrompt(project: Project, prompt: String, attachments: List<ChatAttachment>, selectedSkill: String?) {
+        turnHadCodeOrToolWork = false
         // requestText is sent to the agent, so it stays English; the chat title is user-facing.
         val requestText = prompt.trim().ifBlank { "Please review the attached files." }
         updateActiveChatTitle(prompt.trim().ifBlank { str(R.string.md_chat_title_attachments) })
@@ -6996,6 +7013,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun onRuntimeEvent(event: RuntimeEvent) {
+        if (event is RuntimeEvent.ToolStarted || event is RuntimeEvent.ToolCompleted || event is RuntimeEvent.FilesChanged) {
+            turnHadCodeOrToolWork = true
+        }
         if (autoFixRepairInFlight && (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed)) {
             // Intermediate AI auto-fix round inside the self-healing build loop:
             // keep Agent in Running state, suppress premature summary & notification,
@@ -7351,6 +7371,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // 1) Final summary has been completely flushed, committed to chat, and persisted, AND
         // 2) No Cloud/APK build is running or waiting to finish!
         if (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) {
+            turnHadCodeOrToolWork = false
             val buildStillInProgress = deferCompletionForCloudBuild ||
                 _state.value.cloudBuildRunning ||
                 _state.value.pendingCloudCompletion != null ||
