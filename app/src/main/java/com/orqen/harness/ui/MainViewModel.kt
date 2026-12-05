@@ -5174,7 +5174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tokenProvider = cloudTokenProvider,
         store = cloudStore,
         publisherFactory = { root, guestPath -> ProjectPublisher(root, guestPath, cloudGitRunner()) },
-        config = CloudBuildConfig(maxRepairAttempts = cloudStore.retryBudget),
+        config = com.orqen.harness.cloud.CloudBuildConfig(maxRepairAttempts = cloudStore.retryBudget),
         onProgress = onProgress,
     )
 

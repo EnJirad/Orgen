@@ -4883,8 +4883,8 @@ private fun WorkspaceScreen(
                     if (isAndroidProject) {
                         TopBarApkBuildManager(
                             state = state,
-                            onBuildNow = onStartCloudBuild,
-                            onCancelBuild = onCancelCloudBuild,
+                            onBuildNow = onRetryPendingCloudBuild,
+                            onCancelBuild = onCancelAndroidBuild,
                             onInstallApk = onInstallCloudApk,
                             onDownloadApk = onDownloadCloudApk,
                             onOpenRun = onOpenCloudRun,

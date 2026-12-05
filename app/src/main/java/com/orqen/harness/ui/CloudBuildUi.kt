@@ -950,7 +950,7 @@ fun TopBarApkBuildManager(
                         TextButton(onClick = { onOpenRun(url) }) {
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.cloud_view_on_github), fontSize = 11.sp)
+                            Text(stringResource(R.string.cloud_open_run), fontSize = 11.sp)
                         }
                     }
                 }
