@@ -31,8 +31,15 @@ class CloudCompletionPolicyTest {
         createdAtMillis = createdAtMillis,
     )
 
-    private fun apkFile(bytes: Int = 64): File =
-        tempFolder.newFile("app-1.apk").apply { writeBytes(ByteArray(bytes) { 7 }) }
+    private var apkSequence = 0
+
+    private fun apkFile(bytes: Int = 64): File {
+        // A unique name per call: TemporaryFolder.newFile() throws when the file already exists,
+        // and several tests build more than one record.
+        val file = tempFolder.newFile("app-${apkSequence++}.apk")
+        file.writeBytes(ByteArray(bytes) { 7 })
+        return file
+    }
 
     private fun succeededRecord(
         headSha: String? = "aaaa1111",
