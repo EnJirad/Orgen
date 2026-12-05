@@ -348,7 +348,7 @@ class CloudBuildEngineTest {
         assertTrue(outcome is CloudBuildOutcome.Failure)
         assertEquals(UnrecoverableBuildReason.EXHAUSTED_QUOTA, (outcome as CloudBuildOutcome.Failure).reason)
         assertEquals(0, fixerCalls)
-        assertEquals(CloudBuildStatus.FAILED, store.loadRecord("project-1")?.status)
+        assertEquals(CloudBuildStatus.BLOCKED, store.loadRecord("project-1")?.status)
     }
 
     @Test
