@@ -235,13 +235,14 @@ private class DefaultSkillInstallExecutor(private val context: Context) : SkillI
                 onStage(SkillInstallState.DOWNLOADING, 0.2f, "Preparing REA skill...")
                 val rea = OnDeviceRea(context.applicationContext)
                 val directory = rea.prepareSkill()
+                val expectedName = readSkill(directory).first
                 onStage(SkillInstallState.INSTALLING, 0.65f, "Installing REA skill...")
-                val installed = library.install(directory, request.url, request.projectId)
+                library.install(directory, request.url, request.projectId)
                 onStage(SkillInstallState.VERIFYING, 0.9f, "Verifying installation...")
-                check(library.installed().any { it.name == installed.name }) {
+                check(library.installed().any { it.name == expectedName }) {
                     "Installed skill verification failed."
                 }
-                installed.name
+                expectedName
             }
             is SkillInstallRequest.GitHub -> {
                 onStage(SkillInstallState.DOWNLOADING, 0.25f, "Downloading from GitHub...")
@@ -258,13 +259,14 @@ private class DefaultSkillInstallExecutor(private val context: Context) : SkillI
                     } else {
                         source.choices.first()
                     }
+                    val expectedName = readSkill(chosen).first
                     onStage(SkillInstallState.INSTALLING, 0.78f, "Installing skill...")
-                    val installed = library.install(chosen, source.source, request.projectId)
+                    library.install(chosen, source.source, request.projectId)
                     onStage(SkillInstallState.VERIFYING, 0.92f, "Verifying installed skill...")
-                    check(library.installed().any { it.name == installed.name }) {
+                    check(library.installed().any { it.name == expectedName }) {
                         "Installed skill verification failed."
                     }
-                    installed.name
+                    expectedName
                 }
             }
         }
