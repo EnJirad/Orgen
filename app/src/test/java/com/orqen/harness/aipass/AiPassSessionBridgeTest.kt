@@ -1,5 +1,7 @@
 package com.orqen.harness.aipass
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -108,5 +110,45 @@ class AiPassSessionBridgeTest {
         val snapshot = adapter.connect(config, secret = "")
         assertEquals(AiPassConnectionState.UNSUPPORTED_CONNECTION, snapshot.state)
         assertFalse(snapshot.isVerifiedConnected)
+    }
+
+    @Test
+    fun manualWorkOrderModeStagesPromptAndReturnsPastedReply() = runBlocking {
+        val manualTransport = ManualWebAiPassTransport()
+        val adapter = AiPassBridgeAdapter(
+            underlyingTransport = FakeAiPassTransport {
+                AiPassTransportResult.Failure("Should not call HTTP transport in manual mode")
+            },
+            manualTransport = manualTransport,
+        )
+        val config = AiPassProviderConfig(sessionMode = AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE)
+
+        val deferred = async {
+            adapter.sendMessage(
+                config = config,
+                secret = "",
+                systemPrompt = "Return JSON work order.",
+                userPrompt = "Build a counter screen.",
+            )
+        }
+
+        // Wait briefly for the outgoing request to be staged in the manual hub.
+        var stagedId: String? = null
+        repeat(20) {
+            stagedId = manualTransport.pendingRequest.value?.requestId
+            if (stagedId != null) return@repeat
+            delay(10)
+        }
+        assertTrue(stagedId != null)
+        assertTrue(manualTransport.pendingRequest.value!!.userPrompt.contains("Build a counter screen."))
+
+        val submitted = manualTransport.submitManualResponse(stagedId!!, "{\"decision\":\"COMPLETE\"}")
+        assertTrue(submitted)
+
+        val result = deferred.await()
+        assertTrue(result is AiPassTransportResult.Success)
+        assertEquals("{\"decision\":\"COMPLETE\"}", (result as AiPassTransportResult.Success).content)
+        // Must still never fake automated CONNECTED state.
+        assertFalse(adapter.connectionSnapshot.value.isVerifiedConnected)
     }
 }

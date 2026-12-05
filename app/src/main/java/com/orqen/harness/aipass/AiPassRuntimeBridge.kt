@@ -115,7 +115,15 @@ class AiPassRuntimeBridge(
                             AiPassStage.COMPLETED -> "Completed"
                             AiPassStage.FAILED -> "AiPASS Error"
                         }
-                        eventBus.emit(RuntimeEvent.ToolStarted(sessionId, title, detail))
+                        val isManualWebMode =
+                            safeConfig.sessionMode == AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE ||
+                                (safeConfig.endpointUrl.isBlank() && aiPassSecret.isBlank())
+                        val effectiveDetail = if (isManualWebMode && (stage == AiPassStage.PLANNING || stage == AiPassStage.REVIEWING)) {
+                            "$detail · Open AiPASS Web to copy the Work Order and paste AiPASS's reply into the bottom dock."
+                        } else {
+                            detail
+                        }
+                        eventBus.emit(RuntimeEvent.ToolStarted(sessionId, title, effectiveDetail))
                     },
                 )
                 if (result.succeeded) {

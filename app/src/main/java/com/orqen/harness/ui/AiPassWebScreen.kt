@@ -116,10 +116,18 @@ object AiPassWebNavigationPolicy {
         val trustedInWebView = host == AiPassSessionBridgeDefaults.OFFICIAL_HOST ||
             host.endsWith(".aipass.go.th") ||
             host == AiPassSessionBridgeDefaults.PORTAL_HOST ||
+            host == "aipass.net" ||
             host.endsWith(".aipass.net") ||
             host.endsWith(".dga.or.th") ||
             host.endsWith(".go.th") ||
-            host.endsWith(".cloudflare.com")
+            host.endsWith(".cloudflare.com") ||
+            host.endsWith(".firebaseapp.com") ||
+            host.endsWith(".auth0.com") ||
+            host.endsWith(".supabase.co") ||
+            host.endsWith(".microsoftonline.com") ||
+            host == "login.microsoftonline.com" ||
+            host.endsWith(".line.me") ||
+            host == "access.line.me"
         return if (trustedInWebView) {
             AiPassWebNavigationAction.ALLOW_IN_WEBVIEW
         } else {
@@ -221,6 +229,8 @@ fun AiPassWebScreen(
     var canGoForward by remember { mutableStateOf(false) }
     var errorTitle by remember { mutableStateOf<String?>(null) }
     var errorDetail by remember { mutableStateOf<String?>(null) }
+    var httpBannerTitle by remember { mutableStateOf<String?>(null) }
+    var httpBannerDetail by remember { mutableStateOf<String?>(null) }
     var importedReply by remember { mutableStateOf("") }
 
     DisposableEffect(lifecycleOwner) {
@@ -255,8 +265,25 @@ fun AiPassWebScreen(
         currentUrl = url
         errorTitle = null
         errorDetail = null
+        httpBannerTitle = null
+        httpBannerDetail = null
         pageState = AiPassWebPageState.LOADING
         webViewRef?.loadUrl(url)
+    }
+
+    fun handlePopupUrl(hostView: WebView, popupUrl: String) {
+        if (popupUrl.isBlank()) return
+        when (AiPassWebNavigationPolicy.decide(popupUrl)) {
+            AiPassWebNavigationAction.ALLOW_IN_WEBVIEW -> {
+                hostView.loadUrl(popupUrl)
+            }
+            AiPassWebNavigationAction.OPEN_IN_SYSTEM_BROWSER -> {
+                val isGoogle = popupUrl.contains("accounts.google.com", ignoreCase = true)
+                val launchUrl = if (isGoogle) AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL else popupUrl
+                openInCustomTab(launchUrl, forGoogleAuth = isGoogle)
+            }
+            AiPassWebNavigationAction.BLOCK_NON_HTTPS -> Unit
+        }
     }
 
     fun logoutWebSession() {
@@ -328,6 +355,8 @@ fun AiPassWebScreen(
                     IconButton(onClick = {
                         errorTitle = null
                         errorDetail = null
+                        httpBannerTitle = null
+                        httpBannerDetail = null
                         pageState = AiPassWebPageState.LOADING
                         webViewRef?.reload()
                     }) {
@@ -395,6 +424,58 @@ fun AiPassWebScreen(
                 }
             }
 
+            // Non-blocking HTTP diagnostic banner (keeps underlying login/verification page visible & interactive)
+            if (httpBannerDetail != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            httpBannerTitle?.let { title ->
+                                Text(
+                                    text = title,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                            Text(
+                                text = httpBannerDetail.orEmpty(),
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { openInCustomTab(currentUrl, forGoogleAuth = false) },
+                        ) {
+                            Text(stringResource(R.string.aipass_open_custom_tab_short), fontSize = 11.sp)
+                        }
+                        IconButton(
+                            onClick = {
+                                httpBannerTitle = null
+                                httpBannerDetail = null
+                            },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = stringResource(R.string.close),
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (pageState == AiPassWebPageState.LOADING && loadingProgress in 1..99) {
                 LinearProgressIndicator(
                     progress = { loadingProgress / 100f },
@@ -446,19 +527,34 @@ fun AiPassWebScreen(
                                     isUserGesture: Boolean,
                                     resultMsg: Message?,
                                 ): Boolean {
-                                    // Handle OAuth/login popups cleanly by routing them into Chrome Custom Tabs
-                                    // instead of silently failing inside WebView.
-                                    val hitUrl = view?.hitTestResult?.extra
-                                    val target = hitUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
-                                        ?: AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL
-                                    openInCustomTab(target, forGoogleAuth = true)
-                                    return false
+                                    // Capture the real SPA window.open() login/auth popup URL via WebViewTransport
+                                    // instead of falling back to hitTestResult (which is null for JS buttons).
+                                    val hostView = view ?: return false
+                                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                    val popupWebView = WebView(hostView.context).apply {
+                                        webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(
+                                                popup: WebView?,
+                                                request: WebResourceRequest?,
+                                            ): Boolean {
+                                                val popupUrl = request?.url?.toString().orEmpty()
+                                                handlePopupUrl(hostView, popupUrl)
+                                                popup?.destroy()
+                                                return true
+                                            }
+                                        }
+                                    }
+                                    transport.webView = popupWebView
+                                    resultMsg.sendToTarget()
+                                    return true
                                 }
                             }
                         webView.webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     errorTitle = null
                                     errorDetail = null
+                                    httpBannerTitle = null
+                                    httpBannerDetail = null
                                     pageState = AiPassWebPageState.LOADING
                                     if (!url.isNullOrBlank()) {
                                         currentUrl = url
@@ -481,7 +577,7 @@ fun AiPassWebScreen(
                                             !url.isNullOrBlank() && !CookieManager.getInstance().getCookie(url).isNullOrBlank()
                                         }.getOrDefault(false)
                                         val isChatPath = url.orEmpty().contains("/chat", ignoreCase = true)
-                                        pageState = if (isChatPath && hasCookies) {
+                                        pageState = if (isChatPath && hasCookies && httpBannerDetail == null) {
                                             browserSessionController.onWebViewChatPageReached(url.orEmpty())
                                             AiPassWebPageState.LOGGED_IN_WEB
                                         } else {
@@ -524,9 +620,10 @@ fun AiPassWebScreen(
                                     errorResponse: WebResourceResponse?,
                                 ) {
                                     if (request?.isForMainFrame == true && errorResponse != null && errorResponse.statusCode >= 400) {
-                                        pageState = AiPassWebPageState.ERROR
-                                        errorTitle = "HTTP ${errorResponse.statusCode}"
-                                        errorDetail = AiPassWebNavigationPolicy.classifyHttpError(
+                                        // Do NOT cover the WebView with an opaque full-screen overlay on HTTP 401/403:
+                                        // servers frequently return interactive login/verification HTML with 401/403.
+                                        httpBannerTitle = "HTTP ${errorResponse.statusCode}"
+                                        httpBannerDetail = AiPassWebNavigationPolicy.classifyHttpError(
                                             errorResponse.statusCode,
                                             request.url?.toString().orEmpty(),
                                         )

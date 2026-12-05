@@ -212,6 +212,7 @@ class AiPassSessionManager(
 class AiPassBridgeAdapter(
     private val underlyingTransport: AiPassTransport = HttpAiPassTransport(),
     private val sessionManager: AiPassSessionManager = AiPassSessionManager(),
+    private val manualTransport: ManualWebAiPassTransport = AiPassManualTransportHub.transport,
 ) : AiPassInternalGateway, AiPassTransport {
 
     private val activeJob = AtomicReference<Job?>(null)
@@ -262,11 +263,11 @@ class AiPassBridgeAdapter(
         systemPrompt: String,
         userPrompt: String,
     ): AiPassTransportResult {
-        if (config.sessionMode == AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE) {
-            return AiPassTransportResult.Failure(
-                message = "AiPASS is set to Manual Work Order Exchange. Copy the generated Work Order into AiPASS (${AiPassSessionBridgeDefaults.PORTAL_URL}) and paste the response back, or connect an authorized session bridge.",
-                requiresHumanAuth = false,
-            )
+        val useManualWebExchange =
+            config.sessionMode == AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE ||
+                (config.endpointUrl.isBlank() && secret.isBlank())
+        if (useManualWebExchange) {
+            return sendViaManualWebExchange(systemPrompt = systemPrompt, userPrompt = userPrompt)
         }
         if (isUnsupportedWebPortalEndpoint(config.endpointUrl)) {
             sessionManager.update {
@@ -353,6 +354,42 @@ class AiPassBridgeAdapter(
     )
 
     override fun quotaInfo(): AiPassQuotaInfo = usageInfo()
+
+    private suspend fun sendViaManualWebExchange(
+        systemPrompt: String,
+        userPrompt: String,
+    ): AiPassTransportResult {
+        val combinedPrompt = buildString {
+            if (systemPrompt.isNotBlank()) {
+                append(systemPrompt.trim())
+                append("\n\n---\n\n")
+            }
+            append(userPrompt.trim())
+        }
+        val outgoing = AiPassOutgoingRequest(
+            workflowId = "aipass-manual",
+            sessionId = "aipass-web",
+            systemPrompt = systemPrompt,
+            userPrompt = combinedPrompt,
+        )
+        val requestId = manualTransport.sendMessage(outgoing)
+        val envelope = manualTransport.awaitResponseCompletion(requestId)
+        return when (envelope.status) {
+            AiPassResponseStatus.COMPLETED -> AiPassTransportResult.Success(
+                content = envelope.content,
+                httpStatus = 200,
+                durationMs = envelope.durationMs,
+                model = envelope.model.ifBlank { "AiPASS Web (Manual)" },
+                dataSource = com.orqen.harness.intelligence.UsageDataSource.LOCAL_ESTIMATE,
+            )
+            AiPassResponseStatus.CANCELLED -> AiPassTransportResult.Failure(
+                message = envelope.error.ifBlank { "Manual AiPASS Web exchange cancelled." },
+            )
+            else -> AiPassTransportResult.Failure(
+                message = envelope.error.ifBlank { "Manual AiPASS Web exchange failed." },
+            )
+        }
+    }
 
     private suspend fun verifySession(
         config: AiPassProviderConfig,

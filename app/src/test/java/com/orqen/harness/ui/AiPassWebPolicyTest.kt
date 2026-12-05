@@ -25,6 +25,22 @@ class AiPassWebPolicyTest {
             AiPassWebNavigationAction.ALLOW_IN_WEBVIEW,
             AiPassWebNavigationPolicy.decide("https://connect.egov.go.th/oauth"),
         )
+        assertEquals(
+            AiPassWebNavigationAction.ALLOW_IN_WEBVIEW,
+            AiPassWebNavigationPolicy.decide("https://aipass.net/login"),
+        )
+        assertEquals(
+            AiPassWebNavigationAction.ALLOW_IN_WEBVIEW,
+            AiPassWebNavigationPolicy.decide("https://access.line.me/oauth2/v2.1/authorize"),
+        )
+        assertEquals(
+            AiPassWebNavigationAction.ALLOW_IN_WEBVIEW,
+            AiPassWebNavigationPolicy.decide("https://login.microsoftonline.com/common/oauth2/v2.0/authorize"),
+        )
+        assertEquals(
+            AiPassWebNavigationAction.ALLOW_IN_WEBVIEW,
+            AiPassWebNavigationPolicy.decide("https://aipass-auth.firebaseapp.com/__/auth/handler"),
+        )
     }
 
     @Test
