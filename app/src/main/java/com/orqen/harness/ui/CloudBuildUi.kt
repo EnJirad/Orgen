@@ -62,9 +62,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import android.content.Context
+import android.os.Build
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,9 +77,14 @@ import com.orqen.harness.R
 import com.orqen.harness.cloud.CloudBuildRecord
 import com.orqen.harness.cloud.CloudBuildStatus
 import com.orqen.harness.cloud.ProjectRepository
+import com.orqen.harness.runtime.AndroidAppInstaller
 import com.orqen.harness.runtime.AndroidBuildPhase
 import com.orqen.harness.ui.theme.OrqenEmerald
 import androidx.compose.ui.res.stringResource
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private fun cloudStatusLabel(status: CloudBuildStatus): Int = when (status) {
     CloudBuildStatus.IDLE -> R.string.cloud_status_idle
@@ -706,6 +714,135 @@ private fun formatCloudBuildDuration(seconds: Long): String = when {
     else -> "${seconds}s"
 }
 
+/** Install sync status comparing the APK built in Orqen against what is installed on the device. */
+enum class ApkInstallSyncStatus {
+    NOT_INSTALLED,
+    UP_TO_DATE,
+    UPDATE_AVAILABLE,
+    UNKNOWN,
+}
+
+data class ApkVersionSnapshot(
+    val packageName: String? = null,
+    val builtVersionName: String? = null,
+    val builtVersionCode: Long? = null,
+    val builtRunNumber: Int? = null,
+    val builtCommitSha: String? = null,
+    val builtAtMillis: Long? = null,
+    val installedOnDevice: Boolean = false,
+    val installedVersionName: String? = null,
+    val installedVersionCode: Long? = null,
+    val installedAtMillis: Long? = null,
+    val exactFingerprintMatch: Boolean = false,
+    val syncStatus: ApkInstallSyncStatus = ApkInstallSyncStatus.UNKNOWN,
+)
+
+/**
+ * Pure, unit-testable comparison between the latest built APK and the version
+ * currently installed on this Android device.
+ */
+fun resolveApkInstallSyncStatus(
+    builtApkExists: Boolean,
+    installedOnDevice: Boolean,
+    exactFingerprintMatch: Boolean,
+    builtVersionCode: Long?,
+    installedVersionCode: Long?,
+    builtVersionName: String?,
+    installedVersionName: String?,
+    builtAtMillis: Long?,
+    installedAtMillis: Long?,
+): ApkInstallSyncStatus {
+    if (!builtApkExists) return ApkInstallSyncStatus.UNKNOWN
+    if (!installedOnDevice) return ApkInstallSyncStatus.NOT_INSTALLED
+    if (exactFingerprintMatch) return ApkInstallSyncStatus.UP_TO_DATE
+    if (builtVersionCode != null && installedVersionCode != null) {
+        if (builtVersionCode > installedVersionCode) return ApkInstallSyncStatus.UPDATE_AVAILABLE
+        if (builtVersionCode < installedVersionCode) return ApkInstallSyncStatus.UP_TO_DATE
+    }
+    if (!builtVersionName.isNullOrBlank() && !installedVersionName.isNullOrBlank() && builtVersionName != installedVersionName) {
+        return ApkInstallSyncStatus.UPDATE_AVAILABLE
+    }
+    if (installedAtMillis != null && builtAtMillis != null) {
+        // If the APK was built AFTER the currently installed app was last updated, it is a newer build.
+        return if (builtAtMillis > installedAtMillis + 5_000L) {
+            ApkInstallSyncStatus.UPDATE_AVAILABLE
+        } else {
+            ApkInstallSyncStatus.UP_TO_DATE
+        }
+    }
+    return ApkInstallSyncStatus.UPDATE_AVAILABLE
+}
+
+private fun inspectApkVersionSnapshot(context: Context, record: CloudBuildRecord?): ApkVersionSnapshot? {
+    val apkPath = record?.apkPath?.takeIf { it.isNotBlank() } ?: return null
+    val apkFile = File(apkPath).takeIf { it.isFile && it.length() > 0L } ?: return null
+    return runCatching {
+        val pm = context.packageManager
+        @Suppress("DEPRECATION")
+        val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        val packageName = archive?.packageName ?: AndroidAppInstaller.packageName(context, apkFile)
+        val builtVersionName = archive?.versionName
+        val builtVersionCode = archive?.let {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong()
+        }
+        val builtAtMillis = record.finishedAtMillis ?: apkFile.lastModified().takeIf { it > 0L }
+
+        val installedPkg = packageName?.let { pkg ->
+            runCatching {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkg, 0)
+            }.getOrNull()
+        }
+        val installedOnDevice = installedPkg != null
+        val installedVersionName = installedPkg?.versionName
+        val installedVersionCode = installedPkg?.let {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong()
+        }
+        val installedAtMillis = installedPkg?.lastUpdateTime?.takeIf { it > 0L }
+        val exactMatch = installedOnDevice && runCatching { AndroidAppInstaller.installedMatches(context, apkFile) }.getOrDefault(false)
+
+        val syncStatus = resolveApkInstallSyncStatus(
+            builtApkExists = true,
+            installedOnDevice = installedOnDevice,
+            exactFingerprintMatch = exactMatch,
+            builtVersionCode = builtVersionCode,
+            installedVersionCode = installedVersionCode,
+            builtVersionName = builtVersionName,
+            installedVersionName = installedVersionName,
+            builtAtMillis = builtAtMillis,
+            installedAtMillis = installedAtMillis,
+        )
+        ApkVersionSnapshot(
+            packageName = packageName,
+            builtVersionName = builtVersionName,
+            builtVersionCode = builtVersionCode,
+            builtRunNumber = record.runNumber,
+            builtCommitSha = record.headSha?.take(7)?.takeIf { it.isNotBlank() },
+            builtAtMillis = builtAtMillis,
+            installedOnDevice = installedOnDevice,
+            installedVersionName = installedVersionName,
+            installedVersionCode = installedVersionCode,
+            installedAtMillis = installedAtMillis,
+            exactFingerprintMatch = exactMatch,
+            syncStatus = syncStatus,
+        )
+    }.getOrNull()
+}
+
+private fun formatShortTime(millis: Long?): String? {
+    if (millis == null || millis <= 0L) return null
+    return runCatching {
+        SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date(millis))
+    }.getOrNull()
+}
+
+private fun formatVersionLabel(versionName: String?, versionCode: Long?): String = when {
+    !versionName.isNullOrBlank() && versionCode != null -> "v$versionName ($versionCode)"
+    !versionName.isNullOrBlank() -> "v$versionName"
+    versionCode != null -> "code $versionCode"
+    else -> "—"
+}
+
 /** Visual state for the Top App Bar Android APK Build icon. */
 enum class TopBarApkIconVisualState {
     IDLE,
@@ -764,6 +901,7 @@ fun TopBarApkBuildManager(
     onOpenRun: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     // Scoped STRICTLY to the currently open project — never mixes builds from other projects.
     val activeProjectId = state.activeProject?.id
@@ -995,6 +1133,75 @@ fun TopBarApkBuildManager(
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+
+                        // Clear Installed Version vs Latest Built APK comparison card
+                        val versionSnapshot = remember(record.apkPath, record.updatedAtMillis, record.headSha, expanded) {
+                            if (expanded && recordReady) inspectApkVersionSnapshot(context, record) else null
+                        }
+                        if (versionSnapshot != null) {
+                            val (syncLabelRes, syncColor) = when (versionSnapshot.syncStatus) {
+                                ApkInstallSyncStatus.UP_TO_DATE ->
+                                    R.string.cloud_apk_status_up_to_date to OrqenEmerald
+                                ApkInstallSyncStatus.UPDATE_AVAILABLE ->
+                                    R.string.cloud_apk_status_update_available to OrqenBuildOrange
+                                ApkInstallSyncStatus.NOT_INSTALLED ->
+                                    R.string.cloud_apk_status_not_installed to MaterialTheme.colorScheme.secondary
+                                ApkInstallSyncStatus.UNKNOWN ->
+                                    R.string.cloud_status_succeeded to MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = syncColor.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, syncColor.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .background(syncColor, CircleShape),
+                                        )
+                                        Text(
+                                            text = stringResource(syncLabelRes),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = syncColor,
+                                        )
+                                    }
+                                    val installedText = if (versionSnapshot.installedOnDevice) {
+                                        listOfNotNull(
+                                            formatVersionLabel(versionSnapshot.installedVersionName, versionSnapshot.installedVersionCode),
+                                            formatShortTime(versionSnapshot.installedAtMillis),
+                                        ).joinToString(" · ")
+                                    } else {
+                                        stringResource(R.string.cloud_apk_not_installed_value)
+                                    }
+                                    val builtText = listOfNotNull(
+                                        formatVersionLabel(versionSnapshot.builtVersionName, versionSnapshot.builtVersionCode),
+                                        versionSnapshot.builtRunNumber?.let { "#$it" },
+                                        versionSnapshot.builtCommitSha,
+                                        formatShortTime(versionSnapshot.builtAtMillis),
+                                    ).joinToString(" · ")
+                                    Text(
+                                        text = "${stringResource(R.string.cloud_apk_installed_version_label)}: $installedText",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "${stringResource(R.string.cloud_apk_latest_built_label)}: $builtText",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
 
                         if (record.repairAttempts.isNotEmpty()) {
                             Text(

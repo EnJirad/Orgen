@@ -7012,22 +7012,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var deferredBuildTarget: Pair<Project, com.orqen.harness.cloud.PendingCloudCompletion>? = null
         if (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) {
             // The agent turn is over, so the host no longer owns an agent process.
-            // If a Cloud Build APK is still required, hold the completion notification until
-            // the APK build finishes and is verified.
+            // Hold the Android completion notification until AFTER the final summary is flushed
+            // & persisted AND any required APK build has finished!
             AgentRunHost.markStopped()
             _state.value.activeProject?.let { clearAgentRunMarker(it.id) }
-            if (!deferCompletionForCloudBuild) {
-                val projectName = _state.value.activeProject?.name.orEmpty()
-                finishAgentRunForegroundService(
-                    // The failure string takes no argument, the completion one names the project.
-                    detail = if (event is RuntimeEvent.SessionFailed) {
-                        str(R.string.rt_exec_could_not_finish)
-                    } else {
-                        str(R.string.rt_exec_finished_in, projectName)
-                    },
-                    failed = event is RuntimeEvent.SessionFailed,
-                )
-            }
         }
         val terminalEventForActiveSession =
             (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) &&
@@ -7358,6 +7346,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         } else if (event is RuntimeEvent.SessionCompleted) {
             maybeAutoPublishAndroidProject()
+        }
+        // Strictly notify Android ONLY AFTER:
+        // 1) Final summary has been completely flushed, committed to chat, and persisted, AND
+        // 2) No Cloud/APK build is running or waiting to finish!
+        if (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) {
+            val buildStillInProgress = deferCompletionForCloudBuild ||
+                _state.value.cloudBuildRunning ||
+                _state.value.pendingCloudCompletion != null ||
+                cloudBuildJob?.isActive == true
+            if (!buildStillInProgress) {
+                val projectName = _state.value.activeProject?.name.orEmpty()
+                finishAgentRunForegroundService(
+                    detail = if (event is RuntimeEvent.SessionFailed) {
+                        str(R.string.rt_exec_could_not_finish)
+                    } else {
+                        str(R.string.rt_exec_finished_in, projectName)
+                    },
+                    failed = event is RuntimeEvent.SessionFailed,
+                )
+            }
         }
     }
 

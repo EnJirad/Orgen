@@ -603,6 +603,12 @@
     <string name="cloud_build_manager_repair_history">Auto-fix history (%1$d)</string>
     <string name="cloud_build_now">Build APK</string>
     <string name="cloud_build_manager_empty">No APK builds yet</string>
+    <string name="cloud_apk_status_up_to_date">Installed · Up to date</string>
+    <string name="cloud_apk_status_update_available">Newer build ready to install</string>
+    <string name="cloud_apk_status_not_installed">Not installed on this device</string>
+    <string name="cloud_apk_installed_version_label">Installed on device</string>
+    <string name="cloud_apk_latest_built_label">Latest built APK</string>
+    <string name="cloud_apk_not_installed_value">Not installed</string>
     <string name="aipass_open_web_cta">Open AiPASS Web</string>
     <string name="aipass_disconnect_cta">Disconnect</string>
     <string name="aipass_web_title">AiPASS Web</string>

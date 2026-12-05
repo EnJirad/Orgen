@@ -86,4 +86,103 @@ class TopBarApkIconStateTest {
             ),
         )
     }
+
+    @Test
+    fun apkInstallSyncStatusDetectsNotInstalledUpToDateAndNewerBuildsAccurately() {
+        // Not installed on device yet
+        assertEquals(
+            ApkInstallSyncStatus.NOT_INSTALLED,
+            resolveApkInstallSyncStatus(
+                builtApkExists = true,
+                installedOnDevice = false,
+                exactFingerprintMatch = false,
+                builtVersionCode = 1L,
+                installedVersionCode = null,
+                builtVersionName = "1.0.0",
+                installedVersionName = null,
+                builtAtMillis = 2_000_000L,
+                installedAtMillis = null,
+            ),
+        )
+
+        // Exact SHA-256 match -> UP_TO_DATE
+        assertEquals(
+            ApkInstallSyncStatus.UP_TO_DATE,
+            resolveApkInstallSyncStatus(
+                builtApkExists = true,
+                installedOnDevice = true,
+                exactFingerprintMatch = true,
+                builtVersionCode = 1L,
+                installedVersionCode = 1L,
+                builtVersionName = "1.0.0",
+                installedVersionName = "1.0.0",
+                builtAtMillis = 2_000_000L,
+                installedAtMillis = 1_000_000L,
+            ),
+        )
+
+        // Same versionName & versionCode, built AFTER installed app -> UPDATE_AVAILABLE (forgot to install!)
+        assertEquals(
+            ApkInstallSyncStatus.UPDATE_AVAILABLE,
+            resolveApkInstallSyncStatus(
+                builtApkExists = true,
+                installedOnDevice = true,
+                exactFingerprintMatch = false,
+                builtVersionCode = 1L,
+                installedVersionCode = 1L,
+                builtVersionName = "1.0.0",
+                installedVersionName = "1.0.0",
+                builtAtMillis = 2_000_000L,
+                installedAtMillis = 1_000_000L,
+            ),
+        )
+
+        // Same versionName & versionCode, installed AFTER build finished -> UP_TO_DATE
+        assertEquals(
+            ApkInstallSyncStatus.UP_TO_DATE,
+            resolveApkInstallSyncStatus(
+                builtApkExists = true,
+                installedOnDevice = true,
+                exactFingerprintMatch = false,
+                builtVersionCode = 1L,
+                installedVersionCode = 1L,
+                builtVersionName = "1.0.0",
+                installedVersionName = "1.0.0",
+                builtAtMillis = 1_000_000L,
+                installedAtMillis = 2_000_000L,
+            ),
+        )
+
+        // Higher versionCode in built APK -> UPDATE_AVAILABLE
+        assertEquals(
+            ApkInstallSyncStatus.UPDATE_AVAILABLE,
+            resolveApkInstallSyncStatus(
+                builtApkExists = true,
+                installedOnDevice = true,
+                exactFingerprintMatch = false,
+                builtVersionCode = 2L,
+                installedVersionCode = 1L,
+                builtVersionName = "1.1.0",
+                installedVersionName = "1.0.0",
+                builtAtMillis = 1_000_000L,
+                installedAtMillis = 2_000_000L,
+            ),
+        )
+
+        // Missing APK file -> UNKNOWN
+        assertEquals(
+            ApkInstallSyncStatus.UNKNOWN,
+            resolveApkInstallSyncStatus(
+                builtApkExists = false,
+                installedOnDevice = true,
+                exactFingerprintMatch = false,
+                builtVersionCode = 1L,
+                installedVersionCode = 1L,
+                builtVersionName = "1.0.0",
+                installedVersionName = "1.0.0",
+                builtAtMillis = null,
+                installedAtMillis = 2_000_000L,
+            ),
+        )
+    }
 }
