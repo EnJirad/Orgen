@@ -1393,12 +1393,6 @@ fun TopBarApkBuildManager(
                                     fontWeight = FontWeight.Bold,
                                     color = OrqenEmerald,
                                 )
-                                Text(
-                                    text = stringResource(R.string.cloud_apk_latest_version_hint),
-                                    fontSize = 10.sp,
-                                    lineHeight = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
                         }
                     }

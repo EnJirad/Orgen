@@ -611,7 +611,6 @@
     <string name="cloud_apk_installed_version_label">เวอร์ชันที่ใช้อยู่บนเครื่อง</string>
     <string name="cloud_apk_latest_built_label">APK ล่าสุดที่บิลด์เสร็จ</string>
     <string name="cloud_apk_latest_version_in_use">คุณกำลังใช้งานเวอร์ชันล่าสุด</string>
-    <string name="cloud_apk_latest_version_hint">APK ที่ติดตั้งบนเครื่องนี้ตรงกับบิลด์ล่าสุดแล้ว ไม่มีอะไรต้องอัปเดต</string>
     <string name="cloud_lifecycle_thinking">AI กำลังคิด…</string>
     <string name="cloud_lifecycle_coding">AI กำลังเขียนโค้ด…</string>
     <string name="cloud_lifecycle_summarizing">กำลังจัดทำบทสรุปสุดท้าย…</string>
