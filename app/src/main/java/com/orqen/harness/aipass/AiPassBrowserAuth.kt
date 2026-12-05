@@ -150,6 +150,49 @@ class AiPassBrowserSessionController(
         }
     }
 
+    /**
+     * Re-verifies browser session state when Orqen returns to the foreground using
+     * only observable, non-secret signals (current WebView URL path + boolean cookie
+     * presence inside Orqen's own WebView — NEVER reads Chrome cookies or secrets).
+     *
+     * Strictly NEVER promotes to [TRANSPORT_CONNECTED] or [AUTHENTICATION_VERIFIED]
+     * without an actual verified round-trip.
+     */
+    fun verifyForegroundWebViewState(
+        webViewUrl: String?,
+        hasWebViewCookies: Boolean,
+    ) {
+        val current = _snapshot.value
+        val url = webViewUrl.orEmpty()
+        val isChatOrAppPath = url.contains("/chat", ignoreCase = true) ||
+            url.contains("/dashboard", ignoreCase = true) ||
+            url.contains("/app", ignoreCase = true)
+        val isLoginPath = url.contains("/login", ignoreCase = true) ||
+            url.contains("/signin", ignoreCase = true) ||
+            url.contains("/auth", ignoreCase = true)
+
+        when {
+            hasWebViewCookies && isChatOrAppPath && !isLoginPath -> {
+                update {
+                    it.copy(
+                        state = AiPassBrowserSessionState.WEBVIEW_SESSION_AUTHENTICATED,
+                        lastUrl = url,
+                        usedCustomTabs = false,
+                        returnedAtMs = clock(),
+                        statusNote = "Verified active AiPASS WebView session (in-app).",
+                    )
+                }
+            }
+            current.state == AiPassBrowserSessionState.BROWSER_OPENED ||
+                current.state == AiPassBrowserSessionState.AUTHENTICATION_IN_PROGRESS -> {
+                onReturnedToApp()
+            }
+            current.state == AiPassBrowserSessionState.WEBVIEW_SESSION_AUTHENTICATED && (!hasWebViewCookies || isLoginPath) -> {
+                onSessionExpired("AiPASS WebView returned to login page or session expired.")
+            }
+        }
+    }
+
     fun onWebViewChatPageReached(url: String) {
         update {
             it.copy(

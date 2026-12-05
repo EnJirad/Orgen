@@ -115,7 +115,14 @@ fun AiPassProviderSettingsCard(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                browserSessionController.onReturnedToApp()
+                val url = AiPassRetainedWebViewHost.currentUrl()
+                val hasWebViewCookies = runCatching {
+                    !url.isNullOrBlank() && !android.webkit.CookieManager.getInstance().getCookie(url).isNullOrBlank()
+                }.getOrDefault(false)
+                browserSessionController.verifyForegroundWebViewState(
+                    webViewUrl = url,
+                    hasWebViewCookies = hasWebViewCookies,
+                )
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -350,6 +357,7 @@ fun AiPassProviderSettingsCard(
                         OutlinedButton(
                             onClick = {
                                 connectionState = AiPassConnectionState.NOT_CONNECTED
+                                AiPassRetainedWebViewHost.destroyAndClear()
                                 browserSessionController.onDisconnectOrLogout()
                                 testStatusOk = null
                                 testStatusMessage = null

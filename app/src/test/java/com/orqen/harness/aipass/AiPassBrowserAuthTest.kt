@@ -68,4 +68,32 @@ class AiPassBrowserAuthTest {
         assertEquals(AiPassBrowserSessionState.IDLE, controller.snapshot.value.state)
         assertFalse(controller.snapshot.value.usedCustomTabs)
     }
+
+    @Test
+    fun foregroundVerificationDistinguishesInAppWebViewSessionFromCustomTabReturn() {
+        val storage = InMemoryAiPassBrowserSessionStorage()
+        val controller = AiPassBrowserSessionController(storage = storage)
+
+        // Returning from Chrome Custom Tabs with NO WebView cookies must stay RETURNED_TO_APP (never fake logged in)
+        controller.onCustomTabOpened(AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL, forGoogleAuth = true)
+        controller.verifyForegroundWebViewState(
+            webViewUrl = AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL,
+            hasWebViewCookies = false,
+        )
+        assertEquals(AiPassBrowserSessionState.RETURNED_TO_APP, controller.snapshot.value.state)
+
+        // Direct in-app WebView login (Email / ThaiD / eGov) reaching /chat with WebView cookies verifies WebView session
+        controller.verifyForegroundWebViewState(
+            webViewUrl = AiPassSessionBridgeDefaults.CHAT_URL,
+            hasWebViewCookies = true,
+        )
+        assertEquals(AiPassBrowserSessionState.WEBVIEW_SESSION_AUTHENTICATED, controller.snapshot.value.state)
+
+        // Redirecting back to /login marks session expired
+        controller.verifyForegroundWebViewState(
+            webViewUrl = "https://de.aipass.net/login",
+            hasWebViewCookies = false,
+        )
+        assertEquals(AiPassBrowserSessionState.SESSION_EXPIRED, controller.snapshot.value.state)
+    }
 }

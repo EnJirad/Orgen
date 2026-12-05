@@ -137,6 +137,57 @@ object AiPassWebNavigationPolicy {
 }
 
 /**
+ * Process-scoped retained WebView holder so navigating back to Provider Settings
+ * or switching tabs NEVER destroys or recreates the live AiPASS WebView instance
+ * or resets the user's in-app session. Only explicit Logout destroys it.
+ */
+internal object AiPassRetainedWebViewHost {
+    private var retained: WebView? = null
+    private var initializedUrl: String? = null
+
+    fun obtain(context: android.content.Context, configure: (WebView) -> Unit): Pair<WebView, Boolean> {
+        val existing = retained
+        if (existing != null) {
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            return existing to false
+        }
+        val created = WebView(context.applicationContext).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        configure(created)
+        retained = created
+        return created to true
+    }
+
+    fun currentUrl(): String? = retained?.url ?: initializedUrl
+
+    fun markLoadedUrl(url: String) {
+        initializedUrl = url
+    }
+
+    fun detach() {
+        val wv = retained ?: return
+        (wv.parent as? ViewGroup)?.removeView(wv)
+    }
+
+    fun destroyAndClear() {
+        val wv = retained
+        retained = null
+        initializedUrl = null
+        wv?.apply {
+            (parent as? ViewGroup)?.removeView(this)
+            stopLoading()
+            clearCache(true)
+            clearHistory()
+            destroy()
+        }
+    }
+}
+
+/**
  * Embedded AiPASS Web Screen inside Orqen using Android WebView + Jetpack Compose AndroidView.
  *
  * Security & Honesty guarantees:
@@ -175,7 +226,15 @@ fun AiPassWebScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                browserSessionController.onReturnedToApp()
+                val url = webViewRef?.url ?: AiPassRetainedWebViewHost.currentUrl()
+                // Only check boolean presence of Orqen's own WebView cookies (never log/read values, never access Chrome).
+                val hasWebViewCookies = runCatching {
+                    !url.isNullOrBlank() && !CookieManager.getInstance().getCookie(url).isNullOrBlank()
+                }.getOrDefault(false)
+                browserSessionController.verifyForegroundWebViewState(
+                    webViewUrl = url,
+                    hasWebViewCookies = hasWebViewCookies,
+                )
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -205,10 +264,10 @@ fun AiPassWebScreen(
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
             WebStorage.getInstance().deleteAllData()
-            webViewRef?.clearCache(true)
-            webViewRef?.clearHistory()
+            AiPassRetainedWebViewHost.destroyAndClear()
+            webViewRef = null
             browserSessionController.onDisconnectOrLogout()
-            loadTarget(AiPassSessionBridgeDefaults.OFFICIAL_PORTAL_URL)
+            onClose()
         }
     }
 
@@ -223,12 +282,9 @@ fun AiPassWebScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            // Preserve the live WebView instance and cookies across navigation!
             runCatching { CookieManager.getInstance().flush() }
-            webViewRef?.apply {
-                stopLoading()
-                destroy()
-            }
-            webViewRef = null
+            AiPassRetainedWebViewHost.detach()
         }
     }
 
@@ -352,12 +408,8 @@ fun AiPassWebScreen(
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
-                        WebView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            settings.apply {
+                        val (webView, newlyCreated) = AiPassRetainedWebViewHost.obtain(ctx) { created ->
+                            created.settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
                                 databaseEnabled = false
@@ -377,9 +429,10 @@ fun AiPassWebScreen(
                                 javaScriptCanOpenWindowsAutomatically = true
                             }
                             CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(created, true)
+                        }
 
-                            webChromeClient = object : WebChromeClient() {
+                        webView.webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     loadingProgress = newProgress
                                     if (newProgress >= 100 && errorDetail == null && pageState == AiPassWebPageState.LOADING) {
@@ -402,24 +455,33 @@ fun AiPassWebScreen(
                                     return false
                                 }
                             }
-                            webViewClient = object : WebViewClient() {
+                        webView.webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     errorTitle = null
                                     errorDetail = null
                                     pageState = AiPassWebPageState.LOADING
-                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    if (!url.isNullOrBlank()) {
+                                        currentUrl = url
+                                        AiPassRetainedWebViewHost.markLoadedUrl(url)
+                                    }
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
-                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    if (!url.isNullOrBlank()) {
+                                        currentUrl = url
+                                        AiPassRetainedWebViewHost.markLoadedUrl(url)
+                                    }
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
                                     runCatching { CookieManager.getInstance().flush() }
                                     if (errorDetail == null) {
+                                        val hasCookies = runCatching {
+                                            !url.isNullOrBlank() && !CookieManager.getInstance().getCookie(url).isNullOrBlank()
+                                        }.getOrDefault(false)
                                         val isChatPath = url.orEmpty().contains("/chat", ignoreCase = true)
-                                        pageState = if (isChatPath) {
+                                        pageState = if (isChatPath && hasCookies) {
                                             browserSessionController.onWebViewChatPageReached(url.orEmpty())
                                             AiPassWebPageState.LOGGED_IN_WEB
                                         } else {
@@ -499,12 +561,21 @@ fun AiPassWebScreen(
                                     } else {
                                         "The system reclaimed the WebView renderer. Tap Retry."
                                     }
+                                    AiPassRetainedWebViewHost.destroyAndClear()
                                     return true
                                 }
                             }
-                            loadUrl(activeTargetUrl)
-                            webViewRef = this
+
+                        webViewRef = webView
+                        if (newlyCreated || webView.url.isNullOrBlank()) {
+                            webView.loadUrl(activeTargetUrl)
+                        } else {
+                            currentUrl = webView.url.orEmpty()
+                            canGoBack = webView.canGoBack()
+                            canGoForward = webView.canGoForward()
+                            pageState = AiPassWebPageState.WEBSITE_LOADED
                         }
+                        webView
                     },
                 )
 
