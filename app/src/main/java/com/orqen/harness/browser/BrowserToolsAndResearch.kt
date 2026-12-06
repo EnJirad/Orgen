@@ -25,6 +25,50 @@ data class BrowserToolCallResult(
 )
 
 /**
+ * Upper bound on one agent browser tool call.
+ *
+ * Every tool runs against a live `WebView`, and a `WebView` can wedge: a navigation whose
+ * `onPageFinished` never arrives, an `evaluateJavascript` whose callback is dropped, a renderer
+ * that died mid-capture. The MCP bridge used to await those for ever, so the agent's tool call
+ * never returned, the runtime produced no further event, and the run sat frozen on
+ * "Tool completed" until the user killed the app.
+ *
+ * Giving each call a budget converts that silent hang into an ordinary, reported tool error the
+ * agent can react to: it retries, reloads the page, or tells the user what could not be done.
+ * The budgets are per tool because the tools are genuinely different — waiting for a selector is
+ * expected to sit idle, evaluating a script is not.
+ */
+object BrowserToolTimeout {
+
+    /** Hard ceiling for any single call, whatever the tool asks for. */
+    const val MAX_BUDGET_MS = 60_000L
+
+    /** Budget for everything the table below does not name. */
+    const val DEFAULT_BUDGET_MS = 45_000L
+
+    /**
+     * How long [toolName] may take before the bridge stops waiting for it.
+     *
+     * `browser_wait`/`browser_wait_for` sit slightly above their own 20 s clamp so the tool
+     * reports its own "condition not met" result first; a shorter bridge budget would mask that
+     * precise answer with a generic timeout.
+     */
+    fun budgetMillisFor(toolName: String): Long = when (toolName.trim().lowercase()) {
+        "browser_wait", "browser_wait_for" -> 25_000L
+        "browser_evaluate", "browser_eval" -> 20_000L
+        "browser_navigate", "browser_open", "browser_reload", "browser_refresh" -> 45_000L
+        "browser_screenshot" -> 45_000L
+        else -> DEFAULT_BUDGET_MS
+    }.coerceIn(1_000L, MAX_BUDGET_MS)
+
+    /** The tool result a timed-out call returns, so the agent knows exactly what happened. */
+    fun timeoutMessage(toolName: String, budgetMillis: Long): String =
+        "Timed out after ${budgetMillis / 1_000}s waiting for '$toolName'. The page did not " +
+            "respond: reload it with browser_refresh and try again, or check " +
+            "browser_runtime_diagnostics for a dead renderer."
+}
+
+/**
  * Central registry of every Universal AI Browser Tool exposed to every
  * coding agent (Claude Code, DeepSeek Harness, Antigravity).
  */

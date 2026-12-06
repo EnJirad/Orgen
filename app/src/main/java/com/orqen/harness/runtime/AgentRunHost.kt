@@ -551,6 +551,12 @@ object AgentRunHost {
         lastEventAt = SystemClock.elapsedRealtime()
         lastIdleNoticeAt = 0L
         val armedFor = generation
+        // The session that was live when this attempt started. Every arm happens immediately
+        // before a new `startSession`, so this attempt counts as announced only once a fresh
+        // `SessionStarted` replaces that id. A continuation re-arms while the failed session's id
+        // is still current, so without this snapshot a resume that never comes up would inherit
+        // the full idle window instead of the shorter startup bound.
+        val sessionIdAtArm = sessionGuard.currentSessionId()
         watchdogJob = scope.launch {
             while (true) {
                 delay(WATCHDOG_TICK_MS)
@@ -560,8 +566,15 @@ object AgentRunHost {
                 if (userStopped) return@launch
                 val policy = policyProvider()
                 val idle = SystemClock.elapsedRealtime() - lastEventAt
+                // A session that has not announced itself yet is a startup that has not happened,
+                // not a long tool run: it gets the shorter startup bound and its own wording.
+                // Once the bridge reports SessionStarted the full idle window applies, so a slow
+                // Gradle build is never mistaken for a wedged runtime.
+                val sessionAnnounced = sessionGuard.currentSessionId()
+                    ?.let { it != sessionIdAtArm } == true
+                val silenceLimit = policy.silenceLimitMillis(sessionAnnounced)
 
-                if (idle < policy.idleTimeoutMillis) {
+                if (idle < silenceLimit) {
                     // Liveness only: a long tool run is silent by nature, so this must never be
                     // treated as a stall. It exists so the screen shows a task that is waiting,
                     // not one that died.
@@ -578,7 +591,11 @@ object AgentRunHost {
                 Log.w(TAG, "No output for ${idle}ms; continuing the task")
                 stallDetected = true
                 val silentSeconds = (idle / 1_000L).toString()
-                emitStatus(R.string.run_stalled, "", silentSeconds)
+                emitStatus(
+                    if (sessionAnnounced) R.string.run_stalled else R.string.run_startup_stalled,
+                    "",
+                    silentSeconds,
+                )
                 // Break the wedged session. Its own failure is re-read as this stall by
                 // handleFailure, so it continues through the normal budget.
                 runCatching { registry.require(kind).runtime.stopActiveSession() }
@@ -738,9 +755,9 @@ object AgentRunHost {
             // service, so without this the app is a plain background process during the
             // backoff and the system may reclaim it, which loses the task entirely.
             keepProcessAlive(request.projectSlug)
-            if (policy.waitForNetwork && !NetworkStatus.isOnline(appContext)) {
+            if (ResumeGate.shouldWaitForNetwork(policy, NetworkStatus.isOnline(appContext))) {
                 emitStatus(R.string.run_resume_waiting_network, reason)
-                NetworkStatus.awaitOnline(appContext, policy.maxNetworkWaitMillis)
+                NetworkStatus.awaitOnline(appContext, ResumeGate.networkWaitBudgetMillis(policy))
             }
             // The delay is inside the coroutine, so the user can still stop the task while
             // it waits.

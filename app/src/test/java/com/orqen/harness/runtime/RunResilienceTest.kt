@@ -323,4 +323,82 @@ class RunResilienceTest {
         assertTrue(guard.isRetired("s3"))
         assertFalse(guard.isRetired("s1"))
     }
+
+    // ------------------------------------------------------- startup timeout
+
+    @Test
+    fun `a session that never announced itself is broken sooner than an idle one`() {
+        // A run that never produced a single event is a startup that failed, not a long tool.
+        val wide = AutoResumePolicy(startupTimeoutMillis = 180_000L, idleTimeoutMillis = 720_000L)
+
+        assertEquals(180_000L, wide.silenceLimitMillis(sessionAnnounced = false))
+        assertEquals(720_000L, wide.silenceLimitMillis(sessionAnnounced = true))
+    }
+
+    @Test
+    fun `startup may never outlive the idle ceiling`() {
+        // A policy that lowers the idle window also lowers startup, or the shorter setting
+        // would silently stop applying to the first phase of every run.
+        val tight = AutoResumePolicy(startupTimeoutMillis = 900_000L, idleTimeoutMillis = 300_000L)
+
+        assertEquals(300_000L, tight.silenceLimitMillis(sessionAnnounced = false))
+    }
+
+    @Test
+    fun `a nonsensical startup budget still breaks the run`() {
+        assertEquals(1L, AutoResumePolicy(startupTimeoutMillis = 0L, idleTimeoutMillis = 720_000L).silenceLimitMillis(false))
+        assertEquals(1L, AutoResumePolicy(startupTimeoutMillis = -5_000L, idleTimeoutMillis = 720_000L).silenceLimitMillis(false))
+    }
+
+    @Test
+    fun `the default startup bound is below the default idle bound`() {
+        val defaults = AutoResumePolicy()
+
+        assertTrue(defaults.startupTimeoutMillis > 0L)
+        assertTrue(defaults.startupTimeoutMillis < defaults.idleTimeoutMillis)
+        assertEquals(defaults.startupTimeoutMillis, defaults.silenceLimitMillis(sessionAnnounced = false))
+    }
+
+    // ---------------------------------------------------------- offline gate
+
+    @Test
+    fun `an offline continuation waits for the network`() {
+        assertTrue(ResumeGate.shouldWaitForNetwork(policy, online = false))
+    }
+
+    @Test
+    fun `an online continuation starts at once`() {
+        assertFalse(ResumeGate.shouldWaitForNetwork(policy, online = true))
+    }
+
+    @Test
+    fun `a policy that does not wait starts even while offline`() {
+        val impatient = policy.copy(waitForNetwork = false)
+
+        assertFalse(ResumeGate.shouldWaitForNetwork(impatient, online = false))
+    }
+
+    @Test
+    fun `the network wait is always bounded`() {
+        assertEquals(1_000L, ResumeGate.networkWaitBudgetMillis(policy))
+        // A negative window would mean "wait for ever"; it must collapse to "do not wait".
+        assertEquals(0L, ResumeGate.networkWaitBudgetMillis(policy.copy(maxNetworkWaitMillis = -1L)))
+    }
+
+    // ------------------------------------------------------------- cancelling
+
+    @Test
+    fun `a stop that arrives between attempts ends the run instead of retrying`() {
+        // The supervisor treats an explicit stop as final at every attempt, not only the first.
+        listOf(0, 1, 2, 7).forEach { attempt ->
+            val decision = RunRetryPolicy.decide(
+                attempt = attempt,
+                reason = "Stopped by user",
+                policy = policy,
+                totalAttempts = attempt,
+            )
+            assertTrue("attempt $attempt retried a user stop", decision is ResumeDecision.Stop)
+            assertEquals(RunFailureKind.USER_CANCELLED, (decision as ResumeDecision.Stop).kind)
+        }
+    }
 }

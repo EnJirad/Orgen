@@ -75,6 +75,7 @@
     <string name="run_resume_stopped">งานนี้ไม่สามารถทำงานต่อได้โดยอัตโนมัติ</string>
     <string name="run_still_waiting">ยังรอผู้ให้บริการตอบกลับ (เงียบมา %1$s วินาที) งานยังทำงานอยู่</string>
     <string name="run_stalled">ไม่มีการตอบกลับมา %1$s วินาที กำลังตัดการเชื่อมต่อที่ค้างแล้วทำงานต่อ</string>
+    <string name="run_startup_stalled">เซสชันไม่เริ่มทำงานภายใน %1$s วินาที กำลังเริ่มใหม่แล้วทำงานต่อ</string>
     <string name="run_stall_exhausted">ผู้ให้บริการไม่ตอบกลับ และงานนี้ต่อโดยอัตโนมัติไม่ได้แล้ว กรุณาตรวจสอบการเชื่อมต่อหรือ API key แล้วสั่งทำต่อ</string>
     <string name="run_resume_reason_transient">เครือข่ายหรือผู้ให้บริการหมดเวลา</string>
     <string name="run_resume_reason_auth">ข้อมูลรับรองถูกปฏิเสธ</string>

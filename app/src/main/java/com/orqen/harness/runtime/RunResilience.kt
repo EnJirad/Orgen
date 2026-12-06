@@ -66,7 +66,53 @@ data class AutoResumePolicy(
     val idleTimeoutMillis: Long = 12 * 60_000L,
     /** After this much silence the UI is told the task is alive but waiting, not dead. */
     val idleNoticeMillis: Long = 90_000L,
-)
+    /**
+     * How long a session that has **not announced itself yet** may stay silent.
+     *
+     * This is a different failure from a long tool run. Until a bridge reports
+     * `SessionStarted`, nothing is running: the child process may have failed to spawn, the
+     * wrapper may be blocked before it printed anything, or the runtime bundle may be wedged.
+     * Waiting [idleTimeoutMillis] (twelve minutes) for that leaves the screen spinning on a
+     * session that was never going to start, so startup gets its own, shorter bound.
+     *
+     * It is deliberately generous — a first launch that unpacks a runtime bundle is slow — and
+     * it can never exceed [idleTimeoutMillis]: startup is bounded by the same ceiling as any
+     * other silence, so a policy that lowers the idle window also lowers this one.
+     */
+    val startupTimeoutMillis: Long = 180_000L,
+) {
+    /**
+     * How much silence is tolerated before the supervisor breaks the session.
+     *
+     * A session that already announced itself is judged by [idleTimeoutMillis]: it may be in the
+     * middle of a long Gradle build and must not be restarted. One that has not is judged by
+     * [startupTimeoutMillis], and the result never exceeds the idle ceiling.
+     */
+    fun silenceLimitMillis(sessionAnnounced: Boolean): Long {
+        val idle = idleTimeoutMillis.coerceAtLeast(1L)
+        if (sessionAnnounced) return idle
+        return startupTimeoutMillis.coerceIn(1L, idle)
+    }
+}
+
+/**
+ * Decides whether a continuation waits for connectivity before it starts.
+ *
+ * Resuming on a phone that is offline spends an attempt and fails at once, which is how a task
+ * that was only waiting in a tunnel ends up reported as unrecoverable. The supervisor therefore
+ * parks the continuation until the network comes back — but only while the policy allows it and
+ * only for the bounded window the policy carries.
+ */
+object ResumeGate {
+
+    /** True when the continuation must wait for connectivity before it may start. */
+    fun shouldWaitForNetwork(policy: AutoResumePolicy, online: Boolean): Boolean =
+        policy.waitForNetwork && !online
+
+    /** How long the wait is allowed to last; never negative, never unbounded. */
+    fun networkWaitBudgetMillis(policy: AutoResumePolicy): Long =
+        policy.maxNetworkWaitMillis.coerceAtLeast(0L)
+}
 
 /**
  * Reason recorded when the watchdog has to continue a session that went silent.

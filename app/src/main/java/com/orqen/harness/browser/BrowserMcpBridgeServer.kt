@@ -2,6 +2,7 @@ package com.orqen.harness.browser
 
 import android.content.Context
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -148,7 +149,7 @@ class BrowserMcpBridgeServer private constructor(
             "tools/call" -> {
                 val name = params.optString("name")
                 val args = params.optJSONObject("arguments") ?: JSONObject()
-                val res = runBlocking { executor.execute(name, args) }
+                val res = runBlocking { executeBounded(name, args) }
                 jsonRpcResult(
                     id,
                     JSONObject()
@@ -165,6 +166,21 @@ class BrowserMcpBridgeServer private constructor(
             }
             else -> jsonRpcError(id, -32601, "Method not found: $method")
         }
+    }
+
+    /**
+     * Runs one tool under its own time budget.
+     *
+     * A `WebView` that never finishes loading has no way to report that; without this bound the
+     * bridge awaited it for ever and the agent's tool call never returned, which is exactly the
+     * frozen run this guards against. Timing out turns a silent hang into an ordinary tool error
+     * the agent can read and act on. The executor's own `finally` still runs, so the agent
+     * activity indicator is cleared even when the call is abandoned.
+     */
+    private suspend fun executeBounded(name: String, args: JSONObject): BrowserToolCallResult {
+        val budget = BrowserToolTimeout.budgetMillisFor(name)
+        return withTimeoutOrNull(budget) { executor.execute(name, args) }
+            ?: BrowserToolCallResult(ok = false, output = BrowserToolTimeout.timeoutMessage(name, budget))
     }
 
     private fun jsonRpcResult(id: Any?, result: JSONObject): String =
