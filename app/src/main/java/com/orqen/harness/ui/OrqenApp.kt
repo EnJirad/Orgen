@@ -5147,8 +5147,9 @@ private fun WorkspaceScreen(
                         }
                     }
                     ProjectChatsButton(onClick = { showChats = true })
+                    TopBarActionSeparator()
                     // Order required by the workspace contract, left to right:
-                    // Context & Usage → Android APK Manager → overflow menu.
+                    // Context & Usage (ring glyph) → Android APK Manager (Android glyph) → overflow (More).
                     val telemetryProvider = when (state.agentKind) {
                         AgentKind.ANTIGRAVITY -> "Antigravity"
                         AgentKind.AIPASS -> "AiPASS → ${state.aiPassConfig.executorDisplayLabel}"
@@ -5169,6 +5170,7 @@ private fun WorkspaceScreen(
                         onForceOpenHandled = { contextInspectorRequested = false },
                         onOpenSettings = onOpenContextSettings,
                     )
+                    TopBarActionSeparator()
                     TopBarApkBuildManager(
                         state = state,
                         onBuildNow = if (isAndroidProject) onRetryPendingCloudBuild else null,
@@ -5181,6 +5183,7 @@ private fun WorkspaceScreen(
                     if (state.isRunning && !state.cloudBuildRunning) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
                     }
+                    TopBarActionSeparator()
                     ChatOverflowMenu(
                         aiActivityVisible = state.telemetryDisplayConfig.showAgentActivity,
                         swarmsActive = state.swarmConfig.enabled,
@@ -8692,4 +8695,20 @@ private fun shareChatTranscript(context: android.content.Context, messages: List
             android.content.Intent.createChooser(intent, context.getString(R.string.overflow_export_chat)),
         )
     }
+}
+
+/**
+ * Thin vertical rule that keeps each top-bar action visually separated.
+ *
+ * The three actions (Context and Usage, Android APK Manager, overflow) must read as three
+ * distinct controls, so they never share a continuous icon strip.
+ */
+@Composable
+private fun TopBarActionSeparator() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 1.dp)
+            .size(width = 1.dp, height = 18.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+    )
 }

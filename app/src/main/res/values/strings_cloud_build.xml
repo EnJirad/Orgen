@@ -122,7 +122,7 @@
     <string name="cloud_unrecoverable_not_actionable">The failure has no source location the AI can repair.</string>
 
     <!-- Chat result + metadata -->
-    <string name="cloud_chat_result_heading">✅ APK built successfully with GitHub Actions</string>
+    <string name="cloud_chat_result_heading">APK built successfully with GitHub Actions</string>
     <string name="cloud_chat_result_project">Project: %1$s</string>
     <string name="cloud_chat_result_build">Build number: #%1$d</string>
     <string name="cloud_chat_result_commit">Commit: %1$s</string>
