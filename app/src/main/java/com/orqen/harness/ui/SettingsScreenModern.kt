@@ -185,6 +185,7 @@ fun SettingsScreen(
     onSaveResumePrompt: (String) -> Unit = {},
     onSaveChatResumePrompt: (String?) -> Unit = {},
     onResetResumePrompt: (Boolean) -> Unit = { _ -> },
+    requestedSection: String? = null,
 ) {
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
@@ -192,6 +193,14 @@ fun SettingsScreen(
     var showReliabilityHelp by rememberSaveable { mutableStateOf(false) }
     var stackPendingRemoval by remember { mutableStateOf<DevStack?>(null) }
     var showCloudLogs by rememberSaveable { mutableStateOf(false) }
+    // A deep link from the workspace expands the requested section once.
+    LaunchedEffect(requestedSection) {
+        if (requestedSection != null) {
+            SettingsSection.entries.firstOrNull { it.name == requestedSection }?.let { target ->
+                expanded = target
+            }
+        }
+    }
     // Scope edited by the Context section; each scope persists separately.
     var contextScope by rememberSaveable {
         mutableStateOf(com.orqen.harness.intelligence.ContextSettingsScope.GLOBAL)

@@ -529,6 +529,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onSaveSwarmConfig = viewModel::saveSwarmConfig,
                 onApprovePermission = viewModel::approvePendingPermission,
                 onDenyPermission = viewModel::denyPendingPermission,
+                onOpenContextSettings = { viewModel.requestOpenSettings("CONTEXT") },
             )
         }
         else -> navigationState.SaveableStateProvider("root") {
@@ -2753,6 +2754,7 @@ private fun RootScreenHost(
                     onSaveResumePrompt = viewModel::setResumePrompt,
                     onSaveChatResumePrompt = viewModel::setSessionResumePrompt,
                     onResetResumePrompt = { chatOnly -> viewModel.resetResumePrompt(chatOnly) },
+                    requestedSection = state.settingsSectionRequest,
                 )
             }
         }
@@ -4744,6 +4746,7 @@ private fun WorkspaceScreen(
     onSaveSwarmConfig: (com.orqen.harness.swarm.SwarmConfig) -> Unit = {},
     onApprovePermission: (Boolean) -> Unit = {},
     onDenyPermission: () -> Unit = {},
+    onOpenContextSettings: () -> Unit = {},
 ) {
     // Leaving while a terminal command runs asks whether to stop it or keep it running.
     var confirmLeaveTerminal by rememberSaveable { mutableStateOf(false) }
@@ -5162,7 +5165,7 @@ private fun WorkspaceScreen(
                         teamUsage = state.swarmTeamUsage,
                         forceOpen = contextInspectorRequested,
                         onForceOpenHandled = { contextInspectorRequested = false },
-                        onOpenSettings = onOpenModelsAndProviders,
+                        onOpenSettings = onOpenContextSettings,
                     )
                     TopBarApkBuildManager(
                         state = state,

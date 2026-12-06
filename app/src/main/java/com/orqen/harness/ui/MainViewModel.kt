@@ -445,6 +445,8 @@ data class AppUiState(
     val swarmTeamUsage: com.orqen.harness.swarm.SwarmTeamUsage? = null,
     /** Incremented when the workspace asks to jump to Settings (models & providers). */
     val settingsOpenRequest: Int = 0,
+    /** Settings section to expand when the user jumps straight to it, e.g. CONTEXT. */
+    val settingsSectionRequest: String? = null,
     val activeSessionId: String? = null,
     val toastMessage: String? = null,
     val projectTerminalLines: List<TerminalOutputLine> = emptyList(),
@@ -2533,7 +2535,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (project == null || current.activeChatId.isNullOrBlank()) return
         val messages = current.messages
         if (messages.size <= keepRecentMessages + 1) {
-            _state.update { it.copy(toastMessage = application.getString(com.orqen.harness.R.string.ctx_compact_nothing)) }
+            _state.update { it.copy(toastMessage = getApplication<Application>().getString(com.orqen.harness.R.string.ctx_compact_nothing)) }
             return
         }
         val dropped = messages.dropLast(keepRecentMessages)
@@ -2607,7 +2609,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 pendingPermission = null,
-                toastMessage = application.getString(com.orqen.harness.R.string.perm_denied),
+                toastMessage = getApplication<Application>().getString(com.orqen.harness.R.string.perm_denied),
             )
         }
     }
@@ -2722,9 +2724,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Used by the workspace overflow menu's "Models and providers" entry: it is real navigation to
      * the existing Settings screen, not a second settings implementation.
      */
-    fun requestOpenSettings() {
+    fun requestOpenSettings(section: String? = null) {
         closeProject()
-        _state.update { it.copy(settingsOpenRequest = it.settingsOpenRequest + 1) }
+        _state.update {
+            it.copy(
+                settingsOpenRequest = it.settingsOpenRequest + 1,
+                settingsSectionRequest = section,
+            )
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -3663,7 +3670,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Installing software changes the device, so it is approved in every mode.
         val allowed = permissionAllows(
             category = com.orqen.harness.runtime.PermissionCategory.PACKAGE_INSTALL,
-            detail = stack.localizedLabel(application),
+            detail = stack.localizedLabel(getApplication<Application>()),
             scopeKey = stack.name,
         ) { installDevStack(stack, refreshAndroidHealthAfter) }
         if (!allowed) return
