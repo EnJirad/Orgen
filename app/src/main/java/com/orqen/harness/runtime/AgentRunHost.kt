@@ -1,18 +1,28 @@
 package com.orqen.harness.runtime
 
 import android.app.Application
+import android.content.Intent
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.orqen.harness.R
+import com.orqen.harness.data.AgentSettingsStore
 import com.orqen.harness.data.ApiKeyVault
 import com.orqen.harness.data.AppPreferences
+import com.orqen.harness.data.ResumePromptDefaults
 import com.orqen.harness.model.AgentKind
 import com.orqen.harness.model.ChatMessage
 import com.orqen.harness.model.ProjectKind
 import com.orqen.harness.model.ProviderProfile
 import com.orqen.harness.model.RuntimeEvent
 import com.orqen.harness.model.ToolRequest
+import com.orqen.harness.ui.AppStrings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -28,6 +38,15 @@ import kotlinx.coroutines.launch
  * which [RuntimeExecutionService] guarantees by running as a foreground service with
  * `stopWithTask="false"` — the session keeps streaming, keeps answering approvals and keeps
  * recording its changes. A screen that comes back simply re-attaches to [events].
+ *
+ * ## Continuing instead of stopping
+ *
+ * A run also used to end the moment the CLI or the provider hiccuped: a dropped socket, a 429,
+ * a five-minute timeout or the CLI's own turn cap were all reported as a finished task. Here the
+ * supervisor classifies the failure first ([RunFailureClassifier]) and, when it is recoverable,
+ * re-launches the same session with the resume prompt appended instead of reporting it. The
+ * failure event is swallowed so the screen never shows a task that "stopped in the middle".
+ * Only a fatal failure or an explicit user stop reaches the UI.
  */
 object AgentRunHost {
 
@@ -51,6 +70,8 @@ object AgentRunHost {
     @Volatile private var installed = false
 
     private lateinit var preferences: AppPreferences
+    private lateinit var settings: AgentSettingsStore
+    private lateinit var appContext: Application
 
     /** Chat that the running session belongs to; the Antigravity bridge keys history by chat. */
     @Volatile var activeChatId: String? = null
@@ -85,6 +106,34 @@ object AgentRunHost {
         val running: Boolean,
     )
 
+    // ------------------------------------------------------------------ resume
+
+    /** Everything needed to re-launch the same session after a recoverable stop. */
+    private data class RunRequest(
+        val kind: AgentKind,
+        val chatId: String?,
+        val projectId: String,
+        val projectSlug: String,
+        val projectKind: ProjectKind,
+        val prompt: String,
+        val conversationHistory: List<ChatMessage>,
+        val provider: ProviderProfile,
+        val selectedSkill: String?,
+    )
+
+    @Volatile private var lastRequest: RunRequest? = null
+
+    /** Session id currently in flight, reused when the retry cannot even start. */
+    @Volatile private var lastSessionId: String = ""
+
+    @Volatile private var autoResumeAttempt: Int = 0
+    @Volatile private var userStopped: Boolean = false
+    @Volatile private var retryJob: Job? = null
+
+    /** Set in [install]; reading settings lazily keeps this object free of Android startup order. */
+    private var policyProvider: () -> AutoResumePolicy = { AutoResumePolicy() }
+    private var resumePromptProvider: (String, String?) -> String = { _, _ -> ResumePromptDefaults.BUILT_IN }
+
     @Volatile private var pendingOutcome: RunOutcome? = null
     @Volatile private var runProjectId: String = ""
 
@@ -102,6 +151,13 @@ object AgentRunHost {
         val text = synchronized(textLock) { liveText }
         return LiveRun(projectId = runProjectId, chatId = activeChatId, text = text, running = true)
     }
+
+    /**
+     * True while the supervisor is waiting to continue a run.
+     *
+     * The UI uses it to keep showing a working task instead of a stopped one.
+     */
+    val isResuming: Boolean get() = retryJob?.isActive == true
 
     /**
      * Forgets the answer text accumulated so far.
@@ -143,7 +199,14 @@ object AgentRunHost {
         if (installed) return
         synchronized(this) {
             if (installed) return
+            appContext = application
             preferences = AppPreferences(application)
+            settings = AgentSettingsStore(preferences)
+            policyProvider = { settings.autoResumePolicy() }
+            resumePromptProvider = { projectId, chatId ->
+                val key = if (chatId.isNullOrBlank()) "" else "$projectId/$chatId"
+                settings.resumePromptFor(key)
+            }
             val vault = ApiKeyVault(application)
             val secretFor: (ProviderProfile) -> String? = { profile -> vault.get(profile.kind.name) }
 
@@ -183,6 +246,9 @@ object AgentRunHost {
             listOf(claude, deepSeek, antigravity, aiPass).forEach { bridge ->
                 scope.launch {
                     bridge.events.collect { event ->
+                        // A recoverable stop is consumed here: the run continues instead of
+                        // being reported as finished.
+                        if (handleFailure(bridge, event)) return@collect
                         record(event)
                         eventBus.emit(event)
                     }
@@ -203,6 +269,7 @@ object AgentRunHost {
             is RuntimeEvent.AssistantDelta ->
                 synchronized(textLock) { liveText += event.text }
             is RuntimeEvent.SessionCompleted -> {
+                resetRunState()
                 runningKind = null
                 val text = synchronized(textLock) {
                     val answer = liveText
@@ -214,6 +281,7 @@ object AgentRunHost {
                 }
             }
             is RuntimeEvent.SessionFailed -> {
+                resetRunState()
                 runningKind = null
                 val text = synchronized(textLock) {
                     val answer = liveText
@@ -226,6 +294,189 @@ object AgentRunHost {
             }
             else -> Unit
         }
+    }
+
+    /** Clears the replay bookkeeping once a run reached a terminal state. */
+    private fun resetRunState() {
+        lastRequest = null
+        autoResumeAttempt = 0
+        userStopped = false
+        retryJob?.cancel()
+        retryJob = null
+    }
+
+    /**
+     * True when [plansToResume] would continue a run that failed for [reason].
+     *
+     * Bridges ask this before posting a "task failed" notification. It is a pure check over
+     * the same inputs the supervisor uses, so the notification never announces a failure that
+     * is about to be erased by an automatic continuation, and never stays behind for a failure
+     * that really ended the task.
+     */
+    fun plansToResume(reason: String): Boolean {
+        if (!installed || userStopped) return false
+        if (runningKind == null) return false
+        // Nothing to replay means the task cannot continue, so the failure must be reported.
+        if (lastRequest == null) return false
+        val decision = RunRetryPolicy.decide(autoResumeAttempt, reason, policyProvider())
+        return decision is ResumeDecision.Retry
+    }
+
+    /**
+     * Decides whether a failure should be retried instead of reported.
+     *
+     * Returns true when the event was consumed, which keeps it away from the UI: the task is
+     * still running, it is just reconnecting.
+     */
+    private fun handleFailure(bridge: RuntimeBridge, event: RuntimeEvent): Boolean {
+        if (event !is RuntimeEvent.SessionFailed) return false
+        if (!installed || userStopped) return false
+        val kind = runningKind ?: return false
+        // Ignore a failure reported by a bridge that is not the one driving the task.
+        if (registry.require(kind).runtime !== bridge) return false
+        val request = lastRequest ?: return false
+
+        lastSessionId = event.sessionId
+        val policy = policyProvider()
+        val decision = RunRetryPolicy.decide(autoResumeAttempt, event.reason, policy)
+        Log.d(TAG, "Run stopped (${RunFailureClassifier.classify(event.reason)}), decision=$decision")
+        if (decision !is ResumeDecision.Retry) return false
+
+        scheduleResume(kind, request, decision, policy)
+        return true
+    }
+
+    /** Waits out the backoff, waits for the network if needed, then continues the session. */
+    private fun scheduleResume(
+        kind: AgentKind,
+        request: RunRequest,
+        decision: ResumeDecision.Retry,
+        policy: AutoResumePolicy,
+    ) {
+        // The previous job is deliberately not cancelled here. A retry that fails straight away
+        // reports that failure from inside its own job, so cancelling it from within would turn
+        // one recoverable failure into a cancelled coroutine and hide the real reason. A stale
+        // job cannot be sitting here either: a job only reaches this point while it is
+        // re-launching the session, never while it is still inside its backoff delay.
+        retryJob = scope.launch {
+            val reason = failureLabel(decision.kind)
+            emitStatus(R.string.run_resume_reconnecting, reason, reason)
+            // Re-claim the foreground slot immediately. The bridge has already stopped the
+            // service, so without this the app is a plain background process during the
+            // backoff and the system may reclaim it, which loses the task entirely.
+            keepProcessAlive(request.projectSlug)
+            if (policy.waitForNetwork && !NetworkStatus.isOnline(appContext)) {
+                emitStatus(R.string.run_resume_waiting_network, reason)
+                NetworkStatus.awaitOnline(appContext, policy.maxNetworkWaitMillis)
+            }
+            // The delay is inside the coroutine, so the user can still stop the task while
+            // it waits.
+            delay(decision.delayMillis)
+            if (userStopped) return@launch
+
+            autoResumeAttempt = decision.attempt + 1
+            keepProcessAlive(request.projectSlug)
+            emitStatus(
+                R.string.run_resume_continuing,
+                reason,
+                autoResumeAttempt.toString(),
+                policy.maxAttempts.toString(),
+            )
+            try {
+                lastSessionId = registry.require(kind).runtime.startSession(
+                    projectId = request.projectId,
+                    projectSlug = request.projectSlug,
+                    projectKind = request.projectKind,
+                    prompt = request.prompt + resumeSuffix(request),
+                    conversationHistory = request.conversationHistory,
+                    provider = request.provider,
+                    selectedSkill = request.selectedSkill,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                // A failure the supervisor cannot replay is reported, never swallowed.
+                Log.e(TAG, "Resume failed to start", error)
+                val failureReason = error.message ?: appContext.getString(R.string.run_resume_stopped)
+                emitFailure(failureReason)
+            }
+        }
+    }
+
+    /**
+     * Keeps the foreground service (and with it the process) alive across the retry gap,
+     * so the system does not reclaim the app while the task is only waiting.
+     */
+    private fun keepProcessAlive(projectSlug: String) {
+        runCatching {
+            ContextCompat.startForegroundService(
+                appContext,
+                Intent(appContext, RuntimeExecutionService::class.java)
+                    .setAction(RuntimeExecutionService.ACTION_START)
+                    .putExtra(RuntimeExecutionService.EXTRA_PROJECT_NAME, projectSlug),
+            )
+        }.onFailure { error ->
+            // Android 12+ can refuse a background start; the retry still runs in-process.
+            Log.w(TAG, "Could not keep the foreground service alive", error)
+        }
+    }
+
+    /**
+     * Builds the block appended to the original prompt when a run continues.
+     *
+     * It carries the instructions the user chose plus the tail of the answer that was already
+     * streamed before the interruption. Without that tail the agent has no idea how far it got
+     * and starts the same work again; with it the resumed session picks up where it stopped.
+     */
+    private fun resumeSuffix(request: RunRequest): String {
+        if (autoResumeAttempt <= 0) return ""
+        val instructions = resumePromptProvider(request.projectId, request.chatId).trim()
+        val partial = synchronized(textLock) { liveText }.trim().takeLast(RESUME_PARTIAL_CHARS)
+        if (instructions.isBlank() && partial.isBlank()) return ""
+        return buildString {
+            append("\n\n<automatic_continuation attempt=\"")
+            append(autoResumeAttempt)
+            append("\">\n")
+            if (instructions.isNotBlank()) {
+                append(instructions)
+                append('\n')
+            }
+            if (partial.isNotBlank()) {
+                append("Where the previous attempt stopped (partial output, possibly incomplete):\n")
+                append(partial)
+                append('\n')
+            }
+            append("</automatic_continuation>")
+        }
+    }
+
+    private suspend fun emitStatus(resId: Int, detail: String, vararg args: String) {
+        val title = AppStrings.get(appContext, resId, *args)
+        eventBus.emit(RuntimeEvent.RuntimeLog(lastSessionId, title, detail))
+    }
+
+    private fun failureLabel(kind: RunFailureKind): String = when (kind) {
+        RunFailureKind.TRANSIENT -> appContext.getString(R.string.run_resume_reason_transient)
+        RunFailureKind.AUTHENTICATION -> appContext.getString(R.string.run_resume_reason_auth)
+        RunFailureKind.CONFIGURATION -> appContext.getString(R.string.run_resume_reason_config)
+        RunFailureKind.USER_CANCELLED -> appContext.getString(R.string.run_resume_reason_cancelled)
+        RunFailureKind.UNKNOWN -> appContext.getString(R.string.run_resume_reason_unknown)
+    }
+
+    /**
+     * Reports a failure the supervisor could not replay.
+     *
+     * The bookkeeping is cleared by hand instead of through [resetRunState] on purpose: this
+     * runs inside the retry job, and cancelling that job before emitting would drop the very
+     * failure the user needs to see.
+     */
+    private suspend fun emitFailure(reason: String) {
+        runningKind = null
+        eventBus.emit(RuntimeEvent.SessionFailed(lastSessionId, reason))
+        lastRequest = null
+        autoResumeAttempt = 0
+        userStopped = false
+        retryJob = null
     }
 
     /**
@@ -247,14 +498,31 @@ object AgentRunHost {
         onFailure: (Throwable) -> Unit = {},
     ): Boolean {
         if (!installed) return false
+        // A new task starts a fresh retry budget and clears the previous stop flag.
+        retryJob?.cancel()
+        retryJob = null
+        autoResumeAttempt = 0
+        userStopped = false
+        lastSessionId = ""
         activeChatId = chatId
         runProjectId = projectId
+        lastRequest = RunRequest(
+            kind = kind,
+            chatId = chatId,
+            projectId = projectId,
+            projectSlug = projectSlug,
+            projectKind = projectKind,
+            prompt = prompt,
+            conversationHistory = conversationHistory,
+            provider = provider,
+            selectedSkill = selectedSkill,
+        )
         synchronized(textLock) { liveText = "" }
         pendingOutcome = null
         runningKind = kind
         scope.launch {
             try {
-                registry.require(kind).runtime.startSession(
+                lastSessionId = registry.require(kind).runtime.startSession(
                     projectId = projectId,
                     projectSlug = projectSlug,
                     projectKind = projectKind,
@@ -265,7 +533,7 @@ object AgentRunHost {
                 )
             } catch (error: Throwable) {
                 // A cancelled session just means the user stopped it; nothing to report.
-                if (error !is kotlinx.coroutines.CancellationException) onFailure(error)
+                if (error !is CancellationException) onFailure(error)
             }
         }
         return true
@@ -288,12 +556,21 @@ object AgentRunHost {
      * activity is gone, so it cannot capture a view model.
      */
     fun stopRunning() {
+        userStopped = true
+        retryJob?.cancel()
+        retryJob = null
+        lastRequest = null
         val kind = runningKind ?: return
         stop(kind)
     }
 
     fun stop(kind: AgentKind) {
         if (!installed) return
+        // An explicit stop must never be turned into an automatic continuation.
+        userStopped = true
+        retryJob?.cancel()
+        retryJob = null
+        lastRequest = null
         scope.launch {
             runCatching { registry.require(kind).runtime.stopActiveSession() }
             markStopped()
@@ -303,4 +580,12 @@ object AgentRunHost {
     /** The approval request carries no agent kind, so fall back to the running one. */
     private fun kindOf(@Suppress("UNUSED_PARAMETER") request: ToolRequest): AgentKind =
         runningKind ?: AgentKind.CLAUDE_CODE
+
+    private const val TAG = "AgentRunHost"
+
+    /**
+     * How much of the interrupted answer is handed back on a continuation. Large enough to
+     * carry the plan and the current file, small enough not to crowd the prompt budget.
+     */
+    private const val RESUME_PARTIAL_CHARS = 4_000
 }

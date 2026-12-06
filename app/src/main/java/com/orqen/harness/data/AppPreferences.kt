@@ -319,6 +319,36 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("resume_prompt_overrides_json", "") ?: ""
         set(value) { preferences.edit().putString("resume_prompt_overrides_json", value).apply() }
 
+    /**
+     * Whether a run that stops for a transient reason continues by itself.
+     *
+     * On by default: the point of the feature is that a dropped connection or a
+     * rate limit no longer ends the task.
+     */
+    var autoResumeEnabled: Boolean
+        get() = preferences.getBoolean("auto_resume_enabled", true)
+        set(value) { preferences.edit().putBoolean("auto_resume_enabled", value).apply() }
+
+    /** How many times an in-process run continues before the failure is reported. */
+    var autoResumeMaxAttempts: Int
+        get() = preferences.getInt("auto_resume_max_attempts", 6)
+        set(value) { preferences.edit().putInt("auto_resume_max_attempts", value.coerceIn(0, 50)).apply() }
+
+    /** How many times a run is replayed after the process itself died. */
+    var runRecoveryMaxAttempts: Int
+        get() = preferences.getInt("run_recovery_max_attempts", 3)
+        set(value) { preferences.edit().putInt("run_recovery_max_attempts", value.coerceIn(0, 20)).apply() }
+
+    /**
+     * Turn cap handed to the coding CLI.
+     *
+     * A low cap is a direct cause of a run stopping mid-task, so the default is
+     * high enough that a long refactor finishes in one session.
+     */
+    var agentMaxTurns: Int
+        get() = preferences.getInt("agent_max_turns", 1000)
+        set(value) { preferences.edit().putInt("agent_max_turns", value.coerceIn(1, 100_000)).apply() }
+
     var legacySeededCredentialRemoved: Boolean
         get() = preferences.getBoolean("legacy_seeded_credential_removed", false)
         set(value) { preferences.edit().putBoolean("legacy_seeded_credential_removed", value).apply() }

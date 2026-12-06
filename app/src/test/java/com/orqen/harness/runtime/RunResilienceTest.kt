@@ -1,0 +1,136 @@
+package com.orqen.harness.runtime
+
+import kotlin.random.Random
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The resume supervisor decides whether a run continues or is reported.
+ *
+ * These tests pin the two behaviours that matter: a temporary problem never ends the task,
+ * and a problem retrying cannot fix never loops.
+ */
+class RunResilienceTest {
+
+    private val policy = AutoResumePolicy(
+        enabled = true,
+        maxAttempts = 3,
+        baseDelayMillis = 1_000L,
+        capDelayMillis = 10_000L,
+        waitForNetwork = true,
+        maxNetworkWaitMillis = 1_000L,
+    )
+
+    // ------------------------------------------------------------- classifying
+
+    @Test
+    fun `a dropped connection is recoverable`() {
+        assertEquals(RunFailureKind.TRANSIENT, RunFailureClassifier.classify("read ECONNRESET"))
+        assertEquals(RunFailureKind.TRANSIENT, RunFailureClassifier.classify("socket hang up"))
+        assertEquals(RunFailureKind.TRANSIENT, RunFailureClassifier.classify("The request timed out"))
+    }
+
+    @Test
+    fun `a cli exit is recoverable`() {
+        // The CLI exits non-zero when it hits its own turn cap, which must continue the task
+        // rather than ending it.
+        assertEquals(
+            RunFailureKind.TRANSIENT,
+            RunFailureClassifier.classify("Claude Code stopped with exit code 1"),
+        )
+    }
+
+    @Test
+    fun `rate limits are recoverable but a rejected key is not`() {
+        assertEquals(RunFailureKind.TRANSIENT, RunFailureClassifier.classify("HTTP 429: rate limit"))
+        assertEquals(RunFailureKind.AUTHENTICATION, RunFailureClassifier.classify("HTTP 401 Unauthorized"))
+        assertEquals(
+            RunFailureKind.AUTHENTICATION,
+            RunFailureClassifier.classify("The provider rejected the saved API key."),
+        )
+    }
+
+    @Test
+    fun `an explicit stop is never resumed`() {
+        assertEquals(RunFailureKind.USER_CANCELLED, RunFailureClassifier.classify("Stopped by user"))
+        val decision = RunRetryPolicy.decide(0, "Stopped by user", policy)
+        assertTrue(decision is ResumeDecision.Stop)
+    }
+
+    @Test
+    fun `a broken runtime is not resumed`() {
+        assertEquals(
+            RunFailureKind.CONFIGURATION,
+            RunFailureClassifier.classify("Runtime verification failed. Nothing unverified was executed."),
+        )
+        assertEquals(
+            RunFailureKind.CONFIGURATION,
+            RunFailureClassifier.classify("The real Claude Code runtime could not start."),
+        )
+    }
+
+    @Test
+    fun `an unknown reason is reported instead of looping`() {
+        assertEquals(RunFailureKind.UNKNOWN, RunFailureClassifier.classify("something odd happened"))
+        assertEquals(RunFailureKind.UNKNOWN, RunFailureClassifier.classify(""))
+        assertTrue(RunRetryPolicy.decide(0, "something odd happened", policy) is ResumeDecision.Stop)
+    }
+
+    // ---------------------------------------------------------------- deciding
+
+    @Test
+    fun `a transient failure retries until the budget runs out`() {
+        assertTrue(RunRetryPolicy.decide(0, "timeout", policy) is ResumeDecision.Retry)
+        assertTrue(RunRetryPolicy.decide(2, "timeout", policy) is ResumeDecision.Retry)
+        val exhausted = RunRetryPolicy.decide(3, "timeout", policy)
+        assertTrue(exhausted is ResumeDecision.Stop)
+    }
+
+    @Test
+    fun `disabling the setting stops every retry`() {
+        val disabled = policy.copy(enabled = false)
+        assertTrue(RunRetryPolicy.decide(0, "timeout", disabled) is ResumeDecision.Stop)
+    }
+
+    @Test
+    fun `a zero budget never retries`() {
+        val noBudget = policy.copy(maxAttempts = 0)
+        assertTrue(RunRetryPolicy.decide(0, "timeout", noBudget) is ResumeDecision.Stop)
+    }
+
+    // ---------------------------------------------------------------- backoff
+
+    @Test
+    fun `backoff grows and never passes the cap`() {
+        val fixed = Random(7)
+        val first = RunRetryPolicy.backoffMillis(0, policy, fixed)
+        val second = RunRetryPolicy.backoffMillis(1, policy, fixed)
+        val third = RunRetryPolicy.backoffMillis(2, policy, fixed)
+        assertTrue("first=$first second=$second", second > first)
+        assertTrue("second=$second third=$third", third > second)
+        for (attempt in 0..12) {
+            val delay = RunRetryPolicy.backoffMillis(attempt, policy, fixed)
+            assertTrue("attempt=$attempt delay=$delay", delay in 1..policy.capDelayMillis)
+        }
+    }
+
+    @Test
+    fun `jitter stays inside the cap`() {
+        repeat(50) { seed ->
+            val delay = RunRetryPolicy.backoffMillis(4, policy, Random(seed))
+            assertTrue("seed=$seed delay=$delay", delay <= policy.capDelayMillis)
+            assertTrue(delay > 0)
+        }
+    }
+
+    @Test
+    fun `the default policy continues a dropped run`() {
+        val defaults = AutoResumePolicy()
+        assertTrue(defaults.enabled)
+        assertTrue(defaults.waitForNetwork)
+        assertTrue(defaults.maxAttempts >= 3)
+        assertFalse(RunRetryPolicy.decide(0, "connection reset", defaults) is ResumeDecision.Stop)
+    }
+}

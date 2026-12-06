@@ -5,8 +5,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.orqen.harness.MainActivity
 import com.orqen.harness.R
@@ -33,16 +36,62 @@ class RuntimeExecutionService : Service() {
     private var canStop: Boolean = true
     private var taskRunning: Boolean = false
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Timestamp of the last progress notification, used to throttle the flood of updates. */
+    private var lastProgressNotificationAt: Long = 0L
+    private var pendingProgressDetail: String? = null
+    private var progressFlushScheduled: Boolean = false
+
+    /**
+     * Re-arms the wake lock before the platform drops it.
+     *
+     * A wake lock acquired with a timeout expires silently. Without renewal, a task that runs
+     * longer than the timeout loses the CPU as soon as the screen turns off, the model stream
+     * stalls and the run looks like it stopped by itself. Renewing keeps long jobs alive.
+     */
+    private val wakeLockRenewal = object : Runnable {
+        override fun run() {
+            if (!taskRunning) return
+            renewWakeLock()
+            mainHandler.postDelayed(this, WAKE_LOCK_RENEW_INTERVAL_MS)
+        }
+    }
+
+    /** Writes the deferred progress text once the throttle window has passed. */
+    private val progressFlush = object : Runnable {
+        override fun run() {
+            progressFlushScheduled = false
+            val detail = pendingProgressDetail ?: return
+            pendingProgressDetail = null
+            lastProgressNotificationAt = SystemClock.elapsedRealtime()
+            runCatching {
+                getSystemService(NotificationManager::class.java).notify(
+                    RUNNING_NOTIFICATION_ID,
+                    runningNotification(detail, includeStop = canStop),
+                )
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannels(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        intent?.getStringExtra(EXTRA_PROJECT_NAME)?.takeIf(String::isNotBlank)?.let { projectNameOverride = it }
-        intent?.getStringExtra(EXTRA_TITLE)?.takeIf(String::isNotBlank)?.let { notificationTitleOverride = it }
-        if (intent?.hasExtra(EXTRA_CAN_STOP) == true) canStop = intent.getBooleanExtra(EXTRA_CAN_STOP, true)
-        when (intent?.action ?: ACTION_START) {
+        if (intent == null) {
+            // Restarted by the system after the process was reclaimed. Nothing is running in
+            // this fresh process, so a sticky restart must not leave a "task in progress"
+            // notification behind for work that no longer exists.
+            taskRunning = false
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        intent.getStringExtra(EXTRA_PROJECT_NAME)?.takeIf(String::isNotBlank)?.let { projectNameOverride = it }
+        intent.getStringExtra(EXTRA_TITLE)?.takeIf(String::isNotBlank)?.let { notificationTitleOverride = it }
+        if (intent.hasExtra(EXTRA_CAN_STOP)) canStop = intent.getBooleanExtra(EXTRA_CAN_STOP, true)
+        when (intent.action ?: ACTION_START) {
             ACTION_STOP -> {
                 RuntimeTaskController.requestStop()
                 getSystemService(NotificationManager::class.java).notify(
@@ -53,41 +102,94 @@ class RuntimeExecutionService : Service() {
             ACTION_PROGRESS -> {
                 // Live step updates only matter while a task is actually running.
                 if (!taskRunning) return START_NOT_STICKY
-                val detail = intent?.getStringExtra(EXTRA_DETAIL)?.takeIf { it.isNotBlank() }
+                val detail = intent.getStringExtra(EXTRA_DETAIL)?.takeIf { it.isNotBlank() }
                     ?: AppStrings.get(this, R.string.rt_exec_working_in, projectName)
-                getSystemService(NotificationManager::class.java).notify(
-                    RUNNING_NOTIFICATION_ID,
-                    runningNotification(detail, includeStop = canStop),
-                )
+                pushProgressNotification(detail)
             }
             ACTION_COMPLETE -> finishTask(
                 title = AppStrings.get(this, R.string.rt_exec_task_completed),
-                detail = intent?.getStringExtra(EXTRA_DETAIL) ?: AppStrings.get(this, R.string.rt_exec_finished_in, projectName),
+                detail = intent.getStringExtra(EXTRA_DETAIL) ?: AppStrings.get(this, R.string.rt_exec_finished_in, projectName),
                 failed = false,
             )
-            ACTION_FAILED -> finishTask(
-                title = AppStrings.get(this, R.string.rt_exec_task_attention),
-                detail = intent?.getStringExtra(EXTRA_DETAIL) ?: AppStrings.get(this, R.string.rt_exec_could_not_finish),
-                failed = true,
-            )
+            ACTION_FAILED -> {
+                // A continuation in flight means the task is not over: keep the progress
+                // notification instead of flashing a failure the supervisor will erase.
+                val reason = intent.getStringExtra(EXTRA_DETAIL).orEmpty()
+                if (AgentRunHost.plansToResume(reason)) {
+                    taskRunning = true
+                    return START_STICKY
+                }
+                finishTask(
+                    title = AppStrings.get(this, R.string.rt_exec_task_attention),
+                    detail = intent.getStringExtra(EXTRA_DETAIL) ?: AppStrings.get(this, R.string.rt_exec_could_not_finish),
+                    failed = true,
+                )
+            }
             ACTION_CANCELLED -> {
                 taskRunning = false
+                stopWakeLockRenewal()
                 releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
             else -> {
                 taskRunning = true
-                val detail = intent?.getStringExtra(EXTRA_DETAIL)?.takeIf(String::isNotBlank)
+                val detail = intent.getStringExtra(EXTRA_DETAIL)?.takeIf(String::isNotBlank)
                     ?: AppStrings.get(this, R.string.rt_exec_working_in, projectName)
                 startForeground(
                     RUNNING_NOTIFICATION_ID,
                     runningNotification(detail, includeStop = canStop),
                 )
                 acquireWakeLock()
+                scheduleWakeLockRenewal()
             }
         }
-        return START_NOT_STICKY
+        // While a task runs the service is sticky, so a system kill restarts it instead of
+        // silently dropping the foreground state. The null-intent branch above stops it again
+        // when nothing is actually running.
+        return if (taskRunning) START_STICKY else START_NOT_STICKY
+    }
+
+    /**
+     * Rate-limits progress notifications.
+     *
+     * A busy session emits many steps per second; posting each one wakes the notification
+     * shade repeatedly, wastes battery and makes the panel stutter. The latest text is kept
+     * and written once the window has elapsed, so nothing important is lost.
+     */
+    private fun pushProgressNotification(detail: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastProgressNotificationAt >= PROGRESS_NOTIFICATION_INTERVAL_MS) {
+            lastProgressNotificationAt = now
+            pendingProgressDetail = null
+            runCatching {
+                getSystemService(NotificationManager::class.java).notify(
+                    RUNNING_NOTIFICATION_ID,
+                    runningNotification(detail, includeStop = canStop),
+                )
+            }
+            return
+        }
+        pendingProgressDetail = detail
+        if (progressFlushScheduled) return
+        progressFlushScheduled = true
+        mainHandler.postDelayed(
+            progressFlush,
+            (PROGRESS_NOTIFICATION_INTERVAL_MS - (now - lastProgressNotificationAt)).coerceAtLeast(0L),
+        )
+    }
+
+    private fun scheduleWakeLockRenewal() {
+        mainHandler.removeCallbacks(wakeLockRenewal)
+        if (!taskRunning) return
+        mainHandler.postDelayed(wakeLockRenewal, WAKE_LOCK_RENEW_INTERVAL_MS)
+    }
+
+    private fun stopWakeLockRenewal() {
+        mainHandler.removeCallbacks(wakeLockRenewal)
+        mainHandler.removeCallbacks(progressFlush)
+        progressFlushScheduled = false
+        pendingProgressDetail = null
     }
 
     private fun runningNotification(detail: String, includeStop: Boolean): android.app.Notification {
@@ -115,6 +217,7 @@ class RuntimeExecutionService : Service() {
 
     private fun finishTask(title: String, detail: String, failed: Boolean) {
         taskRunning = false
+        stopWakeLockRenewal()
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
@@ -145,7 +248,23 @@ class RuntimeExecutionService : Service() {
         if (wakeLock?.isHeld == true) return
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.orqen.harness:active-coding-task")
-            .apply { acquire(MAX_WAKE_LOCK_MS) }
+            .apply {
+                // Not reference counted: a renewal re-acquires the same single lock instead of
+                // stacking counts that a single release could never clear.
+                setReferenceCounted(false)
+                acquire(MAX_WAKE_LOCK_MS)
+            }
+    }
+
+    /** Re-takes the CPU lock when the previous timeout lapsed, so a long task keeps running. */
+    private fun renewWakeLock() {
+        if (!taskRunning) return
+        if (wakeLock?.isHeld != true) {
+            wakeLock = null
+            acquireWakeLock()
+        } else {
+            acquireWifiLock()
+        }
     }
 
     /**
@@ -175,6 +294,7 @@ class RuntimeExecutionService : Service() {
     }
 
     override fun onDestroy() {
+        stopWakeLockRenewal()
         releaseWakeLock()
         super.onDestroy()
     }
@@ -198,6 +318,15 @@ class RuntimeExecutionService : Service() {
         private const val RUNNING_NOTIFICATION_ID = 41
         private const val RESULT_NOTIFICATION_ID = 42
         private const val MAX_WAKE_LOCK_MS = 90 * 60 * 1_000L
+
+        /**
+         * How often the wake lock is renewed. Comfortably below [MAX_WAKE_LOCK_MS] so the lock
+         * is always re-taken before the platform drops it.
+         */
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 30 * 60 * 1_000L
+
+        /** Minimum gap between progress notification writes; changes are coalesced. */
+        private const val PROGRESS_NOTIFICATION_INTERVAL_MS = 750L
 
         fun ensureNotificationChannels(context: android.content.Context) {
             val manager = context.getSystemService(NotificationManager::class.java)

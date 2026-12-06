@@ -69,4 +69,13 @@
     <string name="swarm_seeded_team">Team ready: one lead and two workers. Open the team settings to change models or briefs.</string>
     <string name="swarm_no_models">Add a provider API key first so the team has models to run.</string>
     <string name="swarm_fallback_notice">Swarms could not finish: %1$s. Continuing with the single agent.</string>
+    <string name="run_resume_reconnecting">Connection lost (%1$s). Reconnecting to continue the task.</string>
+    <string name="run_resume_waiting_network">Waiting for a network connection before continuing.</string>
+    <string name="run_resume_continuing">Continuing where it stopped (attempt %1$s of %2$s)</string>
+    <string name="run_resume_stopped">The task could not continue automatically.</string>
+    <string name="run_resume_reason_transient">network or provider timeout</string>
+    <string name="run_resume_reason_auth">credentials rejected</string>
+    <string name="run_resume_reason_config">runtime problem</string>
+    <string name="run_resume_reason_cancelled">stopped by the user</string>
+    <string name="run_resume_reason_unknown">unexpected error</string>
 </resources>

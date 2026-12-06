@@ -4119,7 +4119,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Re-runs a task whose process died underneath it, at most once, so a crash cannot loop.
+     * Re-runs a task whose process died underneath it, as many times as the saved budget
+     * allows, so a crash cannot loop but a task still finishes.
      *
      * The prompt is replayed against the transcript that is already on disk, so the agent
      * continues the same conversation instead of starting over.
@@ -4129,7 +4130,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val attempt = marker.optInt("attempt", 0)
         val prompt = marker.optString("prompt", "")
         val chatId = marker.optString("chatId", "").takeIf(String::isNotEmpty)
-        if (prompt.isBlank() || attempt >= 1) {
+        // The budget is persisted so a phone that keeps dying cannot loop forever, while a
+        // single unlucky kill no longer ends the task.
+        val recoveryBudget = agentSettings.runRecoveryMaxAttempts.coerceIn(0, 20)
+        if (prompt.isBlank() || attempt >= recoveryBudget) {
             clearAgentRunMarker(project.id)
             return
         }

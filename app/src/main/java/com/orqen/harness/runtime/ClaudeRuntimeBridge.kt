@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.orqen.harness.R
+import com.orqen.harness.data.AppPreferences
 import com.orqen.harness.ui.AppStrings
 import com.orqen.harness.model.ChatMessage
 import com.orqen.harness.model.ChangeItem
@@ -216,7 +217,7 @@ class ClaudeRuntimeBridge(
                 add("--model")
                 add(launch.environment["ANTHROPIC_MODEL"] ?: provider.model)
                 add("--max-turns")
-                add(CLAUDE_MAX_TURNS.toString())
+                add(resolvedMaxTurns().toString())
                 addAll(skillSession?.arguments.orEmpty())
             }
             Log.d("ClaudeBridge", "Launching command: $command")
@@ -302,7 +303,17 @@ class ClaudeRuntimeBridge(
                     )
                 } else {
                     if (userStopRequested) throw ProviderSessionException("Stopped by user")
-                    error(lastDiagnostic.ifBlank { "Claude Code stopped with exit code $exit" })
+                    // The exit code always stays in the message. When an arbitrary stderr line
+                    // replaced it, the supervisor could not tell a recoverable stop (turn cap,
+                    // dropped stream) from a fatal one and gave up in the middle of the task.
+                    val diagnostic = lastDiagnostic.takeIf(String::isNotBlank)
+                    error(
+                        if (diagnostic == null) {
+                            "Claude Code stopped with exit code $exit"
+                        } else {
+                            "Claude Code stopped with exit code $exit: $diagnostic"
+                        },
+                    )
                 }
             }
         }.onFailure { error ->
@@ -730,6 +741,18 @@ class ClaudeRuntimeBridge(
         }
     }
 
+    /**
+     * Turn cap for a session.
+     *
+     * The user's saved value wins, so raising it in Coding settings takes effect without a
+     * rebuild. A value outside a sane range falls back to [CLAUDE_MAX_TURNS] instead of
+     * handing the CLI something it would reject.
+     */
+    private fun resolvedMaxTurns(): Int {
+        val saved = runCatching { AppPreferences(context).agentMaxTurns }.getOrDefault(CLAUDE_MAX_TURNS)
+        return saved.takeIf { it in 1..100_000 } ?: CLAUDE_MAX_TURNS
+    }
+
     private fun sanitizeForDisplay(value: String): String {
         return value
             .replace(Regex("sk-[A-Za-z0-9_-]{8,}"), "sk-••••")
@@ -1143,6 +1166,9 @@ class ClaudeRuntimeBridge(
     private fun finishForegroundRuntime(completed: Boolean, projectName: String, detail: String) {
         // The first completion/failure post wins; later cleanup must not duplicate it.
         if (foregroundResultPosted) return
+        // A continuation is planned, so the task is not over: keep the progress notification
+        // instead of announcing a failure that is about to be erased.
+        if (!completed && AgentRunHost.plansToResume(detail)) return
         foregroundResultPosted = true
         runCatching {
             context.startService(
@@ -1178,13 +1204,13 @@ class ClaudeRuntimeBridge(
 
     companion object {
         /**
-         * Upper bound on agent turns within a single prompt. The former value (25) was low
-         * enough that ordinary multi-file tasks reached it and the agent stopped on its own
-         * partway through a job, which looked like an unexplained auto-stop. A bound is still
-         * wanted so a runaway loop cannot spend tokens forever, but it must be high enough for
-         * real work to finish in one run.
+         * Fallback bound on agent turns when no value is saved.
+         *
+         * A low cap is a direct cause of the agent stopping partway through a job, so the
+         * default is high enough for a multi-file task to finish in one run. The value the
+         * user saved in Coding settings is used when present.
          */
-        internal const val CLAUDE_MAX_TURNS = 200
+        internal const val CLAUDE_MAX_TURNS = 1000
         private const val MAX_DIFF_LINES = 2_000
         private const val MAX_RENDERED_DIFF_LINES = 600
         private const val MAX_DIFF_FILE_BYTES = 1_000_000L

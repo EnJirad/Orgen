@@ -135,6 +135,34 @@ class AgentSettingsStore(private val preferences: AppPreferences) {
             next.forEach { (key, value) -> out.put(key, value) }
         }.toString()
     }
+
+    // ------------------------------------------------------- run resilience
+
+    /**
+     * Policy the resume supervisor uses for a run that stopped for a transient
+     * reason. Persisted, so the behaviour survives a restart.
+     */
+    fun autoResumePolicy(): com.orqen.harness.runtime.AutoResumePolicy =
+        com.orqen.harness.runtime.AutoResumePolicy(
+            enabled = preferences.autoResumeEnabled,
+            maxAttempts = preferences.autoResumeMaxAttempts.coerceIn(0, 50),
+        )
+
+    var autoResumeEnabled: Boolean
+        get() = preferences.autoResumeEnabled
+        set(value) { preferences.autoResumeEnabled = value }
+
+    var autoResumeMaxAttempts: Int
+        get() = preferences.autoResumeMaxAttempts
+        set(value) { preferences.autoResumeMaxAttempts = value }
+
+    var runRecoveryMaxAttempts: Int
+        get() = preferences.runRecoveryMaxAttempts
+        set(value) { preferences.runRecoveryMaxAttempts = value }
+
+    var agentMaxTurns: Int
+        get() = preferences.agentMaxTurns
+        set(value) { preferences.agentMaxTurns = value }
 }
 
 /** Prompts Orqen uses when resuming interrupted work. */

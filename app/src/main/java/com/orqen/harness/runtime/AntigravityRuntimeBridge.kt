@@ -623,6 +623,9 @@ class AntigravityRuntimeBridge(
 
     private fun finishForegroundRuntime(completed: Boolean, projectName: String, detail: String) {
         if (foregroundResultPosted) return
+        // A continuation is planned, so the task is not over: keep the progress notification
+        // instead of announcing a failure that is about to be erased.
+        if (!completed && AgentRunHost.plansToResume(detail)) return
         foregroundResultPosted = true
         runCatching {
             context.startService(
