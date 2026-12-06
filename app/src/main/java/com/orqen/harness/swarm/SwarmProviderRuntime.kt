@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import com.orqen.harness.runtime.AgentRunHost
+import com.orqen.harness.runtime.InterjectionPrompt
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -457,6 +459,13 @@ class ProviderSwarmExecutor(
     private val credentials: Map<String, SwarmApiCredential>,
     private val workspaceOutline: String = "",
     private val client: SwarmCompletionClient = SwarmChatClient(),
+    /**
+     * Instructions the user typed while this team was already running.
+     *
+     * Read per task rather than once per run, so a request added mid-run still reaches the
+     * workers that have not started yet instead of waiting for the whole team to finish.
+     */
+    private val liveInstructions: () -> List<String> = { AgentRunHost.pendingSteeringItems() },
 ) : SwarmAgentExecutor {
 
     private fun credentialFor(member: SwarmMember): SwarmApiCredential? = credentials[member.providerKind]
@@ -665,6 +674,10 @@ class ProviderSwarmExecutor(
             appendLine(workspaceOutline)
             appendLine("</workspace_outline>")
         }
+        // Instructions the user typed while the team was working reach this worker too, so an
+        // addition applies to the task it is relevant to instead of arriving after the run ended.
+        val late = InterjectionPrompt.block(liveInstructions())
+        if (late.isNotBlank()) append(late)
     }
 
     /** The whole team's task list, so every worker knows who is doing what. */
