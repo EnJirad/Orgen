@@ -385,6 +385,39 @@ class RunResilienceTest {
         assertEquals(0L, ResumeGate.networkWaitBudgetMillis(policy.copy(maxNetworkWaitMillis = -1L)))
     }
 
+    @Test
+    fun `a run that goes offline and comes back continues without another wait`() {
+        // The gate is a pure predicate over the current connectivity, so the offline wait ends the
+        // moment the availability event arrives: no extra backoff is stacked on top of it.
+        var online = false
+        assertTrue("While offline the continuation must hold", ResumeGate.shouldWaitForNetwork(policy, online))
+        repeat(3) {
+            assertTrue(ResumeGate.shouldWaitForNetwork(policy, online))
+        }
+
+        online = true
+
+        assertFalse(
+            "The first attempt after the network returns must start immediately",
+            ResumeGate.shouldWaitForNetwork(policy, online),
+        )
+    }
+
+    @Test
+    fun `an offline wait never consumes the retry budget on its own`() {
+        // Waiting for the network is not a failed attempt: the ladder still starts at 0 ms when the
+        // connection returns, so the run does not arrive already exhausted.
+        val firstAfterOnline = RunRetryPolicy.decide(
+            attempt = 0,
+            reason = "connection reset by peer",
+            policy = policy,
+            totalAttempts = 1,
+        )
+
+        assertTrue(firstAfterOnline is ResumeDecision.Retry)
+        assertEquals(0L, (firstAfterOnline as ResumeDecision.Retry).delayMillis)
+    }
+
     // ------------------------------------------------------------- cancelling
 
     @Test

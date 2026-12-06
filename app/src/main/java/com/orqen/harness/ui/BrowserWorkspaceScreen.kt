@@ -62,6 +62,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.orqen.harness.R
 import com.orqen.harness.browser.BrowserCustomTabsLauncher
+import com.orqen.harness.browser.BrowserRetentionPolicy
 import com.orqen.harness.browser.BrowserToolExecutor
 import com.orqen.harness.browser.PickedElement
 import com.orqen.harness.browser.parsePickedElement
@@ -184,9 +186,18 @@ fun BrowserWorkspaceScreen(
         }
     }
 
-    DisposableEffect(activeTab.tabId) {
+    // The shared surface is visible while this screen is composed. Off screen the page is NOT
+    // thrown away: painting stops but the WebView stays retained in the engine, so the agent keeps
+    // working against the same logged-in page (BrowserRetentionPolicy).
+    // The tab id is read through rememberUpdatedState because this effect is keyed on Unit: a
+    // plain capture would detach the tab that was open when the screen first appeared.
+    val surfaceTabId by rememberUpdatedState(activeTab.tabId)
+    DisposableEffect(Unit) {
+        engine.setSurfaceVisible(true)
         onDispose {
-            engine.detachWebView(activeTab.tabId)
+            engine.setSurfaceVisible(false)
+            engine.pauseWebView(surfaceTabId)
+            engine.detachWebView(surfaceTabId)
         }
     }
 
@@ -590,7 +601,7 @@ fun BrowserWorkspaceScreen(
             // Activity-aware creation path was effectively dead code.
             // Re-create the AndroidView when the renderer died (rendererGeneration changes), so
             // a crashed page is replaced by a fresh renderer instead of a dead black surface.
-            key(activeTab.tabId, activeTab.rendererGeneration) {
+            key(BrowserRetentionPolicy.compositionKey(activeTab)) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->

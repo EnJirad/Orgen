@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.orqen.harness.BuildConfig
 import com.orqen.harness.R
+import com.orqen.harness.data.ApiKeyRotation
 import com.orqen.harness.data.ApiKeyVault
 import com.orqen.harness.data.ApiKeyInfo
 import com.orqen.harness.data.AppPreferences
@@ -8683,12 +8684,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _state.value
         if (current.agentKind == AgentKind.ANTIGRAVITY) return false
         if (!current.isRunning || current.activeSessionId != event.sessionId) return false
-        if (!isApiKeyFailure(event.reason)) return false
+        // A rate limit is the supervisor's to retry (it honours Retry-After); only a failure of the
+        // key itself rotates. ApiKeyRotation owns that classification.
+        if (!ApiKeyRotation.isRotationCandidate(event.reason)) return false
         val request = activeRuntimeRequest ?: return false
         val credentials = vault.credentials(request.provider.kind.name)
-        val active = credentials.firstOrNull { it.isActive } ?: return false
+        val active = ApiKeyRotation.activeKey(credentials) ?: return false
         failedApiKeyIds += active.id
-        val next = credentials.firstOrNull { it.id !in failedApiKeyIds } ?: return false
+        val next = ApiKeyRotation.selectNext(credentials, failedApiKeyIds) ?: return false
         if (!vault.activate(request.provider.kind.name, next.id)) return false
         _state.update {
             it.copy(
@@ -8741,8 +8744,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Runtime bridges report failures in English (matched by [isApiKeyFailure] and the toast
-     * check), so known reasons are translated only for display.
+     * Runtime bridges report failures in English (matched by [ApiKeyRotation.isRotationCandidate]
+     * and the toast check), so known reasons are translated only for display.
      */
     private fun localizedFailureReason(reason: String): String {
         val trimmed = reason.trim()
@@ -8783,13 +8786,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Antigravity did not answer. Try again." -> str(R.string.vm_antigravity_no_answer)
             else -> reason
         }
-    }
-
-    private fun isApiKeyFailure(reason: String): Boolean {
-        val value = reason.lowercase()
-        return "api key" in value || "authentication" in value || "user not found" in value ||
-            "http 401" in value || "http 403" in value || "http 429" in value ||
-            "expired" in value || "quota" in value || "rate limit" in value
     }
 
     private fun touchProject(projectId: String) {

@@ -147,11 +147,32 @@ class ResumeCheckpointStore(private val preferences: AppPreferences) {
      * Lists completed operations as authoritative and unfinished ones as needing
      * verification, so a resumed run does not repeat a successful side effect.
      */
-    fun resumeContext(chatKey: String): String {
-        val entries = load(chatKey)
+    fun resumeContext(chatKey: String): String = ResumeCheckpointPrompt.build(load(chatKey))
+
+    private companion object {
+        const val MAX_ENTRIES = 200
+        const val MAX_DIGEST_CHARS = 200
+    }
+}
+
+/**
+ * Renders the checkpoint ledger as the prompt block that tells a resumed agent what already ran.
+ *
+ * This is the last line of defence against a repeated side effect. Completed rows are stated as
+ * authoritative so the agent does not write, deploy or send payment twice; rows whose outcome was
+ * never observed are stated as needing an inspection first; failed rows are the only ones it may
+ * retry.
+ */
+object ResumeCheckpointPrompt {
+
+    const val MAX_PROMPT_ENTRIES = 30
+
+    fun build(entries: List<ResumeCheckpoint>): String {
         if (entries.isEmpty()) return ""
         val completed = entries.filter { it.status == CheckpointStatus.COMPLETED }
-        val uncertain = entries.filter { it.status == CheckpointStatus.UNCERTAIN || it.status == CheckpointStatus.RUNNING }
+        val uncertain = entries.filter {
+            it.status == CheckpointStatus.UNCERTAIN || it.status == CheckpointStatus.RUNNING
+        }
         val failed = entries.filter { it.status == CheckpointStatus.FAILED }
         if (completed.isEmpty() && uncertain.isEmpty() && failed.isEmpty()) return ""
         return buildString {
@@ -159,8 +180,10 @@ class ResumeCheckpointStore(private val preferences: AppPreferences) {
             if (completed.isNotEmpty()) {
                 appendLine("Completed operations (authoritative — do not repeat them):")
                 completed.takeLast(MAX_PROMPT_ENTRIES).forEach { entry ->
-                    appendLine("- [${entry.operation.id}] ${entry.summary}" +
-                        entry.resultDigest.takeIf { it.isNotBlank() }?.let { " → $it" }.orEmpty())
+                    appendLine(
+                        "- [${entry.operation.id}] ${entry.summary}" +
+                            entry.resultDigest.takeIf { it.isNotBlank() }?.let { " → $it" }.orEmpty(),
+                    )
                 }
             }
             if (uncertain.isNotEmpty()) {
@@ -176,11 +199,5 @@ class ResumeCheckpointStore(private val preferences: AppPreferences) {
                 }
             }
         }.trim()
-    }
-
-    private companion object {
-        const val MAX_ENTRIES = 200
-        const val MAX_PROMPT_ENTRIES = 30
-        const val MAX_DIGEST_CHARS = 200
     }
 }

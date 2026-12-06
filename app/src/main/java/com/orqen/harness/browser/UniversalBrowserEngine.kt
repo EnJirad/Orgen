@@ -156,10 +156,18 @@ class UniversalBrowserEngine private constructor(
             if (!removed) return@withContext false
             // Release anyone waiting on this tab's navigation before the view disappears.
             pageLoadWaiters.remove(tabId)?.complete(Unit)
-            webViews.remove(tabId)?.apply {
-                (parent as? ViewGroup)?.removeView(this)
-                stopLoading()
-                destroy()
+            // A closed tab is the one case that releases the retained WebView; hiding the browser
+            // surface does not (see BrowserRetentionPolicy).
+            val retention = BrowserRetentionPolicy.retention(
+                BrowserSurfaceVisibility.OFFSCREEN,
+                tabOpen = false,
+            )
+            if (!retention.keepWebView) {
+                webViews.remove(tabId)?.apply {
+                    (parent as? ViewGroup)?.removeView(this)
+                    stopLoading()
+                    destroy()
+                }
             }
             _tabs.update { list -> list.filterNot { it.tabId == tabId } }
             if (activeTabByProject[projectId] == tabId) {
@@ -541,12 +549,42 @@ class UniversalBrowserEngine private constructor(
         webViews[tabId]?.let(::resumeRendering)
     }
 
-    /** Pauses renderer timers while the WebView is off screen, keeping the session alive. */
+    /**
+     * Stops painting an off screen page while keeping it fully usable.
+     *
+     * Only [WebView.onPause] is called — deliberately **not** `pauseTimers()`. `pauseTimers()`
+     * suspends layout, parsing and JavaScript timers for every WebView in the process, which
+     * stalls exactly the page the agent is driving after the user leaves the browser screen: a
+     * `browser_wait_for` or an async form submit would hang until the UI came back. The price is
+     * that a hidden page keeps running its scripts, which is what a shared session requires.
+     */
     fun pauseWebView(tabId: String) {
         webViews[tabId]?.let { wv ->
             runCatching {
                 wv.onPause()
-                wv.pauseTimers()
+            }
+        }
+    }
+
+    /**
+     * Switches every retained page between the visible and the offscreen surface without losing it.
+     *
+     * This is the mode switch behind "close the browser, keep the session": hiding the surface
+     * destroys nothing, it only stops painting while the page, its cookies and its DOM stay exactly
+     * as they were for the agent tools to keep using. Showing the surface resumes those same
+     * WebViews instead of building new ones.
+     */
+    fun setSurfaceVisible(visible: Boolean) {
+        val visibility = if (visible) {
+            BrowserSurfaceVisibility.VISIBLE
+        } else {
+            BrowserSurfaceVisibility.OFFSCREEN
+        }
+        val action = BrowserRetentionPolicy.actionFor(visibility)
+        webViews.keys.toList().forEach { tabId ->
+            when (action) {
+                BrowserRendererAction.RESUME -> resumeWebView(tabId)
+                BrowserRendererAction.PAUSE -> pauseWebView(tabId)
             }
         }
     }
