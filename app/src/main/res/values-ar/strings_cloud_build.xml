@@ -120,7 +120,7 @@
     <string name="cloud_unrecoverable_not_actionable">لا يحتوي الفشل على موضع في المصدر يمكن للذكاء الاصطناعي إصلاحه.</string>
 
     <!-- Chat result + metadata -->
-    <string name="cloud_chat_result_heading">✅ تم بناء APK بنجاح باستخدام GitHub Actions</string>
+    <string name="cloud_chat_result_heading">تم بناء APK بنجاح باستخدام GitHub Actions</string>
     <string name="cloud_chat_result_project">المشروع: %1$s</string>
     <string name="cloud_chat_result_build">رقم البناء: #%1$d</string>
     <string name="cloud_chat_result_commit">الإيداع: %1$s</string>

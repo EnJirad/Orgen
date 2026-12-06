@@ -120,7 +120,7 @@
     <string name="cloud_unrecoverable_not_actionable">Η αποτυχία δεν έχει θέση στον πηγαίο κώδικα που μπορεί να διορθώσει η AI.</string>
 
     <!-- Chat result + metadata -->
-    <string name="cloud_chat_result_heading">✅ Το APK δημιουργήθηκε επιτυχώς με το GitHub Actions</string>
+    <string name="cloud_chat_result_heading">Το APK δημιουργήθηκε επιτυχώς με το GitHub Actions</string>
     <string name="cloud_chat_result_project">Έργο: %1$s</string>
     <string name="cloud_chat_result_build">Αριθμός δημιουργίας: #%1$d</string>
     <string name="cloud_chat_result_commit">Commit: %1$s</string>

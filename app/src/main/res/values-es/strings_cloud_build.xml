@@ -120,7 +120,7 @@
     <string name="cloud_unrecoverable_not_actionable">El fallo no tiene una ubicación en el código que la IA pueda reparar.</string>
 
     <!-- Chat result + metadata -->
-    <string name="cloud_chat_result_heading">✅ APK compilado correctamente con GitHub Actions</string>
+    <string name="cloud_chat_result_heading">APK compilado correctamente con GitHub Actions</string>
     <string name="cloud_chat_result_project">Proyecto: %1$s</string>
     <string name="cloud_chat_result_build">Número de compilación: #%1$d</string>
     <string name="cloud_chat_result_commit">Commit: %1$s</string>

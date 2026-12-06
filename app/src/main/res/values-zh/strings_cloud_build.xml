@@ -120,7 +120,7 @@
     <string name="cloud_unrecoverable_not_actionable">该失败没有可供 AI 修复的源码位置。</string>
 
     <!-- Chat result + metadata -->
-    <string name="cloud_chat_result_heading">✅ 已通过 GitHub Actions 成功构建 APK</string>
+    <string name="cloud_chat_result_heading">已通过 GitHub Actions 成功构建 APK</string>
     <string name="cloud_chat_result_project">项目：%1$s</string>
     <string name="cloud_chat_result_build">构建编号：#%1$d</string>
     <string name="cloud_chat_result_commit">提交：%1$s</string>

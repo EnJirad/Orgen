@@ -120,7 +120,7 @@
     <string name="cloud_unrecoverable_not_actionable">У ошибки нет места в исходном коде, которое ИИ может исправить.</string>
 
     <!-- Chat result + metadata -->
-    <string name="cloud_chat_result_heading">✅ APK успешно собран с помощью GitHub Actions</string>
+    <string name="cloud_chat_result_heading">APK успешно собран с помощью GitHub Actions</string>
     <string name="cloud_chat_result_project">Проект: %1$s</string>
     <string name="cloud_chat_result_build">Номер сборки: #%1$d</string>
     <string name="cloud_chat_result_commit">Коммит: %1$s</string>

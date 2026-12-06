@@ -120,7 +120,7 @@
     <string name="cloud_unrecoverable_not_actionable">विफलता में कोई ऐसा स्रोत स्थान नहीं है जिसे AI ठीक कर सके।</string>
 
     <!-- Chat result + metadata -->
-    <string name="cloud_chat_result_heading">✅ GitHub Actions से APK सफलतापूर्वक बिल्ड हुआ</string>
+    <string name="cloud_chat_result_heading">GitHub Actions से APK सफलतापूर्वक बिल्ड हुआ</string>
     <string name="cloud_chat_result_project">प्रोजेक्ट: %1$s</string>
     <string name="cloud_chat_result_build">बिल्ड नंबर: #%1$d</string>
     <string name="cloud_chat_result_commit">कमिट: %1$s</string>
