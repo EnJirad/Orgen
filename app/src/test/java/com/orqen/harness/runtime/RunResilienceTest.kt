@@ -3,6 +3,7 @@ package com.orqen.harness.runtime
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -218,5 +219,108 @@ class RunResilienceTest {
         assertTrue(defaults.waitForNetwork)
         assertTrue(defaults.maxAttempts >= 3)
         assertFalse(RunRetryPolicy.decide(0, "connection reset", defaults) is ResumeDecision.Stop)
+    }
+
+    // ---------------------------------------------------------- session ownership
+
+    @Test
+    fun `only the announced session owns the live run`() {
+        val guard = RunSessionGuard()
+        guard.beginRun()
+        guard.observeStarted("session-a")
+
+        assertTrue(guard.isOwned("session-a"))
+        assertFalse(guard.isOwned("session-b"))
+    }
+
+    @Test
+    fun `a late event from a replaced session is refused`() {
+        // The concrete freeze: run 1's socket fails *after* run 2 started. Without ownership
+        // that stale failure is read as run 2's, which schedules a second resume for a task
+        // that is already working.
+        val guard = RunSessionGuard()
+        guard.beginRun()
+        guard.observeStarted("old-session")
+        guard.beginRun()
+        guard.observeStarted("new-session")
+
+        assertFalse(guard.isOwned("old-session"))
+        assertTrue(guard.isOwned("new-session"))
+        assertTrue(guard.isRetired("old-session"))
+    }
+
+    @Test
+    fun `a newer SessionStarted rotates ownership`() {
+        // A continuation (retry or interjection) starts a new session without starting a new
+        // run, so the announcement is what moves ownership forward.
+        val guard = RunSessionGuard()
+        guard.beginRun()
+        guard.observeStarted("first")
+        guard.observeStarted("second")
+
+        assertFalse(guard.isOwned("first"))
+        assertTrue(guard.isOwned("second"))
+        assertEquals("second", guard.currentSessionId())
+    }
+
+    @Test
+    fun `a duplicate terminal event is not replayed`() {
+        // A bridge can report both its own failure and the CLI exit for one session. The first
+        // ends the run; the duplicate must not start another retry or a second summary.
+        val guard = RunSessionGuard()
+        guard.beginRun()
+        guard.observeStarted("session-a")
+        guard.endRun()
+
+        assertFalse(guard.isOwned("session-a"))
+        assertTrue(guard.isRetired("session-a"))
+        assertNull(guard.currentSessionId())
+    }
+
+    @Test
+    fun `host status lines without a session are always accepted`() {
+        // Status lines are emitted by the supervisor itself and carry no session id, so they
+        // must never be mistaken for a stale event.
+        val guard = RunSessionGuard()
+        guard.beginRun()
+        guard.observeStarted("session-a")
+
+        assertTrue(guard.isOwned(""))
+    }
+
+    @Test
+    fun `an event before the session is announced is not adopted`() {
+        // Every bridge announces SessionStarted before anything else, so an event that arrives
+        // while nothing has been announced belongs to a session that was replaced.
+        val guard = RunSessionGuard()
+        guard.beginRun()
+
+        assertFalse(guard.isOwned("unannounced"))
+        assertNull(guard.currentSessionId())
+    }
+
+    @Test
+    fun `each run gets its own generation`() {
+        val guard = RunSessionGuard()
+        val first = guard.beginRun()
+        val second = guard.beginRun()
+
+        assertTrue(second > first)
+        assertEquals(second, guard.currentRunId())
+    }
+
+    @Test
+    fun `retired sessions are remembered only for a bounded time`() {
+        // A long task reconnects many times; the memory of retired ids must not grow forever.
+        val guard = RunSessionGuard(maxRetired = 2)
+        guard.beginRun()
+        listOf("s1", "s2", "s3").forEach { id ->
+            guard.observeStarted(id)
+            guard.endRun()
+            guard.beginRun()
+        }
+
+        assertTrue(guard.isRetired("s3"))
+        assertFalse(guard.isRetired("s1"))
     }
 }

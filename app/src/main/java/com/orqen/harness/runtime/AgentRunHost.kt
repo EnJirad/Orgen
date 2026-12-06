@@ -139,6 +139,18 @@ object AgentRunHost {
     @Volatile private var retryJob: Job? = null
 
     /**
+     * Decides which session an incoming event belongs to.
+     *
+     * A bridge is stopped under `NonCancellable` and reports through a buffered flow, so a
+     * terminal event from a replaced session can arrive after the next run began. Attributing
+     * that late event to the new run cleared its `runningKind` (the UI then showed a stopped
+     * task while the agent was still writing files) and could schedule a second resume for a
+     * task that was already running. Every bridge event passes through this guard before any
+     * supervisor decision is taken, so only the session the host actually owns can change state.
+     */
+    private val sessionGuard = RunSessionGuard()
+
+    /**
      * Bumped on every start and every stop.
      *
      * Bridges run their session under `NonCancellable`, so cancelling the coroutine that drives
@@ -337,8 +349,14 @@ object AgentRunHost {
             listOf(claude, deepSeek, antigravity).forEach { bridge ->
                 scope.launch {
                     bridge.events.collect { event ->
-                        // Any event is proof of life for the watchdog, including the ones the
-                        // supervisor consumes below.
+                        // Ownership comes first: an event from a session this host already
+                        // retired must never reach the supervisor, the recorded run state or
+                        // the screen. This is what stops a late failure from a replaced
+                        // session clearing the new run or scheduling a second one.
+                        if (!acceptsFromLiveRun(bridge, event)) return@collect
+                        // Any accepted event is proof of life for the watchdog, including the
+                        // ones the supervisor consumes below. A stale event is not: it would
+                        // keep a wedged new session looking alive.
                         lastEventAt = SystemClock.elapsedRealtime()
                         // A recoverable stop is consumed here: the run continues instead of
                         // being reported as finished.
@@ -353,6 +371,42 @@ object AgentRunHost {
             }
             installed = true
         }
+    }
+
+    /**
+     * True when [event] can be attributed to the run this host is driving.
+     *
+     * Three gates, cheapest first:
+     *
+     *  1. **No supervised run** — an auto-fix round starts a bridge directly so the screen owns
+     *     that session; its events must still reach the UI. Nothing here can be stale because
+     *     nothing else claims them.
+     *  2. **Bridge identity** — only the bridge that owns [runningKind] may change the run.
+     *     A second bridge finishing an older session cannot end the current one.
+     *  3. **Session identity** — [RunSessionGuard] accepts only the session the run announced;
+     *     an id it already retired is a replaced session and is dropped.
+     *
+     * A `SessionStarted`, on the other hand, is how a run (or its continuation) announces
+     * itself, so it rotates ownership instead of being matched against the old id.
+     */
+    private fun acceptsFromLiveRun(bridge: RuntimeBridge, event: RuntimeEvent): Boolean {
+        val kind = runningKind ?: return true
+        val owned = runCatching { registry.require(kind).runtime }.getOrNull() ?: return true
+        if (owned !== bridge) return false
+        if (event is RuntimeEvent.SessionStarted) {
+            sessionGuard.observeStarted(event.sessionId)
+            // The id is known from the announcement, not only from the (much later) return of
+            // `startSession`. Reconnect status lines carry it, so the screen can show them.
+            lastSessionId = event.sessionId
+            return true
+        }
+        if (sessionGuard.isOwned(event.sessionId)) return true
+        Log.d(
+            TAG,
+            "Ignored ${event::class.simpleName} from a replaced session " +
+                "(run #${sessionGuard.currentRunId()})",
+        )
+        return false
     }
 
     /**
@@ -406,6 +460,9 @@ object AgentRunHost {
         watchdogJob = null
         retryJob?.cancel()
         retryJob = null
+        // The session is over: retire its id so a duplicate terminal event (a bridge that
+        // reports both its own failure and the CLI exit) cannot run the next step twice.
+        sessionGuard.endRun()
     }
 
     /**
@@ -805,7 +862,11 @@ object AgentRunHost {
      */
     private suspend fun emitFailure(reason: String) {
         runningKind = null
-        eventBus.emit(RuntimeEvent.SessionFailed(lastSessionId, reason))
+        val failedSessionId = lastSessionId
+        // Retire the failed session before reporting it: the screen calls back into
+        // [markStopped] with this id, and a late duplicate from the bridge must not revive it.
+        sessionGuard.endRun()
+        eventBus.emit(RuntimeEvent.SessionFailed(failedSessionId, reason))
         lastRequest = null
         autoResumeAttempt = 0
         totalResumeAttempts = 0
@@ -846,6 +907,9 @@ object AgentRunHost {
         lastSessionId = ""
         activeChatId = chatId
         runProjectId = projectId
+        // A new task owns new session ids. The previous session is retired here, before the
+        // new one can start, so an event still in flight for it cannot be read as this run's.
+        sessionGuard.beginRun()
         // Anything still in flight belongs to the previous task; a later stop must not be
         // confused with it, and a stale continuation must never start under this one.
         generation += 1
@@ -888,7 +952,18 @@ object AgentRunHost {
         return true
     }
 
-    fun markStopped() {
+    /**
+     * Marks the host idle after the screen really saw a terminal event.
+     *
+     * The session id is required on purpose. This used to be a bare `runningKind = null`, so a
+     * terminal event delivered late for a session the user had already replaced cleared the
+     * *new* run: the notification's Stop action fell back to the wrong agent and
+     * [runningKind] no longer described what was actually running. A retired id is ignored, so
+     * the live run keeps its state.
+     */
+    fun markStopped(sessionId: String) {
+        if (sessionGuard.isRetired(sessionId)) return
+        sessionGuard.endRun()
         runningKind = null
     }
 
@@ -942,10 +1017,15 @@ object AgentRunHost {
         stallDetected = false
         // The UI must stop looking busy now, not after the processes are torn down.
         runningKind = null
+        // The stopped session must never be adopted by the next run: retire it before the
+        // stop is reported, so the failure the bridges emit on the way out is recognised as
+        // belonging to this run and not to whatever starts next.
+        val stoppedSessionId = lastSessionId
+        sessionGuard.endRun()
         if (clientAttached) {
             // Nothing will report a terminal event for a session that never answered, so the
             // screen is told directly; the bridges also emit their own one when they can.
-            scope.launch { eventBus.emit(RuntimeEvent.SessionFailed(lastSessionId, STOPPED_BY_USER)) }
+            scope.launch { eventBus.emit(RuntimeEvent.SessionFailed(stoppedSessionId, STOPPED_BY_USER)) }
         }
         scope.launch { stopEveryBridge() }
     }

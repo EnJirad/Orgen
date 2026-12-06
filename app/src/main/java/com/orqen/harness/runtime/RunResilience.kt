@@ -350,3 +350,85 @@ class RunStatusGate {
         lastKey = null
     }
 }
+
+/**
+ * Decides which session an event may be attributed to.
+ *
+ * Bridges are told to stop under `NonCancellable`, and their events reach the supervisor through
+ * a buffered flow, so a terminal event from a session the user already replaced can be delivered
+ * **after** the next run started. Without an owner the supervisor reads that late failure as the
+ * new run's failure and continues it — which starts a second session for a task that is already
+ * running, the "spinner that never ends" with two runtimes in the background.
+ *
+ * The rule is deliberately small:
+ *
+ *  - [beginRun] starts a new ownership generation and retires the previous session id;
+ *  - [observeStarted] adopts the id a `SessionStarted` reported (a continuation rotates it);
+ *  - [isOwned] accepts only the adopted id; anything else belongs to a session this run does
+ *    not own, and is dropped;
+ *  - [endRun] retires the current id so a duplicate terminal event can never run twice.
+ *
+ * There is no speculative "first event wins" adoption: every bridge announces `SessionStarted`
+ * before it emits anything else, so an event that arrives while no session has been announced
+ * is, by definition, left over from a session that was replaced.
+ *
+ * Ids are remembered in a bounded ring: a long task that reconnects dozens of times must not
+ * grow this forever, and only recent ids can realistically be in flight.
+ */
+class RunSessionGuard(private val maxRetired: Int = 16) {
+
+    private val retired = ArrayDeque<String>()
+
+    private var current: String? = null
+
+    private var run = 0L
+
+    /** Starts a new run and returns its ownership generation. */
+    fun beginRun(): Long = synchronized(this) {
+        current?.let(::retireLocked)
+        current = null
+        run += 1
+        run
+    }
+
+    /** Ends the run, retiring the session so its late terminal event is not replayed. */
+    fun endRun() = synchronized(this) {
+        current?.let(::retireLocked)
+        current = null
+    }
+
+    /** Adopts the session a `SessionStarted` announced, rotating away an older one. */
+    fun observeStarted(sessionId: String) {
+        if (sessionId.isBlank()) return
+        synchronized(this) {
+            current?.let { previous -> if (previous != sessionId) retireLocked(previous) }
+            retired.remove(sessionId)
+            current = sessionId
+        }
+    }
+
+    /**
+     * True when an event carrying [sessionId] belongs to the live run.
+     *
+     * A blank id is accepted: the supervisor emits host-generated status lines that carry no
+     * session, so they cannot be stale. Any non-blank id must be the one this run announced.
+     */
+    fun isOwned(sessionId: String): Boolean {
+        if (sessionId.isBlank()) return true
+        return synchronized(this) { current != null && current == sessionId }
+    }
+
+    /** The session currently owned, or null when the run has not announced one yet. */
+    fun currentSessionId(): String? = synchronized(this) { current }
+
+    /** Bumped by [beginRun]; lets callers tag logs with the run they belong to. */
+    fun currentRunId(): Long = synchronized(this) { run }
+
+    fun isRetired(sessionId: String): Boolean = synchronized(this) { sessionId in retired }
+
+    private fun retireLocked(sessionId: String) {
+        if (sessionId.isBlank() || sessionId in retired) return
+        retired.addLast(sessionId)
+        while (retired.size > maxRetired.coerceAtLeast(1)) retired.removeFirst()
+    }
+}

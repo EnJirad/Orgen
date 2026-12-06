@@ -8307,21 +8307,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val deferCompletionForCloudBuild =
             event is RuntimeEvent.SessionCompleted && shouldDeferCompletionForCloudBuild(_state.value.activeProject)
         var deferredBuildTarget: Pair<Project, com.orqen.harness.cloud.PendingCloudCompletion>? = null
-        if (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) {
+        // Ownership is decided BEFORE anything is torn down. A terminal event can arrive late
+        // for a session the user already replaced (a stopped bridge reports its exit under
+        // NonCancellable); acting on it first used to clear the host's running kind and the
+        // run marker of the task that was actually working, which is what left the UI spinning
+        // on "Reconnecting" for a run that no longer existed.
+        val terminalEvent = event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed
+        val stateBeforeEvent = _state.value
+        val belongsToActiveSession = terminalEvent && stateBeforeEvent.isRunning &&
+            (stateBeforeEvent.activeSessionId == null || stateBeforeEvent.activeSessionId == event.sessionId)
+        if (belongsToActiveSession) {
             // The agent turn is over, so the host no longer owns an agent process.
             // Hold the Android completion notification until AFTER the final summary is flushed
             // & persisted AND any required APK build has finished!
-            AgentRunHost.markStopped()
-            _state.value.activeProject?.let { clearAgentRunMarker(it.id) }
+            AgentRunHost.markStopped(event.sessionId)
         }
-        val terminalEventForActiveSession =
-            (event is RuntimeEvent.SessionCompleted || event is RuntimeEvent.SessionFailed) &&
-                _state.value.isRunning &&
-                (_state.value.activeSessionId == null || _state.value.activeSessionId == event.sessionId)
+        // A stale event must not clear the marker of a task that is still working; with no run
+        // in flight there is nothing to protect, so a leftover marker is still cleaned up.
+        if (belongsToActiveSession || !stateBeforeEvent.isRunning) {
+            stateBeforeEvent.activeProject?.let { clearAgentRunMarker(it.id) }
+        }
+        val terminalEventForActiveSession = belongsToActiveSession
         if (event is RuntimeEvent.SessionFailed && _state.value.agentKind == AgentKind.ANTIGRAVITY &&
+            belongsToActiveSession &&
             event.reason == com.orqen.harness.runtime.ANTIGRAVITY_SIGN_IN_MESSAGE) {
             // Only a confirmed sign-in failure clears the saved account; quota or model
             // errors that merely mention authentication no longer sign the user out (#95).
+            // A late failure from a replaced session must not sign the user out of the run
+            // that just started.
             antigravityAuthController.invalidateSession(event.reason)
         }
         if (event is RuntimeEvent.SessionFailed && retryWithNextApiKey(event)) return
