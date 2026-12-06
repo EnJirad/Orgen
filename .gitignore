@@ -93,3 +93,6 @@ dist/update-test/
 .env
 .env.*
 apk/
+
+# Local agent/session helper scripts (not part of the app)
+.ci-watch/
