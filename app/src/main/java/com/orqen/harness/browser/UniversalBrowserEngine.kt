@@ -45,6 +45,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Shared process-scoped Universal Browser Engine used by:
@@ -60,6 +61,18 @@ class UniversalBrowserEngine private constructor(
     private val workspaceRoots = ConcurrentHashMap<String, File>()
     private val activeTabByProject = ConcurrentHashMap<String, String>()
     private val pageLoadWaiters = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+    /**
+     * Remembers which pages were open so a process restart restores them instead of dropping the
+     * user (and the agent) back to a blank tab.
+     *
+     * Only page identity is stored; cookies and DOM/local/session storage remain inside the
+     * WebView profile, so no credential ever leaves the browser.
+     */
+    private val sessionStore = BrowserSessionStore(File(appContext.filesDir, "browser-session.json"))
+    private val sessionWriter = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "orqen-browser-session").apply { isDaemon = true }
+    }
 
     private val _tabs = MutableStateFlow<List<BrowserTabState>>(emptyList())
     val tabs: StateFlow<List<BrowserTabState>> = _tabs.asStateFlow()
@@ -90,6 +103,10 @@ class UniversalBrowserEngine private constructor(
 
     @Volatile
     private var currentActiveProjectId: String = DEFAULT_PROJECT_ID
+
+    init {
+        restoreSession()
+    }
 
     fun bindProjectWorkspace(projectId: String, workspaceRoot: File?) {
         currentActiveProjectId = projectId
@@ -125,6 +142,7 @@ class UniversalBrowserEngine private constructor(
         val created = BrowserTabState(projectId = projectId, sessionId = sessionId)
         _tabs.update { it + created }
         activeTabByProject[projectId] = created.tabId
+        persistSession()
         return created
     }
 
@@ -132,6 +150,7 @@ class UniversalBrowserEngine private constructor(
         val tab = BrowserTabState(projectId = projectId, sessionId = sessionId, url = url)
         _tabs.update { it + tab }
         activeTabByProject[projectId] = tab.tabId
+        persistSession()
         recordActivity(projectId, tab.tabId, "browser_open", url.ifBlank { "New Tab" }, ok = true)
         return tab
     }
@@ -139,6 +158,7 @@ class UniversalBrowserEngine private constructor(
     fun switchTab(projectId: String, tabId: String): BrowserTabState? {
         val target = _tabs.value.firstOrNull { it.projectId == projectId && it.tabId == tabId } ?: return null
         activeTabByProject[projectId] = target.tabId
+        persistSession()
         recordActivity(projectId, target.tabId, "browser_switch_tab", target.title.ifBlank { target.url }, ok = true)
         return target
     }
@@ -178,6 +198,7 @@ class UniversalBrowserEngine private constructor(
                     activeTabByProject.remove(projectId)
                 }
             }
+            persistSession()
             recordActivity(projectId, tabId, "browser_close", "Closed tab", ok = true)
             true
         }
@@ -1056,7 +1077,51 @@ class UniversalBrowserEngine private constructor(
         _tabs.value.firstOrNull { it.tabId == tabId }?.url.orEmpty()
 
     private fun updateTab(tabId: String, transform: (BrowserTabState) -> BrowserTabState) {
-        _tabs.update { list -> list.map { if (it.tabId == tabId) transform(it) else it } }
+        var changedPage = false
+        _tabs.update { list ->
+            list.map { tab ->
+                if (tab.tabId != tabId) {
+                    tab
+                } else {
+                    val next = transform(tab)
+                    if (next.url != tab.url || next.title != tab.title) changedPage = true
+                    next
+                }
+            }
+        }
+        // Progress ticks fire constantly; only a new page or title is worth a disk write.
+        if (changedPage) persistSession()
+    }
+
+    /**
+     * Recreates the tabs remembered by the last run.
+     *
+     * The WebViews themselves are rebuilt lazily on the next visit, and their cookies/DOM storage
+     * are already on disk, so a restored tab resumes the same logged-in session.
+     */
+    private fun restoreSession() {
+        val snapshot = sessionStore.load()
+        if (snapshot.tabs.isEmpty()) return
+        val existingIds = _tabs.value.mapTo(HashSet()) { it.tabId }
+        val restored = snapshot.tabs
+            .filter { it.url.isRestorableBrowserUrl() && it.tabId !in existingIds }
+            .take(MAX_RESTORED_TABS)
+        if (restored.isEmpty()) return
+        _tabs.update { current -> current + restored }
+        val restoredIds = restored.mapTo(HashSet()) { it.tabId }
+        snapshot.activeTabByProject.forEach { (projectId, tabId) ->
+            if (tabId in restoredIds && restored.any { it.projectId == projectId }) {
+                activeTabByProject[projectId] = tabId
+            }
+        }
+    }
+
+    private fun persistSession() {
+        val snapshot = BrowserSessionSnapshot(
+            tabs = _tabs.value,
+            activeTabByProject = activeTabByProject.toMap(),
+        )
+        runCatching { sessionWriter.execute { sessionStore.save(snapshot) } }
     }
 
     private fun recordActivity(projectId: String, tabId: String, action: String, detail: String, ok: Boolean) {
