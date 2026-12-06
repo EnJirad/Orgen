@@ -91,10 +91,21 @@ fun TopBarContextIndicator(
     messages: List<ChatMessage>,
     teamUsage: SwarmTeamUsage? = null,
     onOpenSettings: () -> Unit = {},
+    /** Set by the overflow menu's "Context and usage" entry to open this inspector from outside. */
+    forceOpen: Boolean = false,
+    onForceOpenHandled: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
     val sessions by OrqenIntelligence.telemetry.sessionUpdates.collectAsState()
+
+    // Opening from the overflow menu uses the very same popup, so there is one inspector.
+    LaunchedEffect(forceOpen) {
+        if (forceOpen) {
+            open = true
+            onForceOpenHandled()
+        }
+    }
 
     // Same seeding path as the (now removed) in-chat bar, so numbers stay identical.
     LaunchedEffect(sessionKey, messages.size, provider, model) {

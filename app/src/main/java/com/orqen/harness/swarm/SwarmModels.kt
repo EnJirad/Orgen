@@ -242,6 +242,12 @@ object SwarmCapabilities {
     /** Process-per-session runtimes: real OS-level parallelism. */
     private const val PROCESS_CONCURRENCY = 4
 
+    /**
+     * Provider-backed members are independent HTTPS sessions with their own context, so several of
+     * them genuinely run at the same time. Verified by [SwarmProviderExecutorParallelismTest].
+     */
+    private const val PROVIDER_CONCURRENCY = 4
+
     fun forAgentKind(stableId: String): SwarmProviderCapability = when (stableId) {
         CLAUDE_CODE, DEEPSEEK_HARNESS, ANTIGRAVITY -> SwarmProviderCapability(
             providerKind = stableId,
@@ -255,7 +261,16 @@ object SwarmCapabilities {
             verified = true,
             note = "single-webview-session",
         )
-        else -> SwarmProviderCapability.unverified(stableId)
+        else -> if (SwarmProviderIds.isProviderBacked(stableId)) {
+            SwarmProviderCapability(
+                providerKind = stableId,
+                maxConcurrentSessions = PROVIDER_CONCURRENCY,
+                verified = true,
+                note = "independent-http-session",
+            )
+        } else {
+            SwarmProviderCapability.unverified(stableId)
+        }
     }
 
     /**

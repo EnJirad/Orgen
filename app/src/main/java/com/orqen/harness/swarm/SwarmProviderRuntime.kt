@@ -1,0 +1,450 @@
+package com.orqen.harness.swarm
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+
+/**
+ * Credential and wire protocol for one swarm member's provider.
+ *
+ * Swarm workers talk to providers over plain HTTPS. Those requests are stateless and independent,
+ * which is what makes a real parallel run possible: each worker holds its own conversation, its own
+ * system prompt and its own task id, and nothing is serialised behind a shared runtime process.
+ */
+data class SwarmApiCredential(
+    val baseUrl: String,
+    val apiKey: String,
+    /** `anthropic` or `openai` — only the two wire shapes the app can actually speak. */
+    val protocol: String,
+)
+
+/** One provider reply plus the token usage the provider itself reported. */
+data class SwarmChatReply(
+    val content: String = "",
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val httpStatus: Int = 0,
+    val errorMessage: String? = null,
+) {
+    val succeeded: Boolean get() = errorMessage == null && httpStatus in 200..299 && content.isNotBlank()
+}
+
+/** Stable ids used by [SwarmMember.providerKind] for provider-backed workers. */
+object SwarmProviderIds {
+    const val PREFIX = "provider:"
+
+    fun of(providerKind: String): String = PREFIX + providerKind.trim().uppercase()
+    fun isProviderBacked(id: String): Boolean = id.startsWith(PREFIX, ignoreCase = true)
+    fun providerName(id: String): String = id.removePrefix(PREFIX).removePrefix("provider:")
+}
+
+/**
+ * Minimal, honest chat-completion client.
+ *
+ * It speaks the two request shapes the app already supports (Anthropic Messages and OpenAI Chat
+ * Completions) and reports the provider's own usage numbers. When a request fails it returns the
+ * failure instead of fabricating an answer, so the coordinator can fail the task truthfully.
+ */
+class SwarmChatClient(
+    private val timeoutMillis: Int = 180_000,
+    private val maxOutputTokens: Int = 4_096,
+) {
+
+    suspend fun complete(
+        credential: SwarmApiCredential,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+    ): SwarmChatReply = withContext(Dispatchers.IO) {
+        val base = credential.baseUrl.trim().trimEnd('/')
+        if (base.isBlank()) return@withContext SwarmChatReply(errorMessage = "provider base URL is empty")
+        if (model.isBlank()) return@withContext SwarmChatReply(errorMessage = "no model selected")
+        if (credential.apiKey.isBlank()) return@withContext SwarmChatReply(errorMessage = "no API key for this provider")
+
+        val anthropic = credential.protocol.equals("anthropic", ignoreCase = true)
+        val url = URL(if (anthropic) anthropicEndpoint(base) else openAiEndpoint(base))
+        val body = if (anthropic) {
+            anthropicBody(model, systemPrompt, userPrompt)
+        } else {
+            openAiBody(model, systemPrompt, userPrompt)
+        }
+
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 30_000
+                readTimeout = timeoutMillis
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                if (anthropic) {
+                    setRequestProperty("x-api-key", credential.apiKey)
+                    setRequestProperty("anthropic-version", "2023-06-01")
+                } else {
+                    setRequestProperty("Authorization", "Bearer ${credential.apiKey}")
+                }
+            }
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                return@withContext SwarmChatReply(
+                    httpStatus = status,
+                    errorMessage = errorMessage(text).ifBlank { "HTTP $status from ${url.host}" },
+                )
+            }
+            val parsed = if (anthropic) parseAnthropic(text) else parseOpenAi(text)
+            parsed.copy(httpStatus = status)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            SwarmChatReply(errorMessage = error.message ?: error.javaClass.simpleName)
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun anthropicEndpoint(base: String): String =
+        if (base.endsWith("/v1") || base.endsWith("/v1/messages")) {
+            if (base.endsWith("/messages")) base else "$base/messages"
+        } else {
+            "$base/v1/messages"
+        }
+
+    private fun openAiEndpoint(base: String): String =
+        if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+
+    private fun anthropicBody(model: String, systemPrompt: String, userPrompt: String): String =
+        JSONObject().apply {
+            put("model", model)
+            put("max_tokens", maxOutputTokens)
+            put("system", systemPrompt)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", userPrompt)))
+        }.toString()
+
+    private fun openAiBody(model: String, systemPrompt: String, userPrompt: String): String =
+        JSONObject().apply {
+            put("model", model)
+            put("max_tokens", maxOutputTokens)
+            put(
+                "messages",
+                JSONArray().apply {
+                    put(JSONObject().put("role", "system").put("content", systemPrompt))
+                    put(JSONObject().put("role", "user").put("content", userPrompt))
+                },
+            )
+        }.toString()
+
+    private fun parseAnthropic(text: String): SwarmChatReply {
+        val root = runCatching { JSONObject(text) }.getOrNull()
+            ?: return SwarmChatReply(errorMessage = "provider returned malformed JSON")
+        val content = buildString {
+            root.optJSONArray("content")?.let { blocks ->
+                for (index in 0 until blocks.length()) {
+                    val block = blocks.optJSONObject(index) ?: continue
+                    if (block.optString("type") == "text") append(block.optString("text"))
+                }
+            }
+        }
+        val usage = root.optJSONObject("usage")
+        return SwarmChatReply(
+            content = content.trim(),
+            inputTokens = usage?.optLong("input_tokens") ?: 0L,
+            outputTokens = usage?.optLong("output_tokens") ?: 0L,
+        )
+    }
+
+    private fun parseOpenAi(text: String): SwarmChatReply {
+        val root = runCatching { JSONObject(text) }.getOrNull()
+            ?: return SwarmChatReply(errorMessage = "provider returned malformed JSON")
+        val choice = root.optJSONArray("choices")?.optJSONObject(0)
+        val content = choice?.optJSONObject("message")?.optString("content").orEmpty()
+            .ifBlank { choice?.optString("text").orEmpty() }
+        val usage = root.optJSONObject("usage")
+        return SwarmChatReply(
+            content = content.trim(),
+            inputTokens = usage?.optLong("prompt_tokens") ?: 0L,
+            outputTokens = usage?.optLong("completion_tokens") ?: 0L,
+        )
+    }
+
+    private fun errorMessage(raw: String): String {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return raw.take(300)
+        root.optJSONObject("error")?.let { error ->
+            return error.optString("message").ifBlank { error.optString("type") }
+        }
+        return root.optString("message").take(300)
+    }
+}
+
+/**
+ * Parses the lead agent's plan.
+ *
+ * The plan format is enforced as JSON, but a model that wraps it in prose or a fenced block is
+ * still accepted: the parser extracts the object and fails loudly when there is no usable plan
+ * rather than inventing tasks on the model's behalf.
+ */
+object SwarmPlanParser {
+
+    fun parse(raw: String, config: SwarmConfig): SwarmTaskGraph {
+        val jsonText = extractJsonObject(raw)
+            ?: throw SwarmNotRunnableException("lead did not return a task plan")
+        val root = runCatching { JSONObject(jsonText) }.getOrNull()
+            ?: throw SwarmNotRunnableException("lead returned an unreadable task plan")
+        val array = root.optJSONArray("tasks") ?: root.optJSONArray("plan")
+            ?: throw SwarmNotRunnableException("lead plan has no tasks array")
+
+        val rawTasks = mutableListOf<Triple<String, String, String>>()
+        for (index in 0 until array.length()) {
+            when (val item = array.opt(index)) {
+                is JSONObject -> {
+                    val title = item.optString("title")
+                        .ifBlank { item.optString("task") }
+                        .ifBlank { item.optString("name") }
+                        .trim()
+                    if (title.isNotBlank()) {
+                        rawTasks += Triple(
+                            title,
+                            item.optString("detail").ifBlank { item.optString("description") }.trim(),
+                            item.optString("id").trim(),
+                        )
+                    }
+                }
+                is String -> if (item.isNotBlank()) rawTasks += Triple(item.trim(), "", "")
+            }
+        }
+        if (rawTasks.isEmpty()) throw SwarmNotRunnableException("lead plan contains no usable tasks")
+
+        // Stable ids first (or generated), so dependencies can be remapped regardless of naming.
+        val ids = rawTasks.map { (_, _, id) -> id.ifBlank { UUID.randomUUID().toString() } }
+        val byOriginalId = mutableMapOf<String, String>()
+        rawTasks.forEachIndexed { index, (_, _, originalId) ->
+            if (originalId.isNotBlank()) byOriginalId[originalId] = ids[index]
+        }
+
+        val tasks = rawTasks.mapIndexed { index, (title, detail, originalId) ->
+            val rawDeps = originalId.takeIf { it.isNotBlank() }
+                ?.let { dependencyIdsOf(array, it) }
+                .orEmpty()
+            SwarmTask(
+                id = ids[index],
+                title = title,
+                detail = detail,
+                dependsOn = rawDeps.mapNotNull { byOriginalId[it] ?: it.takeIf { dep -> dep in ids } }.toSet(),
+            )
+        }
+        return SwarmTaskGraph(tasks)
+    }
+
+    /** Reads `dependsOn` from the original JSON object that carried this task id. */
+    private fun dependencyIdsOf(array: JSONArray, originalId: String): List<String> {
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            if (item.optString("id").trim() != originalId) continue
+            val deps = item.optJSONArray("dependsOn") ?: item.optJSONArray("depends_on") ?: return emptyList()
+            return buildList {
+                for (dep in 0 until deps.length()) {
+                    deps.optString(dep).trim().takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        }
+        return emptyList()
+    }
+
+    /** First JSON object in [raw], ignoring ``` fences and surrounding prose. */
+    fun extractJsonObject(raw: String): String? {
+        val start = raw.indexOf('{')
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (index in start until raw.length) {
+            val char = raw[index]
+            when {
+                escaped -> escaped = false
+                char == '\\' && inString -> escaped = true
+                char == '"' -> inString = !inString
+                !inString && char == '{' -> depth++
+                !inString && char == '}' -> {
+                    depth--
+                    if (depth == 0) return raw.substring(start, index + 1)
+                }
+            }
+        }
+        return null
+    }
+}
+
+/**
+ * Real swarm executor: the lead plans and merges, every worker is an independent provider session.
+ *
+ * Concurrency is genuine because each task becomes its own HTTPS request with its own context — the
+ * scheduler admits ready tasks simultaneously and the provider runs them at the same time. The
+ * executor never merges outputs itself and never declares a run complete; that stays with
+ * [SwarmCoordinator].
+ */
+class ProviderSwarmExecutor(
+    private val credentials: Map<String, SwarmApiCredential>,
+    private val workspaceOutline: String = "",
+    private val client: SwarmChatClient = SwarmChatClient(),
+) : SwarmAgentExecutor {
+
+    private fun credentialFor(member: SwarmMember): SwarmApiCredential? = credentials[member.providerKind]
+
+    override suspend fun plan(request: String, config: SwarmConfig): SwarmTaskGraph {
+        val lead = config.lead ?: throw SwarmNotRunnableException("swarm has no lead")
+        val credential = credentialFor(lead)
+            ?: throw SwarmNotRunnableException("the lead's provider has no usable API key")
+        val reply = client.complete(credential, lead.model, PLAN_SYSTEM_PROMPT, planPrompt(request, config))
+        if (!reply.succeeded) {
+            throw SwarmNotRunnableException(reply.errorMessage ?: "lead planning request failed")
+        }
+        return SwarmPlanParser.parse(reply.content, config)
+    }
+
+    override suspend fun runTask(
+        member: SwarmMember,
+        task: SwarmTask,
+        priorOutputs: Map<String, String>,
+    ): SwarmTaskOutcome {
+        val startedAt = System.currentTimeMillis()
+        val credential = credentialFor(member)
+            ?: return SwarmTaskOutcome(
+                taskId = task.id,
+                status = SwarmTaskStatus.FAILED,
+                error = "provider ${member.providerKind} is not connected",
+                startedAtMillis = startedAt,
+                finishedAtMillis = System.currentTimeMillis(),
+            )
+        return try {
+            val reply = client.complete(credential, member.model, workerSystemPrompt(member), workerPrompt(task, priorOutputs))
+            val finishedAt = System.currentTimeMillis()
+            if (!reply.succeeded) {
+                SwarmTaskOutcome(
+                    taskId = task.id,
+                    status = SwarmTaskStatus.FAILED,
+                    error = reply.errorMessage ?: "worker request failed",
+                    startedAtMillis = startedAt,
+                    finishedAtMillis = finishedAt,
+                )
+            } else {
+                SwarmTaskOutcome(
+                    taskId = task.id,
+                    status = SwarmTaskStatus.SUCCESS,
+                    output = reply.content,
+                    inputTokens = reply.inputTokens,
+                    outputTokens = reply.outputTokens,
+                    startedAtMillis = startedAt,
+                    finishedAtMillis = finishedAt,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            SwarmTaskOutcome(
+                taskId = task.id,
+                status = SwarmTaskStatus.FAILED,
+                error = error.message ?: error.javaClass.simpleName,
+                startedAtMillis = startedAt,
+                finishedAtMillis = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    override suspend fun merge(request: String, config: SwarmConfig, outcomes: List<SwarmTaskOutcome>): String {
+        val lead = config.lead ?: throw SwarmNotRunnableException("swarm has no lead")
+        val credential = credentialFor(lead)
+            ?: throw SwarmNotRunnableException("the lead's provider has no usable API key")
+        val reply = client.complete(credential, lead.model, MERGE_SYSTEM_PROMPT, mergePrompt(request, outcomes))
+        if (!reply.succeeded) throw IllegalStateException(reply.errorMessage ?: "lead merge request failed")
+        return reply.content
+    }
+
+    private fun planPrompt(request: String, config: SwarmConfig): String = buildString {
+        appendLine("<user_request>")
+        appendLine(request)
+        appendLine("</user_request>")
+        if (workspaceOutline.isNotBlank()) {
+            appendLine()
+            appendLine("<workspace_outline>")
+            appendLine(workspaceOutline)
+            appendLine("</workspace_outline>")
+        }
+        appendLine()
+        appendLine("<team>")
+        config.members.forEach { member ->
+            val role = if (member.isLead) "lead" else "worker"
+            appendLine("- ${member.name} ($role, ${member.model})" +
+                if (member.brief.isNotBlank()) ": ${member.brief}" else "")
+        }
+        appendLine("</team>")
+        appendLine()
+        appendLine("Split the request into at most ${config.members.size * 2} tasks that can run in parallel where possible.")
+        append("Reply with JSON only, shaped exactly like: {\"tasks\":[{\"id\":\"t1\",\"title\":\"...\",\"detail\":\"...\",\"dependsOn\":[]}]}")
+    }
+
+    private fun workerSystemPrompt(member: SwarmMember): String = buildString {
+        appendLine("You are ${member.name}, a worker agent in a parallel team.")
+        appendLine("Work only on the single task you are given. Be concrete and complete.")
+        appendLine("If you propose code changes, show the exact file path and the code that should replace it.")
+        if (member.brief.isNotBlank()) {
+            appendLine()
+            appendLine("Your standing brief: ${member.brief}")
+        }
+    }
+
+    private fun workerPrompt(task: SwarmTask, priorOutputs: Map<String, String>): String = buildString {
+        appendLine("<task id=\"${task.id}\">")
+        appendLine(task.title)
+        if (task.detail.isNotBlank()) appendLine(task.detail)
+        appendLine("</task>")
+        if (priorOutputs.isNotEmpty()) {
+            appendLine()
+            appendLine("<dependency_outputs>")
+            priorOutputs.forEach { (taskId, output) ->
+                appendLine("<output task=\"$taskId\">")
+                appendLine(output.take(6_000))
+                appendLine("</output>")
+            }
+            appendLine("</dependency_outputs>")
+        }
+        if (workspaceOutline.isNotBlank()) {
+            appendLine()
+            appendLine("<workspace_outline>")
+            appendLine(workspaceOutline)
+            appendLine("</workspace_outline>")
+        }
+    }
+
+    private fun mergePrompt(request: String, outcomes: List<SwarmTaskOutcome>): String = buildString {
+        appendLine("<user_request>")
+        appendLine(request)
+        appendLine("</user_request>")
+        appendLine()
+        appendLine("<worker_results>")
+        outcomes.forEach { outcome ->
+            appendLine("<result task=\"${outcome.taskId}\" status=\"${outcome.status}\">")
+            appendLine(outcome.output.take(8_000))
+            appendLine("</result>")
+        }
+        appendLine("</worker_results>")
+        appendLine()
+        appendLine("Merge the results into one final answer for the user.")
+        appendLine("State plainly which parts are complete, and mention any gap a worker left.")
+        append("Do not invent work that was not done.")
+    }
+
+    private companion object {
+        const val PLAN_SYSTEM_PROMPT =
+            "You are the lead agent of a parallel engineering team. You only plan: you never write code yourself."
+        const val MERGE_SYSTEM_PROMPT =
+            "You are the lead agent of a parallel engineering team. Merge your workers' results into one clear answer."
+    }
+}

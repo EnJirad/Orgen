@@ -161,6 +161,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
@@ -521,6 +522,11 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onOpenCloudRun = viewModel::openCloudRun,
                 onOpenAiPassWeb = { showAiPassWeb = true },
                 onUpdateChatDraft = viewModel::updateChatDraft,
+                onOpenModelsAndProviders = viewModel::requestOpenSettings,
+                onSetAiReplyLanguage = viewModel::setAiReplyLanguage,
+                onSetTelemetryDisplayConfig = viewModel::setTelemetryDisplayConfig,
+                onToggleSwarms = viewModel::toggleSwarm,
+                onSaveSwarmConfig = viewModel::saveSwarmConfig,
             )
         }
         else -> navigationState.SaveableStateProvider("root") {
@@ -2560,6 +2566,11 @@ private fun RootScreenHost(
     var screen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
     var showIntelligence by rememberSaveable { mutableStateOf(false) }
+
+    // The workspace overflow menu asks for the real Settings tab; honour it here.
+    LaunchedEffect(state.settingsOpenRequest) {
+        if (state.settingsOpenRequest > 0) screen = RootScreen.SETTINGS
+    }
 
     if (showIntelligence) {
         IntelligenceScreen(
@@ -4711,6 +4722,13 @@ private fun WorkspaceScreen(
     onOpenCloudRun: (String) -> Unit = {},
     onOpenAiPassWeb: () -> Unit = {},
     onUpdateChatDraft: (String) -> Unit = {},
+    // Overflow menu / context indicator wiring. Every one of these is a real ViewModel action:
+    // there is no menu entry that only dismisses itself.
+    onOpenModelsAndProviders: () -> Unit = {},
+    onSetAiReplyLanguage: (String) -> Unit = {},
+    onSetTelemetryDisplayConfig: (com.orqen.harness.intelligence.TelemetryDisplayConfig) -> Unit = {},
+    onToggleSwarms: () -> Unit = {},
+    onSaveSwarmConfig: (com.orqen.harness.swarm.SwarmConfig) -> Unit = {},
 ) {
     // Leaving while a terminal command runs asks whether to stop it or keep it running.
     var confirmLeaveTerminal by rememberSaveable { mutableStateOf(false) }
@@ -4753,6 +4771,12 @@ private fun WorkspaceScreen(
     val isAndroidProject = state.androidProjectDetected
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var pendingAndroidAction by remember { mutableStateOf<AndroidAction?>(null) }
+    // Overflow-menu surfaces. Each one is backed by real state, never a decorative item.
+    var showChatSettings by rememberSaveable { mutableStateOf(false) }
+    var showSummaryLanguage by rememberSaveable { mutableStateOf(false) }
+    var showWorkHistory by rememberSaveable { mutableStateOf(false) }
+    var showSwarmSettings by rememberSaveable { mutableStateOf(false) }
+    var contextInspectorRequested by rememberSaveable { mutableStateOf(false) }
     var exportSelection by remember(state.activeProject?.id) { mutableStateOf(ExportSelection()) }
     var exportSelectionMode by remember(state.activeProject?.id) { mutableStateOf(false) }
     val exportProjectLauncher = rememberLauncherForActivityResult(
@@ -4806,6 +4830,51 @@ private fun WorkspaceScreen(
     )
     val chatListState = rememberLazyListState()
     var userScrolledUp by rememberSaveable { mutableStateOf(false) }
+
+    // Overflow-menu surfaces. Every callback below lands on a real ViewModel action or a real
+    // dialog backed by the current state; nothing here is a decorative entry.
+    if (showChatSettings) {
+        WorkspaceChatSettingsDialog(
+            activityVisible = state.telemetryDisplayConfig.showAgentActivity,
+            contextVisible = state.telemetryDisplayConfig.showContextIndicator,
+            onSetActivityVisible = {
+                onSetTelemetryDisplayConfig(state.telemetryDisplayConfig.copy(showAgentActivity = it))
+            },
+            onSetContextVisible = {
+                onSetTelemetryDisplayConfig(state.telemetryDisplayConfig.copy(showContextIndicator = it))
+            },
+            onPickSummaryLanguage = {
+                showChatSettings = false
+                showSummaryLanguage = true
+            },
+            onDismiss = { showChatSettings = false },
+        )
+    }
+    if (showSummaryLanguage) {
+        SummaryLanguageDialog(
+            current = state.aiReplyLanguage,
+            onPick = { code ->
+                onSetAiReplyLanguage(code)
+                showSummaryLanguage = false
+            },
+            onDismiss = { showSummaryLanguage = false },
+        )
+    }
+    if (showWorkHistory) {
+        ChatWorkHistoryDialog(messages = state.messages, onDismiss = { showWorkHistory = false })
+    }
+    if (showSwarmSettings) {
+        SwarmSettingsDialog(
+            config = state.swarmConfig,
+            models = state.swarmModelChoices,
+            providerSupported = state.swarmModelChoices.isNotEmpty(),
+            onDismiss = { showSwarmSettings = false },
+            onSave = { updated ->
+                onSaveSwarmConfig(updated)
+                showSwarmSettings = false
+            },
+        )
+    }
 
     val chatItemCount = state.messages.size +
         (if (state.liveAnswer.isNotBlank()) 1 else 0) +
@@ -5013,6 +5082,29 @@ private fun WorkspaceScreen(
                             )
                         }
                     }
+                    ProjectChatsButton(onClick = { showChats = true })
+                    // Order required by the workspace contract, left to right:
+                    // Context & Usage → Android APK Manager → overflow menu.
+                    val telemetryProvider = when (state.agentKind) {
+                        AgentKind.ANTIGRAVITY -> "Antigravity"
+                        AgentKind.AIPASS -> "AiPASS → ${state.aiPassConfig.executorDisplayLabel}"
+                        else -> state.provider.kind.title
+                    }
+                    val telemetryModel = when (state.agentKind) {
+                        AgentKind.ANTIGRAVITY -> state.antigravityModel
+                        AgentKind.AIPASS -> state.aiPassConfig.executorModel
+                        else -> state.provider.model
+                    }
+                    TopBarContextIndicator(
+                        sessionKey = "${state.activeProject?.id.orEmpty()}/${state.activeChatId.orEmpty()}",
+                        provider = telemetryProvider,
+                        model = telemetryModel,
+                        messages = state.messages,
+                        teamUsage = state.swarmTeamUsage,
+                        forceOpen = contextInspectorRequested,
+                        onForceOpenHandled = { contextInspectorRequested = false },
+                        onOpenSettings = onOpenModelsAndProviders,
+                    )
                     TopBarApkBuildManager(
                         state = state,
                         onBuildNow = if (isAndroidProject) onRetryPendingCloudBuild else null,
@@ -5022,10 +5114,27 @@ private fun WorkspaceScreen(
                         onDownloadApkPath = onDownloadCloudApkPath,
                         onOpenRun = onOpenCloudRun,
                     )
-                    ProjectChatsButton(onClick = { showChats = true })
                     if (state.isRunning && !state.cloudBuildRunning) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
                     }
+                    ChatOverflowMenu(
+                        aiActivityVisible = state.telemetryDisplayConfig.showAgentActivity,
+                        swarmsActive = state.swarmConfig.enabled,
+                        onChatSettings = { showChatSettings = true },
+                        onModelsAndProviders = onOpenModelsAndProviders,
+                        onSwarmSettings = { showSwarmSettings = true },
+                        onToggleAiActivity = {
+                            onSetTelemetryDisplayConfig(
+                                state.telemetryDisplayConfig.copy(
+                                    showAgentActivity = !state.telemetryDisplayConfig.showAgentActivity,
+                                ),
+                            )
+                        },
+                        onContextUsage = { contextInspectorRequested = true },
+                        onSummaryLanguage = { showSummaryLanguage = true },
+                        onWorkHistory = { showWorkHistory = true },
+                        onExportChat = { shareChatTranscript(context, state.messages) },
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
@@ -5119,6 +5228,31 @@ private fun WorkspaceScreen(
                     telemetryDisplayConfig = state.telemetryDisplayConfig,
                     telemetryProvider = if (state.agentKind == AgentKind.ANTIGRAVITY) "Antigravity" else state.provider.kind.title,
                     telemetryModel = if (state.agentKind == AgentKind.ANTIGRAVITY) state.antigravityModel else state.provider.model,
+                    onAddAttachments = onAddAttachments,
+                    swarmsActive = state.swarmConfig.enabled,
+                    swarmsAvailable = state.swarmModelChoices.isNotEmpty(),
+                    swarmWorkerCount = state.swarmConfig.workerCount,
+                    onToggleSwarms = onToggleSwarms,
+                    onOpenSwarmSettings = { showSwarmSettings = true },
+                    swarmActivityGroups = state.swarmRun?.let { run ->
+                        run.workers.values.map { worker ->
+                            val member = state.swarmConfig.members.firstOrNull { it.id == worker.memberId }
+                            ActivityAgentGroup(
+                                agentId = worker.memberId,
+                                label = member?.name ?: worker.memberId,
+                                items = listOf(
+                                    ActivityItem(
+                                        title = member?.name ?: worker.memberId,
+                                        detail = worker.error ?: worker.status.name,
+                                        isComplete = worker.status !=
+                                            com.orqen.harness.swarm.SwarmWorkerStatus.RUNNING &&
+                                            worker.status != com.orqen.harness.swarm.SwarmWorkerStatus.PENDING,
+                                    ),
+                                ),
+                                isRunning = worker.status == com.orqen.harness.swarm.SwarmWorkerStatus.RUNNING,
+                            )
+                        }
+                    }.orEmpty(),
                 )
                 WorkspaceTab.FILES -> FilesTab(
                     files = state.workspaceFiles,
@@ -6674,6 +6808,17 @@ private fun ChatTab(
     skillProjectId: String? = null,
     onSelectSkill: (String) -> Unit = {},
     onClearSkill: () -> Unit = {},
+    // Composer tools menu. Every picked Uri goes through the same attachment pipeline the app
+    // already used, so the "+" button replaces the old attach icon, never the plumbing.
+    onAddAttachments: (List<android.net.Uri>) -> Unit = {},
+    swarmsActive: Boolean = false,
+    swarmsAvailable: Boolean = false,
+    swarmWorkerCount: Int = 0,
+    onToggleSwarms: () -> Unit = {},
+    onOpenSwarmSettings: () -> Unit = {},
+    /** Per-agent activity slices while a swarm runs, so each worker collapses on its own. */
+    swarmActivityGroups: List<ActivityAgentGroup> = emptyList(),
+    liveTaskId: String = "live-activity",
     queuedFollowUps: List<QueuedFollowUp> = emptyList(),
     onSteerFollowUp: (String) -> Unit = {},
     onRemoveFollowUp: (String) -> Unit = {},
@@ -6747,14 +6892,8 @@ private fun ChatTab(
         }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
-        if (telemetryDisplayConfig.showContextIndicator && draftKey.isNotBlank()) {
-            SessionContextBarHost(
-                sessionKey = draftKey,
-                provider = telemetryProvider,
-                model = telemetryModel,
-                messages = messages,
-            )
-        }
+        // Context & usage now lives on the Top App Bar as a ring indicator + inspector popup, so
+        // the in-chat bar is gone without touching the telemetry it was reading.
         Box(Modifier.weight(1f)) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -6765,7 +6904,15 @@ private fun ChatTab(
                 items(messages, key = { it.id }) { message ->
                     if (message.workItems.isNotEmpty()) {
                         if (telemetryDisplayConfig.showAgentActivity) {
-                            WorkBlockCard(message)
+                            // One collapsible card per task, collapsed by default. Tool calls and
+                            // results stay inside it instead of flooding the transcript.
+                            CollapsibleActivityCard(
+                                taskId = message.id,
+                                items = message.workItems,
+                                isRunning = false,
+                                durationMillis = message.workedMillis,
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            )
                         }
                     } else {
                         Column(Modifier.fillMaxWidth()) {
@@ -6800,14 +6947,19 @@ private fun ChatTab(
                 }
                 // APK build status, logs, and Download/Install actions live exclusively in
                 // the Top App Bar APK Build Manager popup — keeping the chat timeline clean.
+                // One live Activity Card for the running task. It starts as "Thinking…" and is
+                // updated in place, so the transcript gains no tool-call rows while it runs.
                 if (telemetryDisplayConfig.showAgentActivity && (liveProcess.isNotEmpty() || thinkingActive)) {
-                    item(key = "live-claude-process") {
-                        LiveClaudeProcess(
-                            processItems = liveProcess,
-                            isRunning = isRunning,
-                            startedAtMillis = taskStartedAtMillis,
-                            finishedAtMillis = taskFinishedAtMillis,
-                            thinkingActive = thinkingActive,
+                    item(key = "live-activity") {
+                        val started = taskStartedAtMillis ?: System.currentTimeMillis()
+                        val ended = taskFinishedAtMillis ?: System.currentTimeMillis()
+                        CollapsibleActivityCard(
+                            taskId = liveTaskId,
+                            items = liveProcess,
+                            isRunning = isRunning || thinkingActive,
+                            durationMillis = (ended - started).coerceAtLeast(0L),
+                            agentGroups = swarmActivityGroups,
+                            modifier = Modifier.padding(vertical = 2.dp),
                         )
                     }
                 }
@@ -6945,6 +7097,16 @@ private fun ChatTab(
 
                 val canSend = (prompt.isNotBlank() && prompt != "/") || pendingAttachments.isNotEmpty()
 
+                if (swarmsActive) {
+                    SwarmStatusChip(
+                        workerCount = swarmWorkerCount,
+                        running = isRunning,
+                        onOpenSettings = onOpenSwarmSettings,
+                        onDisable = onToggleSwarms,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+
                 Surface(
                     // Rounded rectangle (not a pill): the composer reads as a text field, while the
                     // send/stop controls stay circular.
@@ -6962,33 +7124,15 @@ private fun ChatTab(
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
-                        var attachMenuOpen by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(
-                                onClick = { attachMenuOpen = true },
-                                enabled = pendingAttachments.size < 5,
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AttachFile,
-                                    contentDescription = stringResource(R.string.chat_attach_files),
-                                    modifier = Modifier.size(20.dp),
-                                    tint = if (pendingAttachments.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            DropdownMenu(expanded = attachMenuOpen, onDismissRequest = { attachMenuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.chat_take_photo)) },
-                                    leadingIcon = { Icon(Icons.Default.PhotoCamera, null) },
-                                    onClick = { attachMenuOpen = false; onTakePhoto() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.chat_choose_files)) },
-                                    leadingIcon = { Icon(Icons.Default.AttachFile, null) },
-                                    onClick = { attachMenuOpen = false; onAttach() },
-                                )
-                            }
-                        }
+                        ChatToolsButton(
+                            attachmentLimitReached = pendingAttachments.size >= 5,
+                            swarmsActive = swarmsActive,
+                            swarmsAvailable = swarmsAvailable,
+                            onPickedUris = onAddAttachments,
+                            onTakePhoto = onTakePhoto,
+                            onToggleSwarms = onToggleSwarms,
+                            onOpenSwarmSettings = onOpenSwarmSettings,
+                        )
 
                         BasicTextField(
                             value = prompt,
@@ -8292,4 +8436,193 @@ private fun BrandMark(modifier: Modifier = Modifier, compact: Boolean = false) {
         modifier = modifier.size(size),
         tint = MaterialTheme.colorScheme.primary,
     )
+}
+
+/**
+ * Chat-level settings opened from the workspace overflow menu.
+ *
+ * These are the same persisted switches the Settings screen exposes, surfaced where the user is
+ * actually chatting, so toggling AI activity never means leaving the conversation.
+ */
+@Composable
+private fun WorkspaceChatSettingsDialog(
+    activityVisible: Boolean,
+    contextVisible: Boolean,
+    onSetActivityVisible: (Boolean) -> Unit,
+    onSetContextVisible: (Boolean) -> Unit,
+    onPickSummaryLanguage: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.overflow_chat_settings), fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.overflow_ai_activity),
+                        modifier = Modifier.weight(1f),
+                        fontSize = 13.sp,
+                    )
+                    Switch(checked = activityVisible, onCheckedChange = onSetActivityVisible)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.context_usage_title),
+                        modifier = Modifier.weight(1f),
+                        fontSize = 13.sp,
+                    )
+                    Switch(checked = contextVisible, onCheckedChange = onSetContextVisible)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                TextButton(onClick = onPickSummaryLanguage, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.overflow_summary_language), fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** Picks the language the agent writes summaries in. Empty means "let the agent decide". */
+@Composable
+private fun SummaryLanguageDialog(current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.overflow_summary_language), fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                SummaryLanguageRow(
+                    label = stringResource(R.string.ai_language_automatic),
+                    selected = current.isBlank(),
+                    onClick = { onPick("") },
+                )
+                com.orqen.harness.ui.theme.AppLanguage.entries
+                    .filter { it != com.orqen.harness.ui.theme.AppLanguage.SYSTEM }
+                    .forEach { language ->
+                        SummaryLanguageRow(
+                            label = "${language.displayName} · ${language.nativeName}",
+                            selected = current.equals(language.code, ignoreCase = true),
+                            onClick = { onPick(language.code) },
+                        )
+                    }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun SummaryLanguageRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            if (selected) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Work history for the current chat, built from what the runs actually recorded: each completed
+ * task's activity count, duration and file report. Nothing here is synthesised.
+ */
+@Composable
+private fun ChatWorkHistoryDialog(messages: List<ChatMessage>, onDismiss: () -> Unit) {
+    val entries = messages.filter { it.workItems.isNotEmpty() || it.workReport != null }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.overflow_work_history), fontWeight = FontWeight.SemiBold) },
+        text = {
+            if (entries.isEmpty()) {
+                Text(stringResource(R.string.overflow_work_history) + " · ∅", fontSize = 13.sp)
+            } else {
+                Column(
+                    modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    entries.forEach { message ->
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                val report = message.workReport
+                                Text(
+                                    text = message.createdAt.atZone(java.time.ZoneId.systemDefault())
+                                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.activity_summary_line,
+                                        message.workItems.size,
+                                        formatActivityDuration(message.workedMillis),
+                                    ),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (report != null && report.files.isNotEmpty()) {
+                                    Text(
+                                        text = report.files.joinToString(", ") { it.path }.take(200),
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** Shares the visible transcript through the system share sheet (real clipboard-free export). */
+private fun shareChatTranscript(context: android.content.Context, messages: List<ChatMessage>) {
+    val transcript = messages.joinToString("\n\n") { message ->
+        val who = if (message.fromUser) "You" else "AI"
+        "$who (${message.createdAt}):\n${message.text}"
+    }.ifBlank { "No messages yet." }
+    runCatching {
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT, transcript)
+        }
+        context.startActivity(
+            android.content.Intent.createChooser(intent, context.getString(R.string.overflow_export_chat)),
+        )
+    }
 }

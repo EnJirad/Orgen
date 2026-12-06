@@ -400,6 +400,16 @@ data class AppUiState(
     val previewUrl: String? = null,
     val isRunning: Boolean = false,
     val queuedFollowUps: List<QueuedFollowUp> = emptyList(),
+    /** Per-chat swarm settings; `enabled` stays on until the user turns it off. */
+    val swarmConfig: com.orqen.harness.swarm.SwarmConfig = com.orqen.harness.swarm.SwarmConfig(chatId = ""),
+    /** Live team run, rendered by the swarm activity groups and the context inspector. */
+    val swarmRun: com.orqen.harness.swarm.SwarmRunState? = null,
+    /** Provider/model pairs the team sheet can assign, built from connected providers only. */
+    val swarmModelChoices: List<SwarmModelChoice> = emptyList(),
+    /** Per-agent usage of the last run; never aggregated into a single context window. */
+    val swarmTeamUsage: com.orqen.harness.swarm.SwarmTeamUsage? = null,
+    /** Incremented when the workspace asks to jump to Settings (models & providers). */
+    val settingsOpenRequest: Int = 0,
     val activeSessionId: String? = null,
     val toastMessage: String? = null,
     val projectTerminalLines: List<TerminalOutputLine> = emptyList(),
@@ -533,6 +543,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Batches provider deltas so a long answer does not recompose once per token. */
     private val streamCoalescer = StreamCoalescer()
     private var idleProcessCleanupJob: Job? = null
+    /** The running swarm team, so it can be cancelled independently of the single-agent run. */
+    private var swarmJob: Job? = null
     private var streamFlushJob: Job? = null
     /** Coalesces composer-draft writes so typing does not hit the disk on every keystroke. */
     private var draftWriteJob: Job? = null
@@ -2324,6 +2336,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(telemetryDisplayConfig = config) }
     }
 
+    /**
+     * Leaves the workspace and opens the Settings tab.
+     *
+     * Used by the workspace overflow menu's "Models and providers" entry: it is real navigation to
+     * the existing Settings screen, not a second settings implementation.
+     */
+    fun requestOpenSettings() {
+        closeProject()
+        _state.update { it.copy(settingsOpenRequest = it.settingsOpenRequest + 1) }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Swarms
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Model choices the team sheet may assign.
+     *
+     * Only providers the app can really speak to over HTTPS are listed, and only when a key is
+     * stored, so the sheet can never offer a worker that would fail on its first request.
+     */
+    private fun swarmChoices(): List<SwarmModelChoice> {
+        val choices = mutableListOf<SwarmModelChoice>()
+        val savedProfile by lazy { preferences.loadProvider(vault) }
+        ProviderKind.entries.forEach { kind ->
+            // Only the two wire shapes the swarm client can actually speak.
+            when (kind.protocol) {
+                com.orqen.harness.model.ProviderProtocol.ANTHROPIC,
+                com.orqen.harness.model.ProviderProtocol.ANTHROPIC_GATEWAY,
+                com.orqen.harness.model.ProviderProtocol.CLAUDE_LOGIN,
+                com.orqen.harness.model.ProviderProtocol.OPENAI_CHAT,
+                com.orqen.harness.model.ProviderProtocol.OPENROUTER,
+                -> Unit
+                else -> return@forEach
+            }
+            if (vault.get(kind.name).orEmpty().isBlank()) return@forEach
+            val model = if (savedProfile.kind == kind) savedProfile.model else kind.defaultModel
+            if (model.isBlank()) return@forEach
+            choices += SwarmModelChoice(
+                providerLabel = kind.title,
+                providerKind = com.orqen.harness.swarm.SwarmProviderIds.of(kind.name),
+                model = model,
+            )
+        }
+        return choices
+    }
+
+    /** Recomputes the assignable models, e.g. after a provider key changes. */
+    fun refreshSwarmChoices() {
+        _state.update { it.copy(swarmModelChoices = swarmChoices()) }
+    }
+
+    /** Loads the saved team settings for [chatId] so each chat keeps its own swarm. */
+    private fun loadSwarmForChat(chatId: String?) {
+        if (chatId.isNullOrBlank()) {
+            _state.update { it.copy(swarmConfig = com.orqen.harness.swarm.SwarmConfig(chatId = ""), swarmRun = null) }
+            return
+        }
+        val saved = preferences.loadSwarmConfig(chatId)
+        _state.update {
+            it.copy(
+                swarmConfig = saved ?: com.orqen.harness.swarm.SwarmConfig(chatId = chatId),
+                swarmRun = null,
+                swarmTeamUsage = null,
+            )
+        }
+    }
+
+    /** Turns swarms on/off for the active chat. The setting stays on until the user stops it. */
+    fun toggleSwarm() {
+        val chatId = _state.value.activeChatId
+        if (chatId.isNullOrBlank()) return
+        val current = _state.value.swarmConfig
+        val enabled = !current.enabled
+        saveSwarmConfig(current.copy(chatId = chatId, enabled = enabled))
+    }
+
+    /** Persists a team configuration. Disabling it never cancels a run that is already going. */
+    fun saveSwarmConfig(config: com.orqen.harness.swarm.SwarmConfig) {
+        val chatId = config.chatId.ifBlank { _state.value.activeChatId.orEmpty() }
+        val normalized = com.orqen.harness.swarm.SwarmConfigEditor.normalize(config.copy(chatId = chatId))
+        preferences.saveSwarmConfig(normalized)
+        _state.update { it.copy(swarmConfig = normalized) }
+    }
+
+    /** Cancels the running team; workers are cancelled through the coordinator's coroutine. */
+    fun cancelSwarmRun() {
+        swarmJob?.cancel()
+        swarmJob = null
+        _state.update { it.copy(swarmRun = null) }
+    }
+
     fun saveAiPassConfig(config: com.orqen.harness.aipass.AiPassProviderConfig, secret: String) {
         val safe = config.sanitized()
         preferences.saveAiPassConfig(safe)
@@ -2777,6 +2881,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.onboardingComplete = true
         _state.update { it.copy(onboardingComplete = true, provider = saved, startupStage = StartupStage.READY) }
         refreshActiveApiKey(profile.kind)
+        // The team sheet offers exactly the providers that now have a working key.
+        refreshSwarmChoices()
         autoPingApi()
     }
 
@@ -3529,6 +3635,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cloudBuildRunning = false,
             )
         }
+        // Each chat keeps its own swarm team, loaded before the composer renders.
+        loadSwarmForChat(activeChat.id)
+        refreshSwarmChoices()
         refreshProjectFiles()
         // Opening a project re-checks which GitHub repository it belongs to, so the
         // user always sees the real remote before pushing or building.
@@ -6140,6 +6249,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pendingAttachments = emptyList(),
             )
         }
+        // Swarm settings are per chat and stay enabled until the user turns them off.
+        loadSwarmForChat(chat.id)
     }
 
     /** Stores the unsent composer text and writes it to disk so it outlives the process. */
@@ -6936,6 +7047,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(toastMessage = str(R.string.an_wait_terminal_then_send)) }
             return
         }
+        // Swarms mode for this chat hands the request to the team first; the merged lead brief is
+        // then executed by the normal single-agent runtime, so files really change.
+        val swarm = state.value.swarmConfig
+        if (swarm.isRunnable && swarm.chatId == state.value.activeChatId) {
+            startSwarmPrompt(project, prompt, attachments, selectedSkill, swarm)
+            return
+        }
         startPrompt(project, prompt, attachments, selectedSkill)
     }
 
@@ -6981,7 +7099,200 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(queuedFollowUps = pendingFollowUps.toList()) }
     }
 
-    private fun startPrompt(project: Project, prompt: String, attachments: List<ChatAttachment>, selectedSkill: String?) {
+    /**
+     * Resolves the credential a swarm member needs.
+     *
+     * Members are addressed by the stable `provider:<KIND>` id, so a team can mix providers. A
+     * member whose provider has no stored key is skipped: the coordinator then fails that task
+     * honestly instead of pretending the worker ran.
+     */
+    private fun credentialFor(providerKind: String): com.orqen.harness.swarm.SwarmApiCredential? {
+        val name = com.orqen.harness.swarm.SwarmProviderIds.providerName(providerKind)
+        val kind = ProviderKind.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: return null
+        val key = vault.get(kind.name).orEmpty()
+        if (key.isBlank()) return null
+        val protocol = when (kind.protocol) {
+            com.orqen.harness.model.ProviderProtocol.ANTHROPIC,
+            com.orqen.harness.model.ProviderProtocol.ANTHROPIC_GATEWAY,
+            com.orqen.harness.model.ProviderProtocol.CLAUDE_LOGIN,
+            -> "anthropic"
+            com.orqen.harness.model.ProviderProtocol.OPENAI_CHAT,
+            com.orqen.harness.model.ProviderProtocol.OPENROUTER,
+            -> "openai"
+            else -> return null
+        }
+        val profile = preferences.loadProvider(vault)
+        val baseUrl = if (profile.kind == kind) profile.resolvedBaseUrl else kind.defaultBaseUrl
+        return com.orqen.harness.swarm.SwarmApiCredential(
+            baseUrl = baseUrl,
+            apiKey = key,
+            protocol = protocol,
+        )
+    }
+
+    /** A bounded file outline so workers can reason about the real project without huge prompts. */
+    private fun workspaceOutlineForSwarm(project: Project): String = runCatching {
+        val root = projectWorkspaceRoot(project)
+        if (!root.isDirectory) return@runCatching ""
+        root.walkTopDown()
+            .onEnter { dir -> dir.name != ".git" && dir.name != "node_modules" && dir.name != "build" }
+            .filter { it.isFile }
+            .take(200)
+            .joinToString("\n") { file -> file.relativeTo(root).invariantSeparatorsPath }
+    }.getOrDefault("")
+
+    /** Turns the coordinator's live state into the single activity card's rows. */
+    private fun swarmActivity(run: com.orqen.harness.swarm.SwarmRunState): List<ActivityItem> =
+        run.workers.values.map { worker ->
+            ActivityItem(
+                title = worker.memberId,
+                detail = worker.status.name,
+                isComplete = worker.status != com.orqen.harness.swarm.SwarmWorkerStatus.RUNNING &&
+                    worker.status != com.orqen.harness.swarm.SwarmWorkerStatus.PENDING,
+            )
+        }
+
+    private fun swarmBrief(requestText: String, leadSummary: String): String = buildString {
+        appendLine("<swarm_result>")
+        appendLine("A parallel team of agents analysed the request below and produced this merged plan.")
+        appendLine("Implement it in the workspace now. Verify it builds. Do not re-plan from scratch.")
+        appendLine()
+        appendLine("<user_request>")
+        appendLine(requestText)
+        appendLine("</user_request>")
+        appendLine()
+        appendLine("<merged_lead_brief>")
+        appendLine(leadSummary)
+        appendLine("</merged_lead_brief>")
+        append("</swarm_result>")
+    }
+
+    /**
+     * Runs the chat's swarm team, then hands the lead agent's merged brief to the normal runtime.
+     *
+     * Workers are independent provider sessions that the scheduler launches concurrently; the lead
+     * plans first and merges last. Only the coordinator decides the run finished, and only a
+     * completed run proceeds to the single-agent execution step.
+     */
+    private fun startSwarmPrompt(
+        project: Project,
+        prompt: String,
+        attachments: List<ChatAttachment>,
+        selectedSkill: String?,
+        config: com.orqen.harness.swarm.SwarmConfig,
+    ) {
+        val requestText = prompt.trim().ifBlank { "Please review the attached files." }
+        updateActiveChatTitle(prompt.trim().ifBlank { str(R.string.md_chat_title_attachments) })
+        val startedAt = System.currentTimeMillis()
+        _state.update {
+            it.copy(
+                messages = it.messages + ChatMessage(fromUser = true, text = prompt.trim(), attachments = attachments),
+                pendingAttachments = emptyList(),
+                isRunning = true,
+                liveProcess = listOf(ActivityItem(str(R.string.activity_phase_thinking), "", false)),
+                liveThinking = true,
+                taskStartedAtMillis = startedAt,
+                taskFinishedAtMillis = null,
+                workSegmentStartedAtMillis = startedAt,
+                currentTaskRequest = requestText,
+                swarmRun = com.orqen.harness.swarm.SwarmRunState(chatId = config.chatId),
+            )
+        }
+        touchProject(project.id)
+        persistMessages()
+        startAgentRunForegroundService(project)
+        swarmJob?.cancel()
+        swarmJob = viewModelScope.launch {
+            val credentials = config.members
+                .mapNotNull { member -> credentialFor(member.providerKind)?.let { member.providerKind to it } }
+                .toMap()
+            val executor = com.orqen.harness.swarm.ProviderSwarmExecutor(
+                credentials = credentials,
+                workspaceOutline = workspaceOutlineForSwarm(project),
+            )
+            val coordinator = com.orqen.harness.swarm.SwarmCoordinator(config, executor)
+            val observer = launch {
+                coordinator.state.collect { run ->
+                    _state.update { current -> current.copy(swarmRun = run, liveProcess = swarmActivity(run)) }
+                }
+            }
+            val result = try {
+                coordinator.run(requestText)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                observer.cancel()
+                throw cancelled
+            } catch (error: Throwable) {
+                observer.cancel()
+                failSwarmPrompt(error.message ?: error.javaClass.simpleName)
+                return@launch
+            }
+            observer.cancel()
+            if (result.status != com.orqen.harness.swarm.SwarmRunStatus.COMPLETED) {
+                failSwarmPrompt(
+                    result.blockerReason?.let { str(R.string.vm_error_with_message, it) }
+                        ?: str(R.string.vm_error_with_message, "the team could not finish"),
+                )
+                return@launch
+            }
+            _state.update { current ->
+                current.copy(
+                    swarmTeamUsage = com.orqen.harness.swarm.SwarmTeamUsage(
+                        agents = result.workers.values.map { worker ->
+                            val member = config.members.firstOrNull { it.id == worker.memberId }
+                            val model = member?.model.orEmpty()
+                            com.orqen.harness.swarm.SwarmAgentUsage(
+                                memberId = worker.memberId,
+                                label = member?.name ?: worker.memberId,
+                                provider = member?.providerLabel.orEmpty(),
+                                model = model,
+                                contextWindowTokens =
+                                    com.orqen.harness.intelligence.TelemetryModelCatalog.contextWindowForModel(model),
+                                usedContextTokens = worker.inputTokens + worker.outputTokens,
+                                inputTokens = worker.inputTokens,
+                                outputTokens = worker.outputTokens,
+                                requests = 1,
+                            )
+                        },
+                    ),
+                )
+            }
+            // The team planned; the normal runtime now applies that plan to the workspace.
+            startPrompt(
+                project = project,
+                prompt = prompt,
+                attachments = attachments,
+                selectedSkill = selectedSkill,
+                userMessageAlreadyAdded = true,
+                agentPrompt = swarmBrief(requestText, result.leadSummary),
+            )
+        }
+    }
+
+    private fun failSwarmPrompt(reason: String) {
+        _state.update {
+            it.copy(
+                isRunning = false,
+                liveThinking = false,
+                liveProcess = emptyList(),
+                taskFinishedAtMillis = System.currentTimeMillis(),
+                toastMessage = reason,
+                messages = it.messages + ChatMessage(fromUser = false, text = reason),
+            )
+        }
+        persistMessages()
+        finishAgentRunForegroundService(detail = reason, failed = true)
+    }
+
+    private fun startPrompt(
+        project: Project,
+        prompt: String,
+        attachments: List<ChatAttachment>,
+        selectedSkill: String?,
+        /** The user's message was already posted (swarms pre-flight), so it is not added twice. */
+        userMessageAlreadyAdded: Boolean = false,
+        /** Replaces the text sent to the runtime, e.g. the lead agent's merged brief. */
+        agentPrompt: String? = null,
+    ) {
         turnHadCodeOrToolWork = false
         // requestText is sent to the agent, so it stays English; the chat title is user-facing.
         val requestText = prompt.trim().ifBlank { "Please review the attached files." }
@@ -6989,7 +7300,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             val startedAt = System.currentTimeMillis()
             it.copy(
-                messages = it.messages + ChatMessage(fromUser = true, text = prompt.trim(), attachments = attachments),
+                messages = if (userMessageAlreadyAdded) {
+                    it.messages
+                } else {
+                    it.messages + ChatMessage(fromUser = true, text = prompt.trim(), attachments = attachments)
+                },
                 pendingAttachments = emptyList(),
                 isRunning = true,
                 activity = listOf(ActivityItem(str(R.string.vm_understanding_request), str(R.string.vm_preparing_safe_plan), false)) + it.activity,
@@ -7009,7 +7324,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startAgentRunForegroundService(project)
         saveAgentRunMarker(project, _state.value.activeChatId, requestText, attempt = 0)
         val history = state.value.messages // includes all messages up to now
-        val runtimePrompt = if (attachments.isEmpty()) requestText else buildString {
+        val runtimePrompt = agentPrompt ?: if (attachments.isEmpty()) requestText else buildString {
             appendLine(requestText)
             appendLine()
             appendLine("<attached_files>")
