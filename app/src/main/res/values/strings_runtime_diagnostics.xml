@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Runtime Diagnostics: proves a run really started and a response really arrived. -->
+    <string name="rtdiag_title">Runtime diagnostics</string>
+    <string name="rtdiag_subtitle">What the last run really did, step by step</string>
+    <string name="rtdiag_open">Open runtime diagnostics</string>
+    <string name="rtdiag_test_runtime">Test runtime</string>
+    <string name="rtdiag_testing">Sending a real prompt through the runtime…</string>
+    <string name="rtdiag_test_ok">Runtime answered in %1$s ms</string>
+    <string name="rtdiag_test_failed">Runtime did not answer: %1$s</string>
+    <string name="rtdiag_test_reply">Reply: %1$s</string>
+    <string name="rtdiag_run">Last run</string>
+    <string name="rtdiag_phase">Phase</string>
+    <string name="rtdiag_agent">Agent</string>
+    <string name="rtdiag_provider">Provider</string>
+    <string name="rtdiag_model">Model</string>
+    <string name="rtdiag_session">Session</string>
+    <string name="rtdiag_installed">Runtime installed</string>
+    <string name="rtdiag_recovery">Recovery stage</string>
+    <string name="rtdiag_attempt">Attempt</string>
+    <string name="rtdiag_stages">Startup stages</string>
+    <string name="rtdiag_no_stages">No run recorded yet. Send a prompt to collect timings.</string>
+    <string name="rtdiag_in_flight">In flight: %1$s (%2$s ms)</string>
+    <string name="rtdiag_first_response">First response latency</string>
+    <string name="rtdiag_first_response_none">not received</string>
+    <string name="rtdiag_workspace">Workspace</string>
+    <string name="rtdiag_workspace_files">Tracked files</string>
+    <string name="rtdiag_snapshot">Snapshot duration</string>
+    <string name="rtdiag_checkpoint">Checkpoint duration</string>
+    <string name="rtdiag_context">AI context</string>
+    <string name="rtdiag_context_size">Context size</string>
+    <string name="rtdiag_context_tokens">estimated tokens</string>
+    <string name="rtdiag_prompt_size">Prompt size</string>
+    <string name="rtdiag_prompt_trimmed">Prompt was trimmed to fit the budget</string>
+    <string name="rtdiag_prompt_fits">Prompt fits the budget</string>
+    <string name="rtdiag_mcp">MCP</string>
+    <string name="rtdiag_mcp_init">Initialization duration</string>
+    <string name="rtdiag_mcp_warnings">Skipped optional MCP servers</string>
+    <string name="rtdiag_mcp_no_warnings">All configured servers started</string>
+    <string name="rtdiag_last_error">Last runtime error</string>
+    <string name="rtdiag_no_error">No failure recorded</string>
+    <string name="rtdiag_error_class">Class</string>
+    <string name="rtdiag_error_root">Root cause</string>
+    <string name="rtdiag_error_http">HTTP status</string>
+    <string name="rtdiag_error_exit">Runtime exit code</string>
+    <string name="rtdiag_error_network">Network online</string>
+    <string name="rtdiag_logs">Runtime log</string>
+    <string name="rtdiag_no_logs">No log lines yet</string>
+    <string name="rtdiag_slowest">Slowest stage</string>
+    <string name="rtdiag_refresh">Refresh</string>
+    <string name="rtdiag_yes">yes</string>
+    <string name="rtdiag_no">no</string>
+    <string name="rtdiag_not_installed">not installed</string>
+    <string name="rtdiag_installed_ok">installed</string>
+</resources>

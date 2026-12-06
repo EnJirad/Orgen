@@ -11,18 +11,21 @@ import com.orqen.harness.model.DevStack
 import com.orqen.harness.model.ProjectKind
 import com.orqen.harness.model.ProviderKind
 import com.orqen.harness.model.ProviderProfile
+import com.orqen.harness.model.RunPhase
 import com.orqen.harness.model.RuntimeEvent
 import com.orqen.harness.model.ToolRequest
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -55,10 +58,11 @@ class DshRuntimeBridge(
     /**
      * Bumped by every stop request.
      *
-     * `startSession` runs under `NonCancellable`, so a stop cannot interrupt it; and it used to
-     * reset `userStopRequested = false`, wiping a stop that arrived while the session was still
-     * being prepared. A session remembers the epoch it started in and aborts when it changed,
-     * which is what makes the stop button work during a reconnect.
+     * `startSession` now runs cancellably, but preparation still includes steps that must finish
+     * or be abandoned in a controlled way, and it used to reset `userStopRequested = false`,
+     * wiping a stop that arrived while the session was still being prepared. A session remembers
+     * the epoch it started in and aborts when it changed, which is what makes the stop button
+     * work during a reconnect.
      */
     @Volatile private var stopEpoch: Int = 0
     @Volatile private var userStopRequested: Boolean = false
@@ -68,7 +72,10 @@ class DshRuntimeBridge(
     @Volatile private var foregroundResultPosted: Boolean = false
     @Volatile private var lastThinkingUpdateAt: Long = 0L
 
-    override suspend fun startSession(projectId: String, projectSlug: String, projectKind: ProjectKind, prompt: String, conversationHistory: List<ChatMessage>, provider: ProviderProfile, selectedSkill: String?): String = withContext(Dispatchers.IO + NonCancellable) {
+    /** True once real provider output arrived for the current session. */
+    @Volatile private var providerAnswered: Boolean = false
+
+    override suspend fun startSession(projectId: String, projectSlug: String, projectKind: ProjectKind, prompt: String, conversationHistory: List<ChatMessage>, provider: ProviderProfile, selectedSkill: String?): String = withContext(Dispatchers.IO) {
         val sessionId = UUID.randomUUID().toString()
         finishedSessions.remove(sessionId)
         // A stop that arrived while this session was being prepared must survive the reset
@@ -81,7 +88,10 @@ class DshRuntimeBridge(
         lastForegroundProgressAt = 0L
         foregroundResultPosted = false
         lastThinkingUpdateAt = 0L
+        // A previous session's answer must never make this one look connected.
+        providerAnswered = false
         eventBus.emit(RuntimeEvent.SessionStarted(sessionId))
+        emitPhase(sessionId, RunPhase.PREPARING_RUNTIME, R.string.rt_bridge_starting)
         pushForegroundProgress(R.string.rt_bridge_starting, "DeepSeek Harness")
         val secret = secretFor(provider).orEmpty().ifBlank { localServerPlaceholderKey(provider) }
         if (secret.isBlank()) {
@@ -105,7 +115,7 @@ class DshRuntimeBridge(
 
         var skillSession: AgentSkillSession? = null
         var openRouterGateway: OpenRouterRoutingGateway? = null
-        runCatching {
+        try {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
                 val running = activeProcess
@@ -123,9 +133,13 @@ class DshRuntimeBridge(
                 "DeepSeek Harness is not installed. Open Settings → Coding agent to install it."
             }
             installer.ensureDshAndroidCompatibility()
+            RunDiagnostics.stageStarted(RunStage.PREPARING_WORKSPACE)
             val workspace = checkpoints.ensureWorkspace(projectId)
-            checkpoints.createCheckpoint(projectId, workspace)
-            val before = checkpoints.snapshot(workspace)
+            RunDiagnostics.stageFinished(RunStage.PREPARING_WORKSPACE)
+            // Checkpoint + baseline scan in one cancellable step. Generated artifacts (APKs,
+            // `.orqen`, build caches, logs) are excluded; nothing is deleted.
+            val baseline = checkpoints.prepareForRun(projectId, workspace)
+            val before = baseline.digests
             val baseRoute = DshRouteMapper.forProfile(provider)
             openRouterGateway = if (
                 provider.kind == ProviderKind.LLM_ROUTER && provider.openRouterProviders.isNotEmpty()
@@ -151,10 +165,21 @@ class DshRuntimeBridge(
             if (route.keyEnv != FALLBACK_KEY_ENV) environment.remove(FALLBACK_KEY_ENV)
 
             val guestWorkspacePath = "/workspace/$projectSlug"
+            RunDiagnostics.stageStarted(RunStage.PREPARING_SKILLS)
             skillSession = AgentSkillSession.prepare(context, installed, com.orqen.harness.model.AgentKind.DEEPSEEK_HARNESS,
                 projectId, workspace, guestWorkspacePath, selectedSkill)
+            RunDiagnostics.stageFinished(RunStage.PREPARING_SKILLS)
             val request = skillSession?.prompt(prompt, selectedSkill) ?: prompt
-            val contextPrompt = buildContextPrompt(request, conversationHistory, guestWorkspacePath, projectKind)
+            RunDiagnostics.stageStarted(RunStage.BUILDING_CONTEXT)
+            val rawContextPrompt = buildContextPrompt(request, conversationHistory, guestWorkspacePath, projectKind)
+            val boundedPrompt = PromptBudget.bound(rawContextPrompt)
+            val contextPrompt = boundedPrompt.text
+            RunDiagnostics.noteContext(rawContextPrompt.length, PromptBudget.estimateTokens(rawContextPrompt.length))
+            RunDiagnostics.notePrompt(boundedPrompt.chars, boundedPrompt.estimatedTokens, boundedPrompt.trimmed)
+            RunDiagnostics.stageFinished(
+                RunStage.BUILDING_CONTEXT,
+                detail = "${boundedPrompt.chars} chars" + if (boundedPrompt.trimmed) " (trimmed)" else "",
+            )
             val command = listOf("/usr/local/bin/dsh", "--profile", "sdk") + skillSession?.arguments.orEmpty()
             Log.d("DshBridge", "Route: ${route.name}, Model: ${provider.model}")
             val taskStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -163,6 +188,8 @@ class DshRuntimeBridge(
             var sdkResult: DshSdkRunResult
             var exit: Int
             while (true) {
+                RunDiagnostics.stageStarted(RunStage.STARTING_RUNTIME)
+                emitPhase(sessionId, RunPhase.STARTING_PROCESS, R.string.rt_bridge_starting)
                 val process = installer.process(
                     installed.proot,
                     installed.rootfs,
@@ -177,7 +204,10 @@ class DshRuntimeBridge(
                     emulateHardLinks = false,
                 )
                 activeProcess = process
+                RunDiagnostics.stageFinished(RunStage.STARTING_RUNTIME)
                 if (userStopRequested) process.destroy()
+                RunDiagnostics.stageStarted(RunStage.CONNECTING_PROVIDER)
+                emitPhase(sessionId, RunPhase.CONNECTING_PROVIDER, R.string.rt_bridge_connecting)
                 sdkResult = runSdkSession(
                     process = process,
                     sessionId = sessionId,
@@ -186,7 +216,14 @@ class DshRuntimeBridge(
                     guestWorkspacePath = guestWorkspacePath,
                     prompt = attemptPrompt,
                 )
-                exit = process.waitFor()
+                // Bounded: a wedge that stops writing without exiting must not block for ever.
+                val awaited = awaitExitBounded(process, EXIT_GRACE_MILLIS)
+                if (awaited == null) {
+                    Log.w("DshBridge", "SDK process did not exit within its bound; killing it")
+                    runCatching { process.destroyForcibly() }
+                }
+                exit = awaited ?: -1
+                RunDiagnostics.stageFinished(RunStage.WAITING_FIRST_RESPONSE, ok = awaited != null)
                 Log.d("DshBridge", "SDK process exited with code $exit")
                 // dsh sometimes exits in the middle of a long task without a turn end or an
                 // error (#89). Instead of making the user type "continue", resume the same
@@ -201,12 +238,14 @@ class DshRuntimeBridge(
                         AppStrings.get(context, R.string.rt_dsh_auto_continue, autoContinues, MAX_DSH_AUTO_CONTINUES),
                     ),
                 )
-                attemptPrompt = buildContextPrompt(
-                    skillSession?.prompt(dshContinuationPrompt(prompt), selectedSkill) ?: dshContinuationPrompt(prompt),
-                    conversationHistory,
-                    guestWorkspacePath,
-                    projectKind,
-                )
+                attemptPrompt = PromptBudget.bound(
+                    buildContextPrompt(
+                        skillSession?.prompt(dshContinuationPrompt(prompt), selectedSkill) ?: dshContinuationPrompt(prompt),
+                        conversationHistory,
+                        guestWorkspacePath,
+                        projectKind,
+                    ),
+                ).text
                 delay(DSH_AUTO_CONTINUE_DELAY_MS)
                 if (userStopRequested) break
             }
@@ -247,9 +286,15 @@ class DshRuntimeBridge(
                     },
                 )
             }
-        }.onFailure { error ->
-            Log.e("DshBridge", "Session failed", error)
-            val message = friendlyError(error)
+        } catch (cancelled: CancellationException) {
+            // Cancelled by a user stop or by a newer recovery attempt: no failure is reported,
+            // the supervisor owns that decision, but the runtime must not be left running.
+            userStopRequested = true
+            Log.d("DshBridge", "Session $sessionId cancelled")
+            throw cancelled
+        } catch (thrown: Throwable) {
+            Log.e("DshBridge", "Session failed", thrown)
+            val message = friendlyError(thrown)
             emitFailureOnce(sessionId, message)
             if (userStopRequested) {
                 cancelForegroundRuntime()
@@ -260,12 +305,27 @@ class DshRuntimeBridge(
                     detail = message,
                 )
             }
+        } finally {
+            // The only cancellation-immune part, and it is bounded: a teardown that hangs must
+            // never keep the run alive.
+            withContext(NonCancellable) {
+                withTimeoutOrNull(TEARDOWN_TIMEOUT_MILLIS) {
+                    runCatching { skillSession?.close() }
+                    runCatching { openRouterGateway?.close() }
+                }
+                val running = activeProcess
+                if (running != null && running.isAlive) {
+                    val gone = terminateBounded(running, TEARDOWN_TIMEOUT_MILLIS)
+                    if (!gone) {
+                        Log.w("DshBridge", "Runtime process did not stop within its bound")
+                        RunDiagnostics.log("dsh runtime process did not stop within its bound")
+                    }
+                }
+                activeProcess = null
+                activeSessionId = null
+                RuntimeTaskController.stopAction = null
+            }
         }
-        skillSession?.close()
-        openRouterGateway?.close()
-        activeProcess = null
-        activeSessionId = null
-        RuntimeTaskController.stopAction = null
         sessionId
     }
 
@@ -384,6 +444,7 @@ class DshRuntimeBridge(
                 }
                 is DshSdkProtocolEvent.AssistantText -> if (protocolEvent.text.isNotEmpty()) {
                     sawActivity = true
+                    markProviderAnswered(sessionId)
                     eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, protocolEvent.text))
                 }
                 is DshSdkProtocolEvent.Failed -> failure = protocolEvent.message
@@ -616,6 +677,38 @@ class DshRuntimeBridge(
                 detail = AppStrings.get(context, R.string.rt_bridge_finished, "DeepSeek Harness"),
             )
         }
+    }
+
+    /**
+     * Reports a precise run phase.
+     *
+     * `SessionStarted` is emitted before the process exists and therefore cannot mean
+     * "connected"; this event carries what is really happening.
+     */
+    private suspend fun emitPhase(
+        sessionId: String,
+        phase: RunPhase,
+        @androidx.annotation.StringRes titleRes: Int,
+        detail: String = "",
+    ) {
+        eventBus.emit(
+            RuntimeEvent.RunStatus(
+                sessionId = sessionId,
+                phase = phase,
+                title = AppStrings.get(context, titleRes, "DeepSeek Harness"),
+                detail = detail,
+            ),
+        )
+    }
+
+    /** First real provider output: the run is streaming, not merely "started". */
+    private suspend fun markProviderAnswered(sessionId: String) {
+        if (providerAnswered) return
+        providerAnswered = true
+        RunDiagnostics.noteFirstResponse()
+        RunDiagnostics.stageFinished(RunStage.CONNECTING_PROVIDER)
+        RunDiagnostics.stageStarted(RunStage.STREAMING)
+        emitPhase(sessionId, RunPhase.STREAMING, R.string.rt_bridge_working)
     }
 
     private suspend fun emitFailureOnce(sessionId: String, reason: String) {

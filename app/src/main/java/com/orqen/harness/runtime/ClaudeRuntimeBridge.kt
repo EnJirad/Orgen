@@ -14,6 +14,7 @@ import com.orqen.harness.model.ProviderKind
 import com.orqen.harness.model.ProjectKind
 import com.orqen.harness.model.ProviderProfile
 import com.orqen.harness.model.RiskLevel
+import com.orqen.harness.model.RunPhase
 import com.orqen.harness.model.RuntimeEvent
 import com.orqen.harness.model.ToolRequest
 import java.io.File
@@ -21,6 +22,7 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -33,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -120,10 +123,11 @@ class ClaudeRuntimeBridge(
     /**
      * Bumped by every stop request.
      *
-     * `startSession` runs under `NonCancellable`, so a stop cannot interrupt it; and it used to
-     * reset `userStopRequested = false`, wiping a stop that arrived while the session was still
-     * being prepared. A session remembers the epoch it started in and aborts when it changed,
-     * which is what makes the stop button work during a reconnect.
+     * `startSession` now runs cancellably, but preparation still includes steps that must finish
+     * or be abandoned in a controlled way, and it used to reset `userStopRequested = false`,
+     * wiping a stop that arrived while the session was still being prepared. A session remembers
+     * the epoch it started in and aborts when it changed, which is what makes the stop button
+     * work during a reconnect.
      */
     @Volatile private var stopEpoch: Int = 0
     @Volatile private var userStopRequested: Boolean = false
@@ -133,12 +137,15 @@ class ClaudeRuntimeBridge(
     @Volatile private var foregroundResultPosted: Boolean = false
     private val streamedText = StringBuilder()
     private val streamedThinking = StringBuilder()
+
+    /** True once real provider output arrived for the current session. */
+    @Volatile private var providerAnswered: Boolean = false
     private var lastReasoningTokens = 0
     private var lastReasoningUpdateAt = 0L
     private var lastThinkingUpdateAt = 0L
     private var currentThinkingBlockId = 0L
 
-    override suspend fun startSession(projectId: String, projectSlug: String, projectKind: ProjectKind, prompt: String, conversationHistory: List<ChatMessage>, provider: ProviderProfile, selectedSkill: String?): String = withContext(Dispatchers.IO + NonCancellable) {
+    override suspend fun startSession(projectId: String, projectSlug: String, projectKind: ProjectKind, prompt: String, conversationHistory: List<ChatMessage>, provider: ProviderProfile, selectedSkill: String?): String = withContext(Dispatchers.IO) {
         val sessionId = UUID.randomUUID().toString()
         finishedSessions.remove(sessionId)
         // A stop that arrived while this session was being prepared must survive the reset
@@ -157,7 +164,13 @@ class ClaudeRuntimeBridge(
         lastThinkingUpdateAt = 0L
         currentThinkingBlockId = 0L
         streamedThinking.clear()
+        // A previous session's answer must never make this one look connected.
+        providerAnswered = false
         eventBus.emit(RuntimeEvent.SessionStarted(sessionId))
+        // `SessionStarted` only means "this session object exists"; the provider has not been
+        // contacted yet. The explicit phase tells the screen the truth, so it never shows a
+        // thinking spinner for work that has not left the device.
+        emitPhase(sessionId, RunPhase.PREPARING_RUNTIME, R.string.rt_bridge_starting)
         pushForegroundProgress(R.string.rt_bridge_starting, "Claude Code")
         val secret = secretFor(provider).orEmpty().ifBlank { localServerPlaceholderKey(provider) }
         if (secret.isBlank()) {
@@ -178,7 +191,7 @@ class ClaudeRuntimeBridge(
         var skillSession: AgentSkillSession? = null
         var formatGateway: LocalFormatGateway? = null
         var openRouterGateway: OpenRouterRoutingGateway? = null
-        runCatching {
+        try {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
                 val running = activeProcess
@@ -196,9 +209,23 @@ class ClaudeRuntimeBridge(
             // messages into the conversation.
             val installed = installer.installedRuntime()
             installer.ensureSettingsAndHooks()
+            RunDiagnostics.stageStarted(RunStage.PREPARING_WORKSPACE)
             val workspace = ensureWorkspace(projectId)
+            RunDiagnostics.stageFinished(RunStage.PREPARING_WORKSPACE)
+            // Only source files take part in the checkpoint and in the hash: APKs, build caches
+            // and the app's own `.orqen` output are skipped here (they stay on disk and stay
+            // downloadable; only scanning, hashing and the prompt ignore them).
+            RunDiagnostics.stageStarted(RunStage.CREATING_CHECKPOINT)
+            val checkpointStartedAt = System.nanoTime()
             createCheckpoint(projectId, workspace)
+            val checkpointMillis = (System.nanoTime() - checkpointStartedAt) / 1_000_000L
+            RunDiagnostics.stageFinished(RunStage.CREATING_CHECKPOINT, detail = "${checkpointMillis}ms")
+            RunDiagnostics.stageStarted(RunStage.SCANNING_FILES)
+            val scanStartedAt = System.nanoTime()
             val before = snapshot(workspace)
+            val scanMillis = (System.nanoTime() - scanStartedAt) / 1_000_000L
+            RunDiagnostics.stageFinished(RunStage.SCANNING_FILES, detail = "${before.size} files")
+            RunDiagnostics.noteWorkspace(before.size, scanMillis, checkpointMillis)
             formatGateway = if (provider.kind.protocol in setOf(
                     com.orqen.harness.model.ProviderProtocol.OPENAI_CHAT,
                     com.orqen.harness.model.ProviderProtocol.OPENAI_RESPONSES,
@@ -216,10 +243,27 @@ class ClaudeRuntimeBridge(
 
             // Build a context-aware prompt that includes conversation history
             val guestWorkspacePath = "/workspace/$projectSlug"
+            RunDiagnostics.stageStarted(RunStage.PREPARING_SKILLS)
             skillSession = AgentSkillSession.prepare(context, installed, com.orqen.harness.model.AgentKind.CLAUDE_CODE,
                 projectId, workspace, guestWorkspacePath, selectedSkill)
+            RunDiagnostics.stageFinished(RunStage.PREPARING_SKILLS)
             val request = skillSession?.prompt(prompt, selectedSkill) ?: prompt
-            val contextPrompt = buildContextPrompt(request, conversationHistory, guestWorkspacePath, projectKind)
+            RunDiagnostics.stageStarted(RunStage.BUILDING_CONTEXT)
+            val rawContextPrompt = buildContextPrompt(request, conversationHistory, guestWorkspacePath, projectKind)
+            // The prompt is bounded *before* the runtime is launched: an oversized prompt used to
+            // be handed straight to the CLI, which then failed to start or was rejected by the
+            // provider — indistinguishable from "the agent never answered".
+            val boundedPrompt = PromptBudget.bound(rawContextPrompt)
+            val contextPrompt = boundedPrompt.text
+            RunDiagnostics.noteContext(rawContextPrompt.length, PromptBudget.estimateTokens(rawContextPrompt.length))
+            RunDiagnostics.notePrompt(boundedPrompt.chars, boundedPrompt.estimatedTokens, boundedPrompt.trimmed)
+            RunDiagnostics.stageFinished(
+                RunStage.BUILDING_CONTEXT,
+                detail = "${boundedPrompt.chars} chars" + if (boundedPrompt.trimmed) " (trimmed)" else "",
+            )
+            if (boundedPrompt.trimmed) {
+                Log.w("ClaudeBridge", "Prompt trimmed from ${rawContextPrompt.length} to ${contextPrompt.length} chars")
+            }
 
             val command = buildList {
                 add(launch.executable)
@@ -238,6 +282,8 @@ class ClaudeRuntimeBridge(
                 addAll(skillSession?.arguments.orEmpty())
             }
             Log.d("ClaudeBridge", "Launching command: $command")
+            RunDiagnostics.stageStarted(RunStage.STARTING_RUNTIME)
+            emitPhase(sessionId, RunPhase.STARTING_PROCESS, R.string.rt_bridge_starting)
             val process = installer.process(
                 installed.proot,
                 installed.rootfs,
@@ -248,7 +294,12 @@ class ClaudeRuntimeBridge(
                 extraBinds = skillSession?.binds.orEmpty(),
             )
             activeProcess = process
+            RunDiagnostics.stageFinished(RunStage.STARTING_RUNTIME)
             if (userStopRequested) process.destroy()
+            // The process exists but nothing has been received from the provider yet: the run is
+            // connecting, not "thinking about the answer".
+            RunDiagnostics.stageStarted(RunStage.CONNECTING_PROVIDER)
+            emitPhase(sessionId, RunPhase.CONNECTING_PROVIDER, R.string.rt_bridge_connecting)
             coroutineScope {
                 val permissionWatcher = launch { watchPermissionRequests(sessionId) }
                 var lastDiagnostic = ""
@@ -295,8 +346,23 @@ class ClaudeRuntimeBridge(
                     Log.d("ClaudeBridge", "TRAILING OUTPUT: $line")
                     if (!consumeClaudeEvent(sessionId, line)) lastDiagnostic = line.takeLast(500)
                 }
-                val exit = process.waitFor()
-                Log.d("ClaudeBridge", "Process exited with code $exit")
+                // Bounded: a child that stopped writing but never exited used to block here for
+                // ever (and could not even be cancelled). Past the grace the process is killed
+                // and the failure carries the honest reason.
+                val exit = awaitExitBounded(process, EXIT_GRACE_MILLIS)
+                if (exit == null) {
+                    Log.w("ClaudeBridge", "Process did not exit within its bound; killing it")
+                    runCatching { process.destroyForcibly() }
+                    RunDiagnostics.stageFinished(
+                        RunStage.WAITING_FIRST_RESPONSE,
+                        ok = false,
+                        detail = "process did not exit",
+                    )
+                } else {
+                    RunDiagnostics.stageFinished(RunStage.WAITING_FIRST_RESPONSE, ok = exit == 0)
+                }
+                val exitCode = exit ?: -1
+                Log.d("ClaudeBridge", "Process exited with code $exitCode")
                 permissionWatcher.cancelAndJoin()
                 pending.values.filter { it.request.sessionId == sessionId }.forEach { permission ->
                     permission.response.writeText("deny")
@@ -311,7 +377,7 @@ class ClaudeRuntimeBridge(
                 } else if (!File(checkpointDir(projectId), "changes.json").isFile) {
                     acceptLastChanges(projectId)
                 }
-                if (exit == 0) {
+                if (exitCode == 0) {
                     emitCompletedOnce(sessionId)
                     finishForegroundRuntime(
                         completed = true,
@@ -326,16 +392,23 @@ class ClaudeRuntimeBridge(
                     val diagnostic = lastDiagnostic.takeIf(String::isNotBlank)
                     error(
                         if (diagnostic == null) {
-                            "Claude Code stopped with exit code $exit"
+                            "Claude Code stopped with exit code $exitCode"
                         } else {
-                            "Claude Code stopped with exit code $exit: $diagnostic"
+                            "Claude Code stopped with exit code $exitCode: $diagnostic"
                         },
                     )
                 }
             }
-        }.onFailure { error ->
-            Log.e("ClaudeBridge", "Session failed", error)
-            val message = friendlyError(error)
+        } catch (cancelled: CancellationException) {
+            // The session was cancelled: a user stop, or a newer recovery attempt superseding
+            // this one. No failure is reported — the supervisor already owns that decision —
+            // but nothing may be left running.
+            userStopRequested = true
+            Log.d("ClaudeBridge", "Session $sessionId cancelled")
+            throw cancelled
+        } catch (thrown: Throwable) {
+            Log.e("ClaudeBridge", "Session failed", thrown)
+            val message = friendlyError(thrown)
             emitFailureOnce(sessionId, message)
             if (userStopRequested) {
                 cancelForegroundRuntime()
@@ -346,13 +419,28 @@ class ClaudeRuntimeBridge(
                     detail = message,
                 )
             }
+        } finally {
+            // Cleanup is the only part that ignores cancellation, and it is bounded: a teardown
+            // that hangs must never keep the run alive (that is what froze the previous design).
+            withContext(NonCancellable) {
+                withTimeoutOrNull(TEARDOWN_TIMEOUT_MILLIS) {
+                    runCatching { skillSession?.close() }
+                    runCatching { formatGateway?.close() }
+                    runCatching { openRouterGateway?.close() }
+                }
+                val running = activeProcess
+                if (running != null && running.isAlive) {
+                    val gone = terminateBounded(running, TEARDOWN_TIMEOUT_MILLIS)
+                    if (!gone) {
+                        Log.w("ClaudeBridge", "Runtime process did not stop within its bound")
+                        RunDiagnostics.log("runtime process did not stop within its bound")
+                    }
+                }
+                activeProcess = null
+                activeSessionId = null
+                RuntimeTaskController.stopAction = null
+            }
         }
-        skillSession?.close()
-        formatGateway?.close()
-        openRouterGateway?.close()
-        activeProcess = null
-        activeSessionId = null
-        RuntimeTaskController.stopAction = null
         sessionId
     }
 
@@ -598,6 +686,7 @@ class ClaudeRuntimeBridge(
                     }
                     "text_delta", "" -> delta.optString("text").takeIf(String::isNotEmpty)?.let {
                         streamedText.append(it)
+                        markProviderAnswered(sessionId)
                         eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, it))
                     }
                 }
@@ -762,6 +851,43 @@ class ClaudeRuntimeBridge(
         }
     }
 
+    /**
+     * Reports a precise run phase without pretending it is a failure or a log line.
+     *
+     * `SessionStarted` is emitted before the process exists, so it cannot mean "connected". These
+     * events carry the truth: preparing, starting the process, connecting, waiting, streaming.
+     */
+    private suspend fun emitPhase(
+        sessionId: String,
+        phase: RunPhase,
+        @androidx.annotation.StringRes titleRes: Int,
+        detail: String = "",
+    ) {
+        eventBus.emit(
+            RuntimeEvent.RunStatus(
+                sessionId = sessionId,
+                phase = phase,
+                title = AppStrings.get(context, titleRes, "Claude Code"),
+                detail = detail,
+            ),
+        )
+    }
+
+    /**
+     * First real provider output: the run is streaming, not merely "started".
+     *
+     * This is the only place that may move the run out of its startup phase, so a session that
+     * never gets an answer can never look connected.
+     */
+    private suspend fun markProviderAnswered(sessionId: String) {
+        if (providerAnswered) return
+        providerAnswered = true
+        RunDiagnostics.noteFirstResponse()
+        RunDiagnostics.stageFinished(RunStage.CONNECTING_PROVIDER)
+        RunDiagnostics.stageStarted(RunStage.STREAMING)
+        emitPhase(sessionId, RunPhase.STREAMING, R.string.rt_bridge_working)
+    }
+
     private suspend fun emitFailureOnce(sessionId: String, reason: String) {
         if (finishedSessions.add(sessionId)) {
             eventBus.emit(RuntimeEvent.SessionFailed(sessionId, reason))
@@ -883,32 +1009,23 @@ class ClaudeRuntimeBridge(
 
     private fun checkpointDir(projectId: String) = File(context.filesDir, "checkpoints/$projectId/latest")
 
-    private fun createCheckpoint(projectId: String, workspace: File) {
+    /**
+     * Copies the pre-run baseline of the **source** files only.
+     *
+     * Generated artifacts (`.orqen/`, APKs, checksums, build caches, runtime logs) are skipped, so
+     * the checkpoint stays small and fast on a project that produces APKs. Nothing is deleted:
+     * skipping applies to scanning, hashing, the checkpoint and the prompt, never to the download
+     * system. Cancellation is honoured between files, so a stop does not have to wait for a large
+     * workspace to finish copying.
+     */
+    private suspend fun createCheckpoint(projectId: String, workspace: File) {
         val checkpoint = checkpointDir(projectId)
         // Keep the original baseline until every pending file is accepted or undone.
         if (File(checkpoint, "project").isDirectory && File(checkpoint, "changes.json").isFile) return
         checkpoint.deleteRecursively()
         val backup = File(checkpoint, "project").apply { mkdirs() }
-        val workspacePath = workspace.canonicalFile.toPath()
-        workspace.walkTopDown()
-            .onEnter { directory ->
-                val relative = if (directory == workspace) "" else directory.relativeTo(workspace).invariantSeparatorsPath
-                directory == workspace || (!isInternalRuntimePath(relative) &&
-                    !java.nio.file.Files.isSymbolicLink(directory.toPath()) &&
-                        runCatching { directory.canonicalFile.toPath().startsWith(workspacePath) }.getOrDefault(false)
-                    )
-            }
-            .filter {
-                it.isFile &&
-                    !isInternalRuntimePath(it.relativeTo(workspace).invariantSeparatorsPath) &&
-                    !java.nio.file.Files.isSymbolicLink(it.toPath())
-            }
-            .forEach { source ->
-                val relative = source.relativeTo(workspace).invariantSeparatorsPath
-                val destination = safeWorkspaceFile(backup, relative)
-                destination.parentFile?.mkdirs()
-                source.copyTo(destination, overwrite = true)
-            }
+        val copied = WorkspaceScan.copySourceTree(workspace, backup)
+        Log.d("ClaudeBridge", "Checkpoint baseline: $copied source files")
     }
 
     private fun saveChangedPaths(projectId: String, paths: List<String>) {
@@ -1083,37 +1200,28 @@ class ClaudeRuntimeBridge(
         return file
     }
 
-    private fun snapshot(root: File): Map<String, String> = root.walkTopDown()
-        .onEnter { directory ->
-            directory == root || !isInternalRuntimePath(directory.relativeTo(root).invariantSeparatorsPath)
-        }
-        .filter { it.isFile && !isInternalRuntimePath(it.relativeTo(root).invariantSeparatorsPath) }
-        .associate { it.relativeTo(root).path to digest(it) }
+    /**
+     * Baseline hash of the workspace, source files only.
+     *
+     * Reuses the process-wide metadata cache, so a second scan of an unchanged file does no I/O;
+     * generated artifacts are excluded and symlinks are never followed (no loops, no escape).
+     * Cancellable because it runs inside the session coroutine.
+     */
+    private suspend fun snapshot(root: File): Map<String, String> =
+        WorkspaceScan.scan(root, WorkspaceScan.cache).digests
 
-    private fun changedFiles(root: File, before: Map<String, String>): List<String> {
+    private suspend fun changedFiles(root: File, before: Map<String, String>): List<String> {
         val after = snapshot(root)
         return (before.keys + after.keys).distinct().filter { before[it] != after[it] }.sorted()
     }
 
     private fun isInternalRuntimePath(path: String): Boolean {
         val normalized = path.replace('\\', '/')
-        return normalized == ".claude.json" || IGNORED_DIRECTORY_NAMES.any { directory ->
-            normalized == directory || normalized.startsWith("$directory/") || normalized.contains("/$directory/")
-        }
+        if (normalized == ".claude.json") return true
+        return !WorkspaceScanPolicy.isTrackedSourceFile(normalized)
     }
 
-    private fun digest(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    private fun digest(file: File): String = WorkspaceScan.digest(file)
 
     private fun classifyRisk(tool: String, command: String?): RiskLevel {
         val preview = "${tool.lowercase()} ${command.orEmpty().lowercase()}"

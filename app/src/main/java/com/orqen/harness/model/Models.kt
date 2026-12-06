@@ -366,6 +366,29 @@ sealed interface RuntimeEvent {
     data class PreviewStarted(override val sessionId: String, val url: String) : RuntimeEvent
     data class SessionCompleted(override val sessionId: String) : RuntimeEvent
     data class SessionFailed(override val sessionId: String, val reason: String) : RuntimeEvent
+
+    /**
+     * A precise run-status transition.
+     *
+     * Bridges emit it for their own phases and [com.orqen.harness.runtime.AgentRunHost] emits it
+     * for recovery. It replaces the old habit of describing every state with a free-form log
+     * line, which is what let the screen show a spinner while nothing had reached a provider.
+     *
+     * [phase] is the run phase; [recovery] is set only while the supervisor owns recovery.
+     * [redactedError] never carries a credential: it is produced by the diagnostics recorder.
+     */
+    data class RunStatus(
+        override val sessionId: String,
+        val phase: RunPhase,
+        val title: String,
+        val detail: String = "",
+        val recovery: RecoveryStage? = null,
+        val attempt: Int = 0,
+        val maxAttempts: Int = 0,
+        val errorClass: String = "",
+        val redactedError: String = "",
+        val terminal: Boolean = false,
+    ) : RuntimeEvent
 }
 
 data class ChatMessage(

@@ -50,32 +50,45 @@ class WorkspaceCheckpoints(
 
     fun checkpointDir(projectId: String) = File(filesDir, "checkpoints/$projectId/latest")
 
+    /**
+     * Copies the pre-run baseline of the **source** files only.
+     *
+     * Generated output — `.orqen/`, APKs and their checksums, build caches, runtime logs — is
+     * skipped, so the baseline stays small on a project that builds an APK each run. Nothing is
+     * deleted from the workspace: this only decides what a checkpoint and a hash look at.
+     */
     fun createCheckpoint(projectId: String, workspace: File) {
         val checkpoint = checkpointDir(projectId)
         // Keep the original baseline until every pending file is accepted or undone.
         if (File(checkpoint, "project").isDirectory && File(checkpoint, "changes.json").isFile) return
         checkpoint.deleteRecursively()
         val backup = File(checkpoint, "project").apply { mkdirs() }
-        val workspacePath = workspace.canonicalFile.toPath()
-        workspace.walkTopDown()
-            .onEnter { directory ->
-                val relative = if (directory == workspace) "" else directory.relativeTo(workspace).invariantSeparatorsPath
-                directory == workspace || (!isInternalRuntimePath(relative) &&
-                    !java.nio.file.Files.isSymbolicLink(directory.toPath()) &&
-                        runCatching { directory.canonicalFile.toPath().startsWith(workspacePath) }.getOrDefault(false)
-                    )
-            }
-            .filter {
-                it.isFile &&
-                    !isInternalRuntimePath(it.relativeTo(workspace).invariantSeparatorsPath) &&
-                    !java.nio.file.Files.isSymbolicLink(it.toPath())
-            }
-            .forEach { source ->
-                val relative = source.relativeTo(workspace).invariantSeparatorsPath
-                val destination = safeWorkspaceFile(backup, relative)
-                destination.parentFile?.mkdirs()
-                source.copyTo(destination, overwrite = true)
-            }
+        WorkspaceScan.copySourceTreeBlocking(workspace, backup)
+    }
+
+    /**
+     * Cancellable checkpoint + baseline scan for a run that is about to start.
+     *
+     * Returns the baseline digests plus the measured durations, which the diagnostics page shows.
+     * The scan reuses [WorkspaceScan.cache], so unchanged files are not hashed twice per turn.
+     */
+    suspend fun prepareForRun(projectId: String, workspace: File): WorkspaceScanResult {
+        RunDiagnostics.stageStarted(RunStage.CREATING_CHECKPOINT)
+        val checkpointStartedAt = System.nanoTime()
+        val checkpoint = checkpointDir(projectId)
+        if (!(File(checkpoint, "project").isDirectory && File(checkpoint, "changes.json").isFile)) {
+            checkpoint.deleteRecursively()
+            val backup = File(checkpoint, "project").apply { mkdirs() }
+            WorkspaceScan.copySourceTree(workspace, backup)
+        }
+        val checkpointMillis = (System.nanoTime() - checkpointStartedAt) / 1_000_000L
+        RunDiagnostics.stageFinished(RunStage.CREATING_CHECKPOINT, detail = "${checkpointMillis}ms")
+
+        RunDiagnostics.stageStarted(RunStage.SCANNING_FILES)
+        val scan = WorkspaceScan.scan(workspace, WorkspaceScan.cache)
+        RunDiagnostics.stageFinished(RunStage.SCANNING_FILES, detail = "${scan.fileCount} files")
+        RunDiagnostics.noteWorkspace(scan.fileCount, scan.durationMillis, checkpointMillis)
+        return scan
     }
 
     fun saveChangedPaths(projectId: String, paths: List<String>) {
@@ -263,12 +276,14 @@ class WorkspaceCheckpoints(
         return file
     }
 
-    fun snapshot(root: File): Map<String, String> = root.walkTopDown()
-        .onEnter { directory ->
-            directory == root || !isInternalRuntimePath(directory.relativeTo(root).invariantSeparatorsPath)
-        }
-        .filter { it.isFile && !isInternalRuntimePath(it.relativeTo(root).invariantSeparatorsPath) }
-        .associate { it.relativeTo(root).path to digest(it) }
+    /**
+     * Baseline hash of the workspace.
+     *
+     * Delegates to [WorkspaceScan], which excludes generated artifacts, never follows symlinks,
+     * refuses to leave the workspace and reuses a metadata cache so unchanged files are not
+     * re-hashed. Keeping the signature non-suspend preserves the existing callers and tests.
+     */
+    fun snapshot(root: File): Map<String, String> = WorkspaceScan.scanBlocking(root).digests
 
     fun changedFiles(root: File, before: Map<String, String>): List<String> {
         val after = snapshot(root)
@@ -277,23 +292,11 @@ class WorkspaceCheckpoints(
 
     fun isInternalRuntimePath(path: String): Boolean {
         val normalized = path.replace('\\', '/')
-        return normalized == ".claude.json" || IGNORED_DIRECTORY_NAMES.any { directory ->
-            normalized == directory || normalized.startsWith("$directory/") || normalized.contains("/$directory/")
-        }
+        if (normalized == ".claude.json") return true
+        return !WorkspaceScanPolicy.isTrackedSourceFile(normalized)
     }
 
-    private fun digest(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    private fun digest(file: File): String = WorkspaceScan.digest(file)
 
     companion object {
         private const val MAX_DIFF_LINES = 2_000

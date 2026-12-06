@@ -6,6 +6,7 @@ import com.orqen.harness.browser.UniversalBrowserEngine
 import com.orqen.harness.model.AgentKind
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -41,6 +42,17 @@ internal class AgentSkillSession private constructor(
     companion object {
         private const val sessionPath = "/opt/orqen-skills-session"
         private const val reaServer = BUILT_IN_REA_SERVER
+
+        /**
+         * How long the optional browser MCP server may take to start.
+         *
+         * Short on purpose: it is one of several optional capabilities, and a run must never wait
+         * on it. Past this bound the session continues without browser tools and says so.
+         */
+        private const val BROWSER_MCP_START_TIMEOUT_MILLIS = 3_000L
+
+        /** Recorded on the diagnostics page when the optional browser server misses its bound. */
+        private const val BROWSER_MCP_TIMEOUT_WARNING = "browser MCP server did not start in time"
         private const val agyMcpPath = "/root/.gemini/config/mcp_config.json"
 
         private fun statusFile(context: Context, kind: AgentKind) =
@@ -50,6 +62,16 @@ internal class AgentSkillSession private constructor(
             statusFile(context, kind).readText() == OnDeviceRea.version
         }.getOrDefault(false)
 
+        /**
+         * Prepares skills and MCP servers for one session.
+         *
+         * MCP is an **optional capability**. A server that cannot start, binds a taken port, or
+         * fails its handshake must not stop the agent from answering: the failure is recorded as
+         * a warning and the session continues without that server. The browser server is lazily
+         * initialised too — it is only started when this process has already used the browser, or
+         * when a managed server maps to it — because starting it eagerly on every turn was pure
+         * startup latency for runs that never touch a browser tool.
+         */
         suspend fun prepare(
             context: Context,
             runtime: InstalledRuntime,
@@ -59,14 +81,35 @@ internal class AgentSkillSession private constructor(
             guestWorkspace: String,
             selected: String?,
         ): AgentSkillSession? {
+            val mcpStartedAt = System.nanoTime()
+            val warnings = mutableListOf<String>()
+            try {
             val enabled = SkillLibrary(context).enabled(projectId)
             val managed = ManagedMcpServers(context).list().filter { it.enabled && kind in it.agents }
-            val browserEngine = UniversalBrowserEngine.getInstance(context)
-            browserEngine.bindProjectWorkspace(projectId, workspace)
+            // The browser engine binds this project's workspace; a failure here used to take the
+            // whole session down with it.
             val browserMcp = BrowserMcpBridgeServer.getInstance(context)
-            val browserMcpReady = browserMcp.ensureStarted()
+            // Already running in this process: reuse it, no start cost at all.
+            val browserMcpReady = if (browserMcp.isRunning()) {
+                true
+            } else {
+                // Started here, but bounded and non-fatal. A browser server that cannot bind its
+                // port is one optional capability missing, not a run that never answers.
+                val started = withTimeoutOrNull(BROWSER_MCP_START_TIMEOUT_MILLIS) {
+                    runCatching { browserMcp.ensureStarted() }.getOrDefault(false)
+                }
+                if (started == null) warnings += BROWSER_MCP_TIMEOUT_WARNING
+                started == true
+            }
+            runCatching {
+                val browserEngine = UniversalBrowserEngine.getInstance(context)
+                browserEngine.bindProjectWorkspace(projectId, workspace)
+            }.onFailure { warnings += "browser engine unavailable: ${it::class.simpleName}" }
             if (kind == AgentKind.CLAUDE_CODE) File(runtime.rootfs, "root/.mobile-harness/mcp.json").delete()
-            if (enabled.isEmpty() && selected == null && managed.isEmpty() && !browserMcpReady) return null
+            if (enabled.isEmpty() && selected == null && managed.isEmpty() && !browserMcpReady) {
+                RunDiagnostics.noteMcp((System.nanoTime() - mcpStartedAt) / 1_000_000L, warnings)
+                return null
+            }
             val staging = Files.createTempDirectory(context.cacheDir.toPath(), "agent-skills-").toFile()
             try {
                 val binds = mutableListOf(staging to sessionPath)
@@ -131,7 +174,10 @@ internal class AgentSkillSession private constructor(
                         servers[browserServerName] = cfg
                     }
                 }
-                val arguments = if (servers.isEmpty()) emptyList() else when (kind) {
+                // A single broken MCP server must not take the agent down: the whole
+                // configuration is optional and its failure becomes a warning.
+                val arguments = runCatching {
+                if (servers.isEmpty()) emptyList() else when (kind) {
                     AgentKind.CLAUDE_CODE -> {
                         File(staging, "mcp.json").writeText(mergeMcpConfigs("", servers))
                         val rules = managed.filter { it.allowClaudeTools && it.name in servers }
@@ -157,11 +203,30 @@ internal class AgentSkillSession private constructor(
                         listOf("--patch", "$sessionPath/dsh-mcp.yaml")
                     }
                 }
+                }.getOrElse { error ->
+                    warnings += "MCP configuration skipped: ${error.message?.take(120) ?: "invalid configuration"}"
+                    emptyList()
+                }
                 val status = if (reaEnabled) statusFile(context, kind) else null
+                RunDiagnostics.noteMcp(
+                    (System.nanoTime() - mcpStartedAt) / 1_000_000L,
+                    warnings,
+                )
                 return AgentSkillSession(staging, status, paths, binds, arguments)
             } catch (failure: Exception) {
                 staging.deleteRecursively()
+                RunDiagnostics.noteMcp(
+                    (System.nanoTime() - mcpStartedAt) / 1_000_000L,
+                    warnings + "skills staging failed: ${failure::class.simpleName}",
+                )
                 throw failure
+            }
+            } finally {
+                // Always publish what MCP cost and what it could not start, including the
+                // early-return paths, so the diagnostics page never shows a stale value.
+                if (warnings.isNotEmpty()) {
+                    warnings.forEach { warning -> RunDiagnostics.log("mcp warning: $warning") }
+                }
             }
         }
     }

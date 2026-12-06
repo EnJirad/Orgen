@@ -1,5 +1,6 @@
 package com.orqen.harness.runtime
 
+import com.orqen.harness.model.RunPhase
 import kotlin.random.Random
 
 /**
@@ -80,6 +81,15 @@ data class AutoResumePolicy(
      * other silence, so a policy that lowers the idle window also lowers this one.
      */
     val startupTimeoutMillis: Long = 180_000L,
+    /**
+     * Per-phase budgets.
+     *
+     * Silence means different things in different phases, so the single window above is only the
+     * fallback for [silenceLimitMillis]. The supervisor asks [phaseSilenceLimitMillis] whenever it
+     * knows the run's phase, which is what lets a 15-second connect timeout coexist with a
+     * 15-minute Gradle build.
+     */
+    val phaseTimeouts: PhaseTimeouts = PhaseTimeouts(),
 ) {
     /**
      * How much silence is tolerated before the supervisor breaks the session.
@@ -93,6 +103,30 @@ data class AutoResumePolicy(
         if (sessionAnnounced) return idle
         return startupTimeoutMillis.coerceIn(1L, idle)
     }
+
+    /**
+     * The silence budget for the run's current [phase].
+     *
+     * This is the bound the watchdog really uses. It never exceeds [idleTimeoutMillis] unless a
+     * tool is active, because a tool is the one case where provider silence carries no
+     * information: Gradle, `npm install` and a long Bash command can run for many minutes without
+     * the model saying anything, and killing them would destroy real work.
+     */
+    fun phaseSilenceLimitMillis(phase: RunPhase, toolActive: Boolean = phase.isToolActive): Long {
+        val phaseLimit = phaseTimeouts.limitMillis(phase, toolActive)
+        val idleCeiling = idleTimeoutMillis.coerceAtLeast(1L)
+        val cap = if (toolActive) phaseLimit else maxOf(idleCeiling, phaseLimit)
+        return phaseLimit.coerceIn(1L, cap.coerceAtLeast(1L))
+    }
+
+    /**
+     * How long one whole recovery cycle may last before it must be reported as unrecoverable.
+     *
+     * Without an absolute ceiling, a run that keeps failing at slightly different stages can
+     * reconnect for ever and leave the spinner on screen with no end.
+     */
+    fun recoveryCycleDeadlineMillis(): Long =
+        phaseTimeouts.recoveryCycleDeadlineMillis.coerceIn(1L, maxOf(1L, idleTimeoutMillis))
 }
 
 /**

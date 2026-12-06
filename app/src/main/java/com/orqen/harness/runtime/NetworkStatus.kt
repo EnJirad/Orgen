@@ -42,4 +42,37 @@ object NetworkStatus {
         }
         return isOnline(context)
     }
+
+    /**
+     * Sleeps for the retry backoff, but **returns early** the moment the network comes back.
+     *
+     * A reconnect scheduled with a 30-second backoff while the phone had no signal used to keep
+     * the user waiting the whole 30 seconds after connectivity returned. The supervisor now
+     * waits out its backoff and connectivity at the same time: whichever finishes first wins, and
+     * a returning network triggers the attempt immediately.
+     *
+     * Returns true when the wait ended early because connectivity returned.
+     */
+    suspend fun awaitBackoffOrNetworkReturn(
+        context: Context,
+        delayMillis: Long,
+        pollMillis: Long = 500L,
+    ): Boolean {
+        val total = delayMillis.coerceAtLeast(0L)
+        if (total == 0L) return false
+        val startedOffline = !isOnline(context)
+        if (!startedOffline) {
+            delay(total)
+            return false
+        }
+        var remaining = total
+        val step = pollMillis.coerceIn(100L, total.coerceAtLeast(100L))
+        while (remaining > 0L) {
+            val slice = minOf(step, remaining)
+            delay(slice)
+            remaining -= slice
+            if (isOnline(context)) return true
+        }
+        return false
+    }
 }

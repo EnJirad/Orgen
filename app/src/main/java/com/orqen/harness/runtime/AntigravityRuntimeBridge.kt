@@ -8,12 +8,14 @@ import com.orqen.harness.model.ChatMessage
 import com.orqen.harness.model.ChangeItem
 import com.orqen.harness.model.ProjectKind
 import com.orqen.harness.model.ProviderProfile
+import com.orqen.harness.model.RunPhase
 import com.orqen.harness.model.RuntimeEvent
 import com.orqen.harness.model.ToolRequest
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 enum class AntigravityAuthStatus { SIGNED_OUT, STARTING, AWAITING_CODE, COMPLETING, SIGNED_IN, ERROR }
@@ -187,15 +190,19 @@ class AntigravityRuntimeBridge(
     private val eventBus = MutableSharedFlow<RuntimeEvent>(extraBufferCapacity = 64)
     override val events: Flow<RuntimeEvent> = eventBus
     private val finished = ConcurrentHashMap.newKeySet<String>()
+
+    /** True once real provider output arrived for the current session. */
+    @Volatile private var providerAnswered: Boolean = false
     @Volatile private var activeProcess: Process? = null
     @Volatile private var activeSessionId: String? = null
     /**
      * Bumped by every stop request.
      *
-     * `startSession` runs under `NonCancellable`, so a stop cannot interrupt it; and it used to
-     * reset `userStopRequested = false`, wiping a stop that arrived while the session was still
-     * being prepared. A session remembers the epoch it started in and aborts when it changed,
-     * which is what makes the stop button work during a reconnect.
+     * `startSession` now runs cancellably, but preparation still includes steps that must finish
+     * or be abandoned in a controlled way, and it used to reset `userStopRequested = false`,
+     * wiping a stop that arrived while the session was still being prepared. A session remembers
+     * the epoch it started in and aborts when it changed, which is what makes the stop button
+     * work during a reconnect.
      */
     @Volatile private var stopEpoch: Int = 0
     @Volatile private var userStopRequested = false
@@ -327,7 +334,7 @@ class AntigravityRuntimeBridge(
         conversationHistory: List<ChatMessage>,
         provider: ProviderProfile,
         selectedSkill: String?,
-    ): String = withContext(Dispatchers.IO + NonCancellable) {
+    ): String = withContext(Dispatchers.IO) {
         val sessionId = UUID.randomUUID().toString()
         val sessionStartedAtMillis = System.currentTimeMillis()
         // A stop that arrived while this session was being prepared must survive the reset
@@ -340,7 +347,9 @@ class AntigravityRuntimeBridge(
         taskStartedAtElapsedRealtime = android.os.SystemClock.elapsedRealtime()
         lastForegroundProgressAt = 0L
         finished.remove(sessionId)
+        providerAnswered = false
         eventBus.emit(RuntimeEvent.SessionStarted(sessionId))
+        emitPhase(sessionId, RunPhase.PREPARING_RUNTIME, R.string.rt_bridge_starting)
         if (!installer.isAgentInstalled(com.orqen.harness.model.AgentKind.ANTIGRAVITY)) {
             emitFailure(sessionId, "Antigravity CLI is not installed. Open Settings → Coding agent to install it.")
             return@withContext sessionId
@@ -352,7 +361,7 @@ class AntigravityRuntimeBridge(
         }
 
         var skillSession: AgentSkillSession? = null
-        runCatching {
+        try {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
                 activeProcess?.destroy()
@@ -360,14 +369,22 @@ class AntigravityRuntimeBridge(
             startForegroundRuntime(projectSlug)
             pushForegroundProgress(R.string.rt_bridge_starting, "Antigravity")
             val installed = installer.installedRuntime()
+            RunDiagnostics.stageStarted(RunStage.PREPARING_WORKSPACE)
             val workspace = checkpoints.ensureWorkspace(projectId)
-            checkpoints.createCheckpoint(projectId, workspace)
-            val before = checkpoints.snapshot(workspace)
+            RunDiagnostics.stageFinished(RunStage.PREPARING_WORKSPACE)
+            // Checkpoint + baseline scan are one cancellable step and ignore generated artifacts
+            // (APKs, `.orqen`, build caches). Nothing is deleted from the workspace.
+            val baseline = checkpoints.prepareForRun(projectId, workspace)
+            val before = baseline.digests
             val guestWorkspace = "/workspace/$projectSlug"
+            RunDiagnostics.stageStarted(RunStage.PREPARING_SKILLS)
             skillSession = AgentSkillSession.prepare(context, installed, com.orqen.harness.model.AgentKind.ANTIGRAVITY,
                 projectId, workspace, guestWorkspace, selectedSkill)
+            RunDiagnostics.stageFinished(RunStage.PREPARING_SKILLS)
             val selectedPrompt = skillSession?.prompt(prompt, selectedSkill) ?: prompt
             val command = antigravityCommand(model(), effort(), conversationId(projectId))
+            RunDiagnostics.stageStarted(RunStage.STARTING_RUNTIME)
+            emitPhase(sessionId, RunPhase.STARTING_PROCESS, R.string.rt_bridge_starting)
             val process = installer.process(
                 installed.proot,
                 installed.rootfs,
@@ -379,19 +396,35 @@ class AntigravityRuntimeBridge(
                 emulateHardLinks = false,
             )
             activeProcess = process
+            RunDiagnostics.stageFinished(RunStage.STARTING_RUNTIME)
             if (userStopRequested) process.destroy()
+            RunDiagnostics.stageStarted(RunStage.CONNECTING_PROVIDER)
+            emitPhase(sessionId, RunPhase.CONNECTING_PROVIDER, R.string.rt_bridge_connecting)
             val request = JSONObject()
                 .put("event", "user")
                 .put(
                     "message",
                     JSONObject().put(
                         "content",
-                        antigravityWorkspacePrompt(
-                            projectSlug = projectSlug,
-                            prompt = selectedPrompt,
-                            languageDirective = AiReplyLanguage.directive(context),
-                            githubActionsBuildOnly = CloudBuildPolicy.isBuildOnlyEnabled(context),
-                        ),
+                        run {
+                            RunDiagnostics.stageStarted(RunStage.BUILDING_CONTEXT)
+                            val raw = antigravityWorkspacePrompt(
+                                projectSlug = projectSlug,
+                                prompt = selectedPrompt,
+                                languageDirective = AiReplyLanguage.directive(context),
+                                githubActionsBuildOnly = CloudBuildPolicy.isBuildOnlyEnabled(context),
+                            )
+                            // Bounded before the CLI is fed: an oversized prompt is one way a
+                            // run never produces a first response at all.
+                            val bounded = PromptBudget.bound(raw)
+                            RunDiagnostics.noteContext(raw.length, PromptBudget.estimateTokens(raw.length))
+                            RunDiagnostics.notePrompt(bounded.chars, bounded.estimatedTokens, bounded.trimmed)
+                            RunDiagnostics.stageFinished(
+                                RunStage.BUILDING_CONTEXT,
+                                detail = "${bounded.chars} chars" + if (bounded.trimmed) " (trimmed)" else "",
+                            )
+                            bounded.text
+                        },
                     ),
                 )
                 .toString() + "\n"
@@ -414,6 +447,7 @@ class AntigravityRuntimeBridge(
                     is AntigravityParsedEvent.Text -> {
                         assistantTextSeen = true
                         pushForegroundProgress(R.string.rt_bridge_working, "Antigravity")
+                        markProviderAnswered(sessionId)
                         eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, event.value))
                     }
                     is AntigravityParsedEvent.ToolStarted -> {
@@ -436,6 +470,7 @@ class AntigravityRuntimeBridge(
                         if (event.status.equals("SUCCESS", ignoreCase = true)) {
                             if (!assistantTextSeen && !event.response.isNullOrBlank()) {
                                 assistantTextSeen = true
+                                markProviderAnswered(sessionId)
                                 eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, event.response))
                             }
                             resultSeen = true
@@ -493,7 +528,11 @@ class AntigravityRuntimeBridge(
                 stopAfterTerminalResult(process)
             } else {
                 pending.toString().trim().takeIf(String::isNotEmpty)?.let { handleLine(it) }
-                val exit = process.waitFor()
+                // Bounded: a wrapper that stops writing without exiting must not block for ever.
+                val awaited = awaitExitBounded(process, EXIT_GRACE_MILLIS)
+                if (awaited == null) runCatching { process.destroyForcibly() }
+                val exit = awaited ?: -1
+                RunDiagnostics.stageFinished(RunStage.WAITING_FIRST_RESPONSE, ok = awaited != null && resultSeen)
                 check(exit == 0 && resultSeen) {
                     friendlyError(pending.toString().takeLast(1_000).ifBlank { "Antigravity exited with code $exit" })
                 }
@@ -505,28 +544,45 @@ class AntigravityRuntimeBridge(
             }
             emitCompleted(sessionId)
             finishForegroundRuntime(true, projectSlug, AppStrings.get(context, R.string.rt_bridge_finished_in, "Antigravity", projectSlug))
-        }.onFailure {
+        } catch (cancelled: CancellationException) {
+            // Cancelled by a user stop or by a newer recovery attempt: no failure is reported,
+            // the supervisor owns that decision, but nothing may be left running.
+            userStopRequested = true
+            throw cancelled
+        } catch (thrown: Throwable) {
             val diagnostic = recentAntigravityDiagnostic(sessionStartedAtMillis)
             // A conversation whose project agy no longer knows fails every
             // resume; forget it so the next message starts a new conversation.
-            if (isStaleAntigravityConversation("${it.message.orEmpty()} $diagnostic")) {
+            if (isStaleAntigravityConversation("${thrown.message.orEmpty()} $diagnostic")) {
                 saveConversationId(projectId, "")
             }
             val message = if (userStopRequested) {
                 "Stopped by user"
             } else {
-                antigravityFriendlyError(it.message.orEmpty(), diagnostic)
+                antigravityFriendlyError(thrown.message.orEmpty(), diagnostic)
             }
             emitFailure(sessionId, message)
             if (userStopRequested) cancelForegroundRuntime()
             else finishForegroundRuntime(false, projectSlug, message)
+        } finally {
+            // Bounded, cancellation-immune teardown only.
+            withContext(NonCancellable) {
+                withTimeoutOrNull(TEARDOWN_TIMEOUT_MILLIS) { runCatching { skillSession?.close() } }
+                val running = activeProcess
+                if (running != null && running.isAlive) {
+                    val gone = terminateBounded(running, TEARDOWN_TIMEOUT_MILLIS)
+                    if (!gone) {
+                        android.util.Log.w("AntigravityBridge", "Runtime process did not stop within its bound")
+                        RunDiagnostics.log("antigravity runtime process did not stop within its bound")
+                    }
+                }
+                activeProcess = null
+                activeSessionId = null
+                activeProjectSlug = ""
+                taskStartedAtElapsedRealtime = 0L
+                RuntimeTaskController.stopAction = null
+            }
         }
-        skillSession?.close()
-        activeProcess = null
-        activeSessionId = null
-        activeProjectSlug = ""
-        taskStartedAtElapsedRealtime = 0L
-        RuntimeTaskController.stopAction = null
         sessionId
     }
 
@@ -620,6 +676,38 @@ class AntigravityRuntimeBridge(
 
     private suspend fun emitCompleted(sessionId: String) {
         if (finished.add(sessionId)) eventBus.emit(RuntimeEvent.SessionCompleted(sessionId))
+    }
+
+    /**
+     * Reports a precise run phase.
+     *
+     * `SessionStarted` is emitted before the process exists, so it can never mean "connected";
+     * this event carries what is really happening so the screen never shows thinking too early.
+     */
+    private suspend fun emitPhase(
+        sessionId: String,
+        phase: RunPhase,
+        @androidx.annotation.StringRes titleRes: Int,
+        detail: String = "",
+    ) {
+        eventBus.emit(
+            RuntimeEvent.RunStatus(
+                sessionId = sessionId,
+                phase = phase,
+                title = AppStrings.get(context, titleRes, "Antigravity"),
+                detail = detail,
+            ),
+        )
+    }
+
+    /** First real provider output: the run is streaming, not merely "started". */
+    private suspend fun markProviderAnswered(sessionId: String) {
+        if (providerAnswered) return
+        providerAnswered = true
+        RunDiagnostics.noteFirstResponse()
+        RunDiagnostics.stageFinished(RunStage.CONNECTING_PROVIDER)
+        RunDiagnostics.stageStarted(RunStage.STREAMING)
+        emitPhase(sessionId, RunPhase.STREAMING, R.string.rt_bridge_working)
     }
 
     private suspend fun emitFailure(sessionId: String, reason: String) {

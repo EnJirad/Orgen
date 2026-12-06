@@ -41,6 +41,8 @@ import com.orqen.harness.model.AndroidTemplate
 import com.orqen.harness.model.ProjectChat
 import com.orqen.harness.model.ProviderKind
 import com.orqen.harness.model.ProviderProfile
+import com.orqen.harness.model.RecoveryStage
+import com.orqen.harness.model.RunPhase
 import com.orqen.harness.model.RuntimeEvent
 import com.orqen.harness.model.ToolRequest
 import com.orqen.harness.model.WorkspaceEntry
@@ -197,6 +199,23 @@ data class ExportSelection(
         return copy(overrides = next)
     }
 }
+
+/**
+ * The one recovery state shown for the running task.
+ *
+ * [stage] is the real step of the state machine; [terminal] tells the card to stop animating, so
+ * the UI can never show a spinner for a recovery that already ended.
+ */
+data class RunRecoveryState(
+    val stage: RecoveryStage,
+    val title: String,
+    val detail: String = "",
+    val attempt: Int = 0,
+    val maxAttempts: Int = 0,
+    val errorClass: String = "",
+    val redactedError: String = "",
+    val terminal: Boolean = false,
+)
 
 data class DeveloperDiagnostics(
     val loading: Boolean = false,
@@ -408,6 +427,28 @@ data class AppUiState(
     val activity: List<ActivityItem> = emptyList(),
     val liveProcess: List<ActivityItem> = emptyList(),
     val liveThinking: Boolean = false,
+    /**
+     * Phase the run has really reached, as reported by the bridge.
+     *
+     * The screen uses it to decide whether it may present the run as "thinking": only a phase
+     * with provider evidence ([RunPhase.hasProviderEvidence]) may. Before that the run is
+     * preparing, spawning or connecting, and saying so is the honest thing to show.
+     */
+    val runPhase: RunPhase = RunPhase.PREPARING_RUNTIME,
+    /**
+     * Single recovery status for the running task.
+     *
+     * Replaces the stream of "reconnecting" log lines: there is exactly one card, it shows a real
+     * state, and it always ends (resumed or unrecoverable) instead of spinning for ever.
+     */
+    val recovery: RunRecoveryState? = null,
+    /**
+     * Title of the single status row created by [RuntimeEvent.RunStatus].
+     *
+     * Tracked so the next status replaces the previous one instead of stacking a row per phase:
+     * the screen must show one current state, not a growing list of them.
+     */
+    val statusRowTitle: String = "",
     /**
      * Text of the answer that is still arriving. It is deliberately kept out of [messages]:
      * appending every token to the timeline copied the whole conversation per token and made
@@ -7851,8 +7892,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pendingAttachments = emptyList(),
                 isRunning = true,
                 activity = listOf(ActivityItem(str(R.string.vm_understanding_request), str(R.string.vm_preparing_safe_plan), false)) + it.activity,
-                liveProcess = listOf(ActivityItem("Think", requestPlanningSummary(requestText, it.agentKind), false)),
-                liveThinking = true,
+                // The request has not left the device yet, so nothing may claim the model is
+                // thinking. The row reports the real stage and is replaced as the run advances.
+                liveProcess = listOf(
+                    ActivityItem(
+                        str(R.string.rt_bridge_starting, it.agentKind.title),
+                        requestPlanningSummary(requestText, it.agentKind),
+                        false,
+                    ),
+                ),
+                liveThinking = false,
+                runPhase = RunPhase.PREPARING_RUNTIME,
+                recovery = null,
+                statusRowTitle = str(R.string.rt_bridge_starting, it.agentKind.title),
                 activeThinkingBlockId = null,
                 lastFinishedThinkingBlockId = null,
                 taskStartedAtMillis = startedAt,
@@ -8351,6 +8403,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else if (current.activeSessionId != null && current.activeSessionId != event.sessionId) {
                 current
             } else when (event) {
+                // A precise phase from the bridge or the supervisor. It drives the single
+                // recovery card and stops the UI from claiming the agent is "thinking" before
+                // anything has been sent to a provider.
+                is RuntimeEvent.RunStatus -> {
+                    val recoveryItem = ActivityItem(
+                        title = event.title,
+                        detail = event.detail,
+                        isComplete = event.terminal,
+                    )
+                    val recoveryState = event.recovery?.let { stage ->
+                        RunRecoveryState(
+                            stage = stage,
+                            title = event.title,
+                            detail = event.detail,
+                            attempt = event.attempt,
+                            maxAttempts = event.maxAttempts,
+                            errorClass = event.errorClass,
+                            redactedError = event.redactedError,
+                            terminal = stage.isTerminal || event.terminal,
+                        )
+                    } ?: current.recovery
+                    // Exactly one row: the previous status row is replaced, not accumulated.
+                    val previousTitle = current.statusRowTitle
+                    val withoutOldStatus = current.liveProcess.filterNot { item ->
+                        item.title == event.title || (previousTitle.isNotEmpty() && item.title == previousTitle)
+                    }
+                    current.copy(
+                        runPhase = event.phase,
+                        recovery = recoveryState,
+                        liveProcess = listOf(recoveryItem) + withoutOldStatus,
+                        // Only a phase with real provider evidence may look busy, and only
+                        // while that phase is still running. `terminal` is about the recovery
+                        // card (a resumed run is terminal for recovery, not for the answer).
+                        liveThinking = event.phase.hasProviderEvidence && !event.phase.isTerminal,
+                        statusRowTitle = event.title,
+                    )
+                }
                 is RuntimeEvent.SessionStarted -> current.copy(
                     activeSessionId = event.sessionId,
                     activity = current.activity.mapIndexed { index, item -> if (index == 0) item.copy(isComplete = true) else item },
@@ -8527,6 +8616,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 is RuntimeEvent.SessionCompleted -> {
                     val finishedAt = System.currentTimeMillis()
+                    // The card must never spin after a terminal event.
+                    val settledRecovery = current.recovery?.copy(terminal = true)
                     val report = buildWorkReport(current, finishedAt)
                     val telemetryKey = activeTelemetrySessionKey(current.activeProject, current.activeChatId)
                     val pendingSummaryText = current.liveAnswer.trim()
@@ -8592,6 +8683,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             ) + current.activity.map { if (!it.isComplete) it.copy(isComplete = true) else it },
                             taskFinishedAtMillis = finishedAt,
                             currentTaskRequest = null,
+                            runPhase = RunPhase.COMPLETED,
+                            recovery = settledRecovery,
+                            liveThinking = false,
                         )
                     }
                 }
@@ -8608,6 +8702,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isRunning = false,
                         activeSessionId = null,
                         pendingApproval = null,
+                        runPhase = RunPhase.FAILED,
+                        liveThinking = false,
                         toastMessage = displayReason.takeIf {
                             event.reason.contains("user not found", true) ||
                                 event.reason.contains("API key", true) ||

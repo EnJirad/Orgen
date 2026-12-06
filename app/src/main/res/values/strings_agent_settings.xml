@@ -82,6 +82,13 @@
     <string name="run_resume_reason_config">runtime problem</string>
     <string name="run_resume_reason_cancelled">stopped by the user</string>
     <string name="run_resume_reason_unknown">unexpected error</string>
+    <!-- Recovery state machine: one card, real states, always bounded. -->
+    <string name="run_recovery_resumed">Reconnected. Continuing the task.</string>
+    <string name="run_recovery_unrecoverable">Could not recover automatically</string>
+    <string name="run_recovery_status">Recovery</string>
+    <string name="run_resume_stopping_old">Closing the previous runtime before reconnecting (%1$s)</string>
+    <string name="run_resume_stop_incomplete">The previous runtime did not stop in time; starting a fresh session anyway.</string>
+    <string name="run_resume_offline_exhausted">The network did not come back in time. The task is paused — send “continue” once you are online.</string>
     <!-- Interjection: a message the user sends while the agent is already working. -->
     <string name="run_steering_applying">Applying your new instruction</string>
     <string name="an_interjection_queued">New instruction added to the queue</string>

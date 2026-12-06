@@ -40,6 +40,15 @@ class BrowserMcpBridgeServer private constructor(
     val endpointUrl: String
         get() = "http://127.0.0.1:$port/mcp"
 
+    /**
+     * True when this process has already started the browser bridge.
+     *
+     * The agent session uses this to decide whether the browser MCP server is needed at all: it
+     * is an optional capability, so it is initialised lazily (on real browser use) instead of on
+     * every agent turn.
+     */
+    fun isRunning(): Boolean = running.get() && port > 0
+
     fun ensureStarted(): Boolean {
         if (running.get() && port > 0) return true
         return synchronized(this) {

@@ -28,6 +28,23 @@ internal class NativeSpawnProcess private constructor(
         }
     }
 
+    /**
+     * One non-blocking check for the exit code; null while the process is still running.
+     *
+     * `waitFor()` blocks indefinitely, and a runtime that stops writing without exiting (a wedged
+     * provider read, a dead child whose parent never reaps it) therefore blocked the whole session
+     * for ever — a wait that could not even be cancelled. Nothing polls this on a thread any more:
+     * [awaitExitBounded] drives it from a coroutine so a stop request ends the wait immediately.
+     */
+    internal fun pollExit(): Int? {
+        result?.let { return it }
+        val status = runCatching { NativeSpawn.waitFor(pid, true) }.getOrDefault(NativeSpawn.STILL_RUNNING)
+        if (status == NativeSpawn.STILL_RUNNING) return null
+        result = status
+        outputPump?.join(1_000)
+        return status
+    }
+
     override fun exitValue(): Int {
         result?.let { return it }
         val status = NativeSpawn.waitFor(pid, true)

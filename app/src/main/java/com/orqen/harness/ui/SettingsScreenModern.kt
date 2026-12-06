@@ -937,6 +937,10 @@ private fun DeveloperDiagnosticsContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    // Runtime Diagnostics lives here so a stuck run can be diagnosed from the same screen:
+    // measured stage timings, prompt size, MCP cost, first-response latency and a real
+    // "Test runtime" prompt that only passes when a response actually came back.
+    RuntimeDiagnosticsSection(state)
 }
 
 @Composable

@@ -14,6 +14,8 @@ import com.orqen.harness.model.AgentKind
 import com.orqen.harness.model.ChatMessage
 import com.orqen.harness.model.ProjectKind
 import com.orqen.harness.model.ProviderProfile
+import com.orqen.harness.model.RecoveryStage
+import com.orqen.harness.model.RunPhase
 import com.orqen.harness.model.RuntimeEvent
 import com.orqen.harness.model.ToolRequest
 import com.orqen.harness.ui.AppStrings
@@ -27,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Process-scoped owner of the coding-agent bridges and of the coroutine that drives a session.
@@ -151,14 +154,23 @@ object AgentRunHost {
     private val sessionGuard = RunSessionGuard()
 
     /**
-     * Bumped on every start and every stop.
+     * Bumped on every start and every stop — the **task** generation.
      *
-     * Bridges run their session under `NonCancellable`, so cancelling the coroutine that drives
-     * them cannot interrupt one. A continuation therefore checks this value after every wait: a
-     * stale attempt sees that a newer run (or a stop) replaced it and exits without starting a
-     * session, instead of resurrecting a task the user already stopped.
+     * Bridges may be in a blocking call while they run their session, so cancelling the coroutine
+     * that drives them is not always enough. A continuation therefore checks this value after
+     * every wait: a stale attempt sees that a newer run (or a stop) replaced it and exits without
+     * starting a session, instead of resurrecting a task the user already stopped.
      */
     @Volatile private var generation: Int = 0
+
+    /**
+     * Bumped on every recovery **attempt** — deliberately separate from [generation].
+     *
+     * Keeping one counter for both meant a retry could not tell "the user stopped the task" from
+     * "a newer retry replaced me". With two counters, a stale attempt can be invalidated without
+     * cancelling the task, which is what stops a wedged retry from blocking the next one.
+     */
+    @Volatile private var attemptGeneration: Long = 0L
 
     /** Keeps the reconnect/recovery status to one line per state change. */
     private val statusGate = RunStatusGate()
@@ -218,9 +230,74 @@ object AgentRunHost {
     /**
      * True while the supervisor is waiting to continue a run.
      *
-     * The UI uses it to keep showing a working task instead of a stopped one.
+     * Derived from the **recovery stage**, never from `retryJob.isActive`. A retry coroutine that
+     * is wedged inside a blocking call keeps its job active for ever; using that as the answer is
+     * what made the screen report "reconnecting" indefinitely and made the watchdog refuse to
+     * recover ("the retry job is active"). A stage that is past its own deadline is treated as
+     * finished by [recoveryInFlightMillis], so a dead attempt can no longer block a new one.
      */
-    val isResuming: Boolean get() = retryJob?.isActive == true
+    val isResuming: Boolean
+        get() = when (recoveryStage) {
+            RecoveryStage.IDLE, RecoveryStage.RESUMED, RecoveryStage.UNRECOVERABLE -> false
+            else -> true
+        }
+
+    /** The newest recovery state, for the single status card and the diagnostics page. */
+    fun recoverySnapshot(): RecoverySnapshot = synchronized(lock) {
+        RecoverySnapshot(
+            stage = recoveryStage,
+            attempt = recoveryAttempt,
+            maxAttempts = recoveryMaxAttempts,
+            lastError = lastFailureReason,
+            errorClass = lastFailureClass,
+            updatedAtMillis = recoveryUpdatedAt,
+        )
+    }
+
+    /** One immutable view of the recovery state machine. */
+    data class RecoverySnapshot(
+        val stage: RecoveryStage = RecoveryStage.IDLE,
+        val attempt: Int = 0,
+        val maxAttempts: Int = 0,
+        val lastError: String = "",
+        val errorClass: String = "",
+        val updatedAtMillis: Long = 0L,
+    )
+
+    /**
+     * Current phase of the run, as last reported by a bridge.
+     *
+     * Silence means different things in each phase, so every watchdog decision is taken against
+     * this value and [phaseChangedAt] instead of a single global timeout.
+     */
+    @Volatile private var currentPhase: RunPhase = RunPhase.PREPARING_RUNTIME
+
+    @Volatile private var phaseChangedAt: Long = 0L
+
+    /** Last time a running tool proved it was still working (progress line, not just start). */
+    @Volatile private var lastToolActivityAt: Long = 0L
+
+    /** The tool currently executing, or null. Provider silence is expected while this is set. */
+    @Volatile private var activeToolName: String? = null
+
+    /** True while the run is waiting for the user to approve a tool: no provider bound applies. */
+    @Volatile private var awaitingApproval: Boolean = false
+
+    @Volatile private var recoveryStage: RecoveryStage = RecoveryStage.IDLE
+    @Volatile private var recoveryAttempt: Int = 0
+    @Volatile private var recoveryMaxAttempts: Int = 0
+    @Volatile private var recoveryUpdatedAt: Long = 0L
+
+    /** When the current recovery *cycle* began; bounds the whole reconnect sequence. */
+    @Volatile private var recoveryCycleStartedAt: Long = 0L
+
+    /** When the currently running retry attempt began, used to declare a wedged attempt dead. */
+    @Volatile private var recoveryAttemptStartedAt: Long = 0L
+
+    @Volatile private var lastFailureReason: String = ""
+    @Volatile private var lastFailureClass: String = ""
+
+    private val lock = Any()
 
     /**
      * Forgets the answer text accumulated so far.
@@ -358,6 +435,9 @@ object AgentRunHost {
                         // ones the supervisor consumes below. A stale event is not: it would
                         // keep a wedged new session looking alive.
                         lastEventAt = SystemClock.elapsedRealtime()
+                        // The phase is recorded before the failure decision: a timeout message
+                        // must name the step the run was really in.
+                        trackPhase(event)
                         // A recoverable stop is consumed here: the run continues instead of
                         // being reported as finished.
                         if (handleFailure(bridge, event)) return@collect
@@ -447,6 +527,215 @@ object AgentRunHost {
         }
     }
 
+    // ------------------------------------------------------- phase and recovery
+
+    private fun now(): Long = SystemClock.elapsedRealtime()
+
+    /**
+     * Records the phase a bridge really reached.
+     *
+     * This is what makes the watchdog phase-aware. Two transitions matter most:
+     *
+     *  - `SessionStarted` no longer means "connected". A bridge announces its session before the
+     *    process exists, so the run stays in a startup phase until real provider output arrives.
+     *  - `ToolCompleted` starts the *first-response* budget again. The provider must answer after
+     *    a tool; treating that silence as a long tool run is exactly how a run froze after Bash.
+     */
+    private fun trackPhase(event: RuntimeEvent) {
+        when (event) {
+            is RuntimeEvent.RunStatus -> {
+                event.recovery?.let { stage ->
+                    synchronized(lock) {
+                        recoveryStage = stage
+                        recoveryUpdatedAt = now()
+                    }
+                    recoveryMaxAttempts = maxOf(recoveryMaxAttempts, event.maxAttempts)
+                    if (event.attempt > 0) recoveryAttempt = event.attempt
+                }
+                setPhase(event.phase)
+            }
+            is RuntimeEvent.SessionStarted -> {
+                if (!currentPhase.hasProviderEvidence && !currentPhase.isTerminal) {
+                    setPhase(RunPhase.STARTING_PROCESS)
+                }
+            }
+            is RuntimeEvent.AssistantDelta -> {
+                RunDiagnostics.noteFirstResponse()
+                activeToolName = null
+                setPhase(RunPhase.STREAMING)
+                markRecovered()
+            }
+            is RuntimeEvent.ReasoningSummary, is RuntimeEvent.ReasoningProgress -> {
+                RunDiagnostics.noteFirstResponse()
+                setPhase(RunPhase.STREAMING)
+                markRecovered()
+            }
+            is RuntimeEvent.ToolStarted -> {
+                activeToolName = event.toolName
+                lastToolActivityAt = now()
+                awaitingApproval = false
+                RunDiagnostics.noteToolActivity(event.toolName)
+                setPhase(RunPhase.EXECUTING_TOOL)
+                markRecovered()
+            }
+            is RuntimeEvent.ToolProgress -> {
+                // A tool that reports progress is working, whatever the provider is doing.
+                activeToolName = event.toolName
+                lastToolActivityAt = now()
+                setPhase(RunPhase.EXECUTING_TOOL)
+            }
+            is RuntimeEvent.ToolRequested -> {
+                // The run is waiting on the user, not on the provider: no provider bound applies.
+                awaitingApproval = true
+                setPhase(RunPhase.EXECUTING_TOOL)
+            }
+            is RuntimeEvent.ToolApproved, is RuntimeEvent.ToolRejected -> {
+                awaitingApproval = false
+                setPhase(RunPhase.WAITING_FIRST_RESPONSE)
+            }
+            is RuntimeEvent.ToolCompleted -> {
+                activeToolName = null
+                awaitingApproval = false
+                lastToolActivityAt = now()
+                RunDiagnostics.noteToolActivity("completed ${event.toolName}")
+                // The model must now answer about the tool result: this is a first-response wait,
+                // not an open-ended tool run.
+                setPhase(RunPhase.WAITING_FIRST_RESPONSE)
+            }
+            is RuntimeEvent.SessionCompleted -> setPhase(RunPhase.COMPLETED)
+            is RuntimeEvent.SessionFailed -> setPhase(RunPhase.FAILED)
+            else -> Unit
+        }
+    }
+
+    private fun setPhase(phase: RunPhase) {
+        if (currentPhase == phase) return
+        val previous = currentPhase
+        currentPhase = phase
+        phaseChangedAt = now()
+        RunDiagnostics.enterPhase(phase)
+        RunDiagnostics.log("phase $previous -> $phase")
+    }
+
+    /**
+     * Records that a reconnected run really came back, the first time it produces evidence.
+     *
+     * This is the confirmation the UI needs ("reconnected, continuing"), and it also stops
+     * [isResuming] from reporting a permanent reconnect. It is deliberately driven by provider
+     * output or a real tool, never by `SessionStarted`.
+     */
+    private fun markRecovered() {
+        if (!installed) return
+        val stage = recoveryStage
+        if (stage == RecoveryStage.IDLE || stage == RecoveryStage.RESUMED || stage.isTerminal) return
+        recoveryCycleStartedAt = 0L
+        publishRecovery(
+            RecoveryStage.RESUMED,
+            title = appContext.getString(R.string.run_recovery_resumed),
+            detail = currentPhase.id,
+            attempt = recoveryAttempt,
+            maxAttempts = recoveryMaxAttempts,
+            phase = currentPhase,
+        )
+        RunDiagnostics.log("recovery resumed in attempt $recoveryAttempt")
+    }
+
+    /**
+     * Publishes the one recovery state the screen renders.
+     *
+     * `tryEmit` rather than a suspending `emit`: recovery must not be able to block on a full
+     * event buffer, and the value is idempotent.
+     */
+    private fun publishRecovery(
+        stage: RecoveryStage,
+        title: String,
+        detail: String = "",
+        attempt: Int = recoveryAttempt,
+        maxAttempts: Int = recoveryMaxAttempts,
+        phase: RunPhase = RunPhase.RECOVERING,
+        errorClass: String = lastFailureClass,
+        redactedError: String = lastFailureReason,
+    ) {
+        synchronized(lock) {
+            recoveryStage = stage
+            recoveryAttempt = attempt
+            recoveryMaxAttempts = maxAttempts
+            recoveryUpdatedAt = now()
+        }
+        RunDiagnostics.enterRecovery(stage, attempt, maxAttempts)
+        // RESUMED is reported *after* the run already went back to streaming; re-assigning the
+        // RECOVERING phase there would reset the silence clock and hide the real phase.
+        if (stage != RecoveryStage.RESUMED) {
+            RunDiagnostics.enterPhase(phase)
+            currentPhase = phase
+            phaseChangedAt = now()
+        }
+        eventBus.tryEmit(
+            RuntimeEvent.RunStatus(
+                sessionId = lastSessionId,
+                phase = phase,
+                title = title,
+                detail = detail,
+                recovery = stage,
+                attempt = attempt,
+                maxAttempts = maxAttempts,
+                errorClass = errorClass,
+                redactedError = redactedError,
+                terminal = stage.isTerminal,
+            ),
+        )
+    }
+
+    /**
+     * True while a retry attempt is genuinely in flight.
+     *
+     * Unlike the old `retryJob?.isActive`, an attempt that is past its deadline counts as dead, so
+     * a wedged job can never block the next recovery. This is the deadlock that left the task
+     * reconnecting for ever with a spinner on screen.
+     */
+    private fun recoveryInFlight(): Boolean {
+        val job = retryJob ?: return false
+        if (!job.isActive) return false
+        val startedAt = recoveryAttemptStartedAt
+        if (startedAt == 0L) return true
+        val deadline = policyProvider().phaseTimeouts.recoveryAttemptDeadlineMillis.coerceAtLeast(1L)
+        return now() - startedAt < deadline
+    }
+
+    /** True when the whole reconnect sequence has run out of time. */
+    private fun recoveryCycleExpired(): Boolean {
+        val startedAt = recoveryCycleStartedAt
+        if (startedAt == 0L) return false
+        return now() - startedAt >= policyProvider().recoveryCycleDeadlineMillis()
+    }
+
+    private fun resetRecovery() {
+        recoveryCycleStartedAt = 0L
+        recoveryAttemptStartedAt = 0L
+        synchronized(lock) {
+            recoveryStage = RecoveryStage.IDLE
+            recoveryAttempt = 0
+            recoveryMaxAttempts = 0
+            recoveryUpdatedAt = now()
+        }
+        RunDiagnostics.enterRecovery(RecoveryStage.IDLE, 0, 0)
+    }
+
+    /**
+     * Ends the previous runtime, bounded in time, before a new attempt may start one.
+     *
+     * Returns false when the teardown did not complete within [timeoutMillis]. The caller reports
+     * that honestly instead of pretending the old session is gone; a leaked process is exactly
+     * what makes the *next* session drop its events.
+     */
+    private suspend fun stopRuntimeBounded(kind: AgentKind, timeoutMillis: Long): Boolean {
+        val runtime = runCatching { registry.require(kind).runtime }.getOrNull() ?: return true
+        return withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) {
+            runCatching { runtime.stopActiveSession() }
+            true
+        } == true
+    }
+
     /** Clears the replay bookkeeping once a run reached a terminal state. */
     private fun resetRunState() {
         lastRequest = null
@@ -460,6 +749,9 @@ object AgentRunHost {
         watchdogJob = null
         retryJob?.cancel()
         retryJob = null
+        activeToolName = null
+        awaitingApproval = false
+        resetRecovery()
         // The session is over: retire its id so a duplicate terminal event (a bridge that
         // reports both its own failure and the CLI exit) cannot run the next step twice.
         sessionGuard.endRun()
@@ -512,14 +804,41 @@ object AgentRunHost {
             event.reason
         }
         val policy = policyProvider()
+        // Redacted failure record first: every later decision and the diagnostics page use it.
+        lastFailureReason = reason
+        lastFailureClass = RunFailureClassifier.classify(reason).name
+        RunDiagnostics.recordError(
+            RuntimeErrorDetails(
+                exceptionClass = lastFailureClass,
+                rootCause = redactSecrets(reason),
+                provider = request.provider.kind.title,
+                httpStatus = httpStatusOf(reason),
+                runtimeExitCode = exitCodeOf(reason),
+                sessionId = event.sessionId,
+                attemptId = autoResumeAttempt.toLong(),
+                lastSuccessfulEvent = currentPhase.id,
+                lastToolActivity = activeToolName ?: "",
+                networkOnline = NetworkStatus.isOnline(appContext),
+                recoveryStage = recoveryStage.id,
+                atMillis = System.currentTimeMillis(),
+            ),
+        )
         // Progress resets the consecutive counter. A task that keeps producing output is long,
         // not stuck, so it must never hit the "tried too often" wall while it is still moving.
-        if (autoResumeAttempt > 0 && hasProgressSinceResume()) autoResumeAttempt = 0
+        if (autoResumeAttempt > 0 && hasProgressSinceResume()) {
+            autoResumeAttempt = 0
+            // Real progress ends the previous reconnect cycle: its deadline must not be spent by
+            // a long run that already recovered successfully.
+            recoveryCycleStartedAt = 0L
+        }
+        // A rate limit tells us exactly when to come back; honour it, bounded by the policy.
+        val retryAfter = RetryAfter.honoredMillis(reason, policy)
         val decision = RunRetryPolicy.decide(
             attempt = autoResumeAttempt,
             reason = reason,
             policy = policy,
             totalAttempts = totalResumeAttempts,
+            retryAfterMillis = retryAfter,
         )
         Log.d(TAG, "Run stopped (${RunFailureClassifier.classify(reason)}), decision=$decision")
         if (decision !is ResumeDecision.Retry) {
@@ -527,6 +846,17 @@ object AgentRunHost {
             // The stall budget is spent. The bridge's own message says "stopped by the user",
             // which is not what happened, so report the real cause instead of passing it on.
             scope.launch { emitFailure(appContext.getString(R.string.run_stall_exhausted)) }
+            return true
+        }
+        if (recoveryCycleExpired()) {
+            // Reconnecting for ever is not recovery. Report the last real cause instead.
+            Log.w(TAG, "Recovery cycle deadline exceeded; reporting failure")
+            scope.launch {
+                emitFailure(
+                    appContext.getString(R.string.run_resume_reason_unknown) +
+                        ": " + redactSecrets(reason),
+                )
+            }
             return true
         }
 
@@ -542,21 +872,22 @@ object AgentRunHost {
      * Every recoverable failure path assumes the bridge will eventually *report* something. A
      * wedged provider request, a CLI blocked on a pipe, or a child process that died without
      * closing the stream never reports anything at all: the task sits in "running" for ever and
-     * the only way out is to kill the app. This watches the time since the last event and, past
-     * [AutoResumePolicy.idleTimeoutMillis] of complete silence, breaks the session and lets the
-     * supervisor continue the work.
+     * the only way out is to kill the app.
+     *
+     * The bound is now **per phase** rather than one global silence window:
+     *
+     *  - a tool that keeps reporting progress is never touched, whatever the provider is doing;
+     *  - an approval waiting on the user is never treated as a stall;
+     *  - after a tool completes, the *first response* budget applies to the provider again, which
+     *    is the exact case that used to freeze for minutes ("provider silent after ToolCompleted");
+     *  - connecting, spawning and streaming each have their own, much shorter bounds.
      */
     private fun armWatchdog() {
         watchdogJob?.cancel()
         lastEventAt = SystemClock.elapsedRealtime()
         lastIdleNoticeAt = 0L
         val armedFor = generation
-        // The session that was live when this attempt started. Every arm happens immediately
-        // before a new `startSession`, so this attempt counts as announced only once a fresh
-        // `SessionStarted` replaces that id. A continuation re-arms while the failed session's id
-        // is still current, so without this snapshot a resume that never comes up would inherit
-        // the full idle window instead of the shorter startup bound.
-        val sessionIdAtArm = sessionGuard.currentSessionId()
+        val attemptAtArm = attemptGeneration
         watchdogJob = scope.launch {
             while (true) {
                 delay(WATCHDOG_TICK_MS)
@@ -564,50 +895,62 @@ object AgentRunHost {
                 if (generation != armedFor) return@launch
                 val kind = runningKind ?: return@launch
                 if (userStopped) return@launch
+                // A newer recovery attempt already replaced this watchdog's session.
+                if (attemptGeneration != attemptAtArm) return@launch
                 val policy = policyProvider()
-                val idle = SystemClock.elapsedRealtime() - lastEventAt
-                // A session that has not announced itself yet is a startup that has not happened,
-                // not a long tool run: it gets the shorter startup bound and its own wording.
-                // Once the bridge reports SessionStarted the full idle window applies, so a slow
-                // Gradle build is never mistaken for a wedged runtime.
-                val sessionAnnounced = sessionGuard.currentSessionId()
-                    ?.let { it != sessionIdAtArm } == true
-                val silenceLimit = policy.silenceLimitMillis(sessionAnnounced)
+                val phase = currentPhase
+                val toolActive = activeToolName != null || phase.isToolActive
+                if (awaitingApproval) {
+                    // The user is the one being waited for; no provider bound applies.
+                    continue
+                }
+                // A tool that reported progress recently is working, even if the model is silent.
+                val lastProofOfLife = if (toolActive) {
+                    maxOf(lastEventAt, lastToolActivityAt, phaseChangedAt)
+                } else {
+                    maxOf(lastEventAt, phaseChangedAt)
+                }
+                val silence = SystemClock.elapsedRealtime() - lastProofOfLife
+                val silenceLimit = policy.phaseSilenceLimitMillis(phase, toolActive)
 
-                if (idle < silenceLimit) {
+                if (silence < silenceLimit) {
                     // Liveness only: a long tool run is silent by nature, so this must never be
                     // treated as a stall. It exists so the screen shows a task that is waiting,
                     // not one that died.
-                    if (idle >= policy.idleNoticeMillis &&
+                    if (!toolActive &&
+                        silence >= policy.idleNoticeMillis &&
                         SystemClock.elapsedRealtime() - lastIdleNoticeAt >= policy.idleNoticeMillis
                     ) {
                         lastIdleNoticeAt = SystemClock.elapsedRealtime()
-                        val seconds = (idle / 1_000L).toString()
+                        val seconds = (silence / 1_000L).toString()
                         emitStatus(R.string.run_still_waiting, "", seconds)
                     }
                     continue
                 }
 
-                Log.w(TAG, "No output for ${idle}ms; continuing the task")
+                Log.w(TAG, "No output for ${silence}ms in phase $phase; continuing the task")
                 stallDetected = true
-                val silentSeconds = (idle / 1_000L).toString()
-                emitStatus(
-                    if (sessionAnnounced) R.string.run_stalled else R.string.run_startup_stalled,
-                    "",
-                    silentSeconds,
+                val silentSeconds = (silence / 1_000L).toString()
+                emitStatus(R.string.run_stalled, policy.phaseTimeouts.describe(phase), silentSeconds)
+                // Break the wedged session, bounded: a bridge that cannot stop must not keep the
+                // task waiting as well.
+                val stopped = stopRuntimeBounded(
+                    kind,
+                    policy.phaseTimeouts.runtimeShutdownMillis,
                 )
-                // Break the wedged session. Its own failure is re-read as this stall by
-                // handleFailure, so it continues through the normal budget.
-                runCatching { registry.require(kind).runtime.stopActiveSession() }
-                    .onFailure { Log.w(TAG, "Could not stop the stalled session", it) }
+                if (!stopped) {
+                    Log.w(TAG, "Runtime did not stop within its shutdown bound; reporting it")
+                }
                 // Give the bridge a moment to report; a bridge that never reports would leave
                 // the run waiting again, so continue it directly instead.
                 delay(STALL_GRACE_MS)
                 if (generation != armedFor) return@launch
                 if (userStopped) return@launch
+                if (attemptGeneration != attemptAtArm) return@launch
+                // Never gated on `retryJob.isActive`: a wedged retry must not block recovery.
                 if (stallDetected) {
                     stallDetected = false
-                    if (retryJob?.isActive != true) continueStalledRun(kind)
+                    continueStalledRun(kind)
                 }
                 return@launch
             }
@@ -620,7 +963,10 @@ object AgentRunHost {
         if (kind != runningKind) return
         val request = lastRequest ?: return
         val policy = policyProvider()
-        if (autoResumeAttempt > 0 && hasProgressSinceResume()) autoResumeAttempt = 0
+        if (autoResumeAttempt > 0 && hasProgressSinceResume()) {
+            autoResumeAttempt = 0
+            recoveryCycleStartedAt = 0L
+        }
         val decision = RunRetryPolicy.decide(
             attempt = autoResumeAttempt,
             reason = STALLED_RUN_REASON,
@@ -630,7 +976,7 @@ object AgentRunHost {
         // The watchdog is ending here. Clearing the handle first means the arming inside
         // [scheduleResume] cannot cancel the coroutine that is still unwinding this one.
         watchdogJob = null
-        if (decision is ResumeDecision.Retry) {
+        if (decision is ResumeDecision.Retry && !recoveryCycleExpired()) {
             scheduleResume(kind, request, decision, policy)
         } else {
             // The budget is spent. Report it rather than pretend the task is still working.
@@ -683,7 +1029,11 @@ object AgentRunHost {
         instructions: List<String>,
     ) {
         retryJob?.cancel()
+        // A steering round is its own attempt: stale copies of it must not be able to start.
+        attemptGeneration += 1
+        val attemptId = attemptGeneration
         retryJob = scope.launch {
+            recoveryAttemptStartedAt = now()
             emitStatus(
                 R.string.run_steering_applying,
                 instructions.joinToString(" · ").take(200),
@@ -692,6 +1042,7 @@ object AgentRunHost {
             // The interjection is not a recovery attempt, so the failure budget restarts: the
             // continuation must not be refused because earlier reconnects used it up.
             autoResumeAttempt = 0
+            recoveryCycleStartedAt = 0L
             progressMark = synchronized(textLock) { liveText.length }
             armWatchdog()
             try {
@@ -707,8 +1058,14 @@ object AgentRunHost {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
+                if (attemptGeneration != attemptId) return@launch
                 Log.e(TAG, "Could not continue with the interjection", error)
-                emitFailure(error.message ?: appContext.getString(R.string.run_resume_stopped))
+                emitFailure(redactedMessage(error))
+            } finally {
+                if (attemptGeneration == attemptId) {
+                    retryJob = null
+                    recoveryAttemptStartedAt = 0L
+                }
             }
         }
     }
@@ -745,62 +1102,197 @@ object AgentRunHost {
         decision: ResumeDecision.Retry,
         policy: AutoResumePolicy,
     ) {
-        // A stale attempt must not start once a newer run (or a stop) took over. Bridges run
-        // their session under NonCancellable, so cancelling this job is not enough on its own.
+        // A stale attempt must not start once a newer run (or a stop) took over. The attempt id
+        // is separate from the task generation, so a retry can be replaced without cancelling the
+        // task, and a retry that never returns can never block the next one.
         val scheduledFor = generation
-        retryJob = scope.launch {
-            val reason = failureLabel(decision.kind)
-            emitStatus(R.string.run_resume_reconnecting, reason, reason)
-            // Re-claim the foreground slot immediately. The bridge has already stopped the
-            // service, so without this the app is a plain background process during the
-            // backoff and the system may reclaim it, which loses the task entirely.
-            keepProcessAlive(request.projectSlug)
-            if (ResumeGate.shouldWaitForNetwork(policy, NetworkStatus.isOnline(appContext))) {
-                emitStatus(R.string.run_resume_waiting_network, reason)
-                NetworkStatus.awaitOnline(appContext, ResumeGate.networkWaitBudgetMillis(policy))
-            }
-            // The delay is inside the coroutine, so the user can still stop the task while
-            // it waits.
-            delay(decision.delayMillis)
-            if (generation != scheduledFor) return@launch
-            if (userStopped) return@launch
+        val attemptId = attemptGeneration + 1
+        attemptGeneration = attemptId
+        recoveryAttempt = decision.attempt + 1
+        recoveryMaxAttempts = policy.maxAttempts
+        if (recoveryCycleStartedAt == 0L) recoveryCycleStartedAt = now()
 
-            autoResumeAttempt = decision.attempt + 1
-            totalResumeAttempts += 1
-            // Snapshot the answer length before the continuation starts: anything the next
-            // attempt streams counts as progress and buys the task a fresh attempt budget.
-            progressMark = synchronized(textLock) { liveText.length }
-            keepProcessAlive(request.projectSlug)
-            emitStatus(
+        // Supersede the previous attempt instead of waiting on it. This is the fix for the
+        // "retry job never completes" deadlock: the new attempt owns the state from here, and a
+        // job that is past its own deadline is treated as dead rather than as a blocker.
+        if (recoveryInFlight()) {
+            Log.d(TAG, "Superseding recovery attempt that is still within its deadline")
+        }
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            recoveryAttemptStartedAt = now()
+            try {
+                awaitAndContinue(kind, request, decision, policy, scheduledFor, attemptId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (generation != scheduledFor || userStopped || attemptGeneration != attemptId) {
+                    return@launch
+                }
+                Log.e(TAG, "Resume failed to start", error)
+                val failureReason = redactedMessage(error)
+                lastFailureReason = failureReason
+                lastFailureClass = RunFailureClassifier.classify(failureReason).name
+                RunDiagnostics.recordError(
+                    RuntimeErrorDetails(
+                        exceptionClass = error::class.simpleName ?: "Throwable",
+                        rootCause = failureReason,
+                        provider = request.provider.kind.title,
+                        httpStatus = httpStatusOf(failureReason),
+                        runtimeExitCode = exitCodeOf(failureReason),
+                        sessionId = lastSessionId,
+                        attemptId = attemptId,
+                        lastSuccessfulEvent = currentPhase.id,
+                        lastToolActivity = activeToolName ?: "",
+                        networkOnline = NetworkStatus.isOnline(appContext),
+                        recoveryStage = recoveryStage.id,
+                        atMillis = System.currentTimeMillis(),
+                    ),
+                )
+                // A reconnect that fails to start is retried through the same budget: the first
+                // start failure used to end the task, which is why one bad step stopped recovery.
+                val next = RunRetryPolicy.decide(
+                    attempt = autoResumeAttempt,
+                    reason = failureReason,
+                    policy = policy,
+                    totalAttempts = totalResumeAttempts,
+                    retryAfterMillis = RetryAfter.honoredMillis(failureReason, policy),
+                )
+                if (next is ResumeDecision.Retry && !recoveryCycleExpired()) {
+                    scope.launch { scheduleResume(kind, request, next, policy) }
+                } else {
+                    publishRecovery(
+                        RecoveryStage.UNRECOVERABLE,
+                        title = appContext.getString(R.string.run_resume_stopped),
+                        detail = failureReason,
+                        attempt = autoResumeAttempt,
+                        maxAttempts = policy.maxAttempts,
+                        errorClass = lastFailureClass,
+                        redactedError = failureReason,
+                    )
+                    emitFailure(failureReason)
+                }
+            } finally {
+                if (attemptGeneration == attemptId) {
+                    retryJob = null
+                    recoveryAttemptStartedAt = 0L
+                }
+            }
+        }
+    }
+
+    /**
+     * The waiting half of a recovery attempt: backoff, connectivity, old-runtime teardown, start.
+     *
+     * Every step is announcable and every step is bounded, so the single recovery card always has
+     * a real state to show and the task can never sit in one of them indefinitely.
+     */
+    private suspend fun awaitAndContinue(
+        kind: AgentKind,
+        request: RunRequest,
+        decision: ResumeDecision.Retry,
+        policy: AutoResumePolicy,
+        scheduledFor: Int,
+        attemptId: Long,
+    ) {
+        val reason = failureLabel(decision.kind)
+        publishRecovery(
+            RecoveryStage.RECONNECTING,
+            title = AppStrings.get(appContext, R.string.run_resume_reconnecting, reason, reason),
+            detail = redactSecrets(lastFailureReason),
+            attempt = recoveryAttempt,
+            maxAttempts = policy.maxAttempts,
+        )
+        // Re-claim the foreground slot immediately. The bridge has already stopped the
+        // service, so without this the app is a plain background process during the
+        // backoff and the system may reclaim it, which loses the task entirely.
+        keepProcessAlive(request.projectSlug)
+
+        if (ResumeGate.shouldWaitForNetwork(policy, NetworkStatus.isOnline(appContext))) {
+            publishRecovery(
+                RecoveryStage.WAITING_NETWORK,
+                title = AppStrings.get(appContext, R.string.run_resume_waiting_network, reason),
+                detail = reason,
+                attempt = recoveryAttempt,
+                maxAttempts = policy.maxAttempts,
+            )
+            val restored = NetworkStatus.awaitOnline(appContext, ResumeGate.networkWaitBudgetMillis(policy))
+            if (!restored) {
+                publishRecovery(
+                    RecoveryStage.UNRECOVERABLE,
+                    title = appContext.getString(R.string.run_resume_waiting_network, reason),
+                    detail = appContext.getString(R.string.run_resume_offline_exhausted),
+                    attempt = recoveryAttempt,
+                    maxAttempts = policy.maxAttempts,
+                )
+                emitFailure(appContext.getString(R.string.run_resume_offline_exhausted))
+                return
+            }
+        }
+        // The delay is inside the coroutine, so the user can still stop the task while it waits.
+        // It also ends early when connectivity returns, so a reconnect never waits out a backoff
+        // that the network already made pointless.
+        NetworkStatus.awaitBackoffOrNetworkReturn(appContext, decision.delayMillis)
+        if (generation != scheduledFor || userStopped || attemptGeneration != attemptId) return
+        if (recoveryCycleExpired()) {
+            publishRecovery(
+                RecoveryStage.UNRECOVERABLE,
+                title = appContext.getString(R.string.run_resume_stopped),
+                detail = redactSecrets(lastFailureReason),
+                attempt = autoResumeAttempt,
+                maxAttempts = policy.maxAttempts,
+            )
+            emitFailure(appContext.getString(R.string.run_stall_exhausted))
+            return
+        }
+
+        autoResumeAttempt = decision.attempt + 1
+        totalResumeAttempts += 1
+        // Snapshot the answer length before the continuation starts: anything the next
+        // attempt streams counts as progress and buys the task a fresh attempt budget.
+        progressMark = synchronized(textLock) { liveText.length }
+
+        // The old runtime is torn down *before* the new one starts, and the teardown is bounded.
+        // Starting a second session on top of a wedged one is what produced a leaked process
+        // whose stale events then fought the new session for the same run.
+        publishRecovery(
+            RecoveryStage.STOPPING_OLD_RUNTIME,
+            title = AppStrings.get(appContext, R.string.run_resume_stopping_old, reason),
+            detail = reason,
+            attempt = autoResumeAttempt,
+            maxAttempts = policy.maxAttempts,
+        )
+        val stopped = stopRuntimeBounded(kind, policy.phaseTimeouts.runtimeShutdownMillis)
+        if (generation != scheduledFor || userStopped || attemptGeneration != attemptId) return
+
+        keepProcessAlive(request.projectSlug)
+        publishRecovery(
+            RecoveryStage.STARTING_NEW_RUNTIME,
+            title = AppStrings.get(
+                appContext,
                 R.string.run_resume_continuing,
                 reason,
                 autoResumeAttempt.toString(),
                 policy.maxAttempts.toString(),
-            )
-            // The continuation is a session like any other: it needs the same silence guard,
-            // otherwise a resumed session that never answers waits for ever.
-            armWatchdog()
-            try {
-                lastSessionId = registry.require(kind).runtime.startSession(
-                    projectId = request.projectId,
-                    projectSlug = request.projectSlug,
-                    projectKind = request.projectKind,
-                    prompt = request.prompt + resumeSuffix(request),
-                    conversationHistory = request.conversationHistory,
-                    provider = request.provider,
-                    selectedSkill = request.selectedSkill,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                // A failure the supervisor cannot replay is reported, never swallowed.
-                Log.e(TAG, "Resume failed to start", error)
-                if (generation != scheduledFor || userStopped) return@launch
-                val failureReason = error.message ?: appContext.getString(R.string.run_resume_stopped)
-                emitFailure(failureReason)
-            }
-        }
+            ),
+            detail = if (stopped) reason else appContext.getString(R.string.run_resume_stop_incomplete),
+            attempt = autoResumeAttempt,
+            maxAttempts = policy.maxAttempts,
+        )
+        // The continuation is a session like any other: it needs the same silence guard,
+        // otherwise a resumed session that never answers waits for ever.
+        armWatchdog()
+        lastSessionId = registry.require(kind).runtime.startSession(
+            projectId = request.projectId,
+            projectSlug = request.projectSlug,
+            projectKind = request.projectKind,
+            prompt = request.prompt + resumeSuffixBounded(request),
+            conversationHistory = request.conversationHistory,
+            provider = request.provider,
+            selectedSkill = request.selectedSkill,
+        )
     }
+
 
     /**
      * Keeps the foreground service (and with it the process) alive across the retry gap,
@@ -826,13 +1318,17 @@ object AgentRunHost {
      * It carries the instructions the user chose plus the tail of the answer that was already
      * streamed before the interruption. Without that tail the agent has no idea how far it got
      * and starts the same work again; with it the resumed session picks up where it stopped.
+     *
+     * The whole block is bounded by [PromptBudget]: the resume text is attached to a prompt that
+     * already contains the conversation, and an unbounded resume block is one of the ways a
+     * continuation became too large for the model to accept at all.
      */
-    private fun resumeSuffix(request: RunRequest): String {
+    private fun resumeSuffixBounded(request: RunRequest): String {
         if (autoResumeAttempt <= 0) return ""
         val instructions = resumePromptProvider(request.projectId, request.chatId).trim()
         val partial = synchronized(textLock) { liveText }.trim().takeLast(RESUME_PARTIAL_CHARS)
         if (instructions.isBlank() && partial.isBlank()) return ""
-        return buildString {
+        val block = buildString {
             append("\n\n<automatic_continuation attempt=\"")
             append(autoResumeAttempt)
             append("\">\n")
@@ -847,6 +1343,9 @@ object AgentRunHost {
             }
             append("</automatic_continuation>")
         }
+        val bounded = PromptBudget.boundResumeBlock(block)
+        RunDiagnostics.log("resume block ${block.length} chars -> ${bounded.length} chars")
+        return bounded
     }
 
     /**
@@ -880,6 +1379,20 @@ object AgentRunHost {
     private suspend fun emitFailure(reason: String) {
         runningKind = null
         val failedSessionId = lastSessionId
+        // The single recovery card must end in a real state, never in a spinner.
+        lastFailureReason = redactSecrets(reason)
+        lastFailureClass = RunFailureClassifier.classify(reason).name
+        publishRecovery(
+            RecoveryStage.UNRECOVERABLE,
+            title = appContext.getString(R.string.run_recovery_unrecoverable),
+            detail = lastFailureReason,
+            attempt = autoResumeAttempt,
+            maxAttempts = recoveryMaxAttempts,
+            phase = RunPhase.FAILED,
+            errorClass = lastFailureClass,
+            redactedError = lastFailureReason,
+        )
+        setPhase(RunPhase.FAILED)
         // Retire the failed session before reporting it: the screen calls back into
         // [markStopped] with this id, and a late duplicate from the bridge must not revive it.
         sessionGuard.endRun()
@@ -890,6 +1403,8 @@ object AgentRunHost {
         progressMark = 0
         userStopped = false
         retryJob = null
+        recoveryCycleStartedAt = 0L
+        recoveryAttemptStartedAt = 0L
     }
 
     /**
@@ -914,6 +1429,7 @@ object AgentRunHost {
         // A new task starts a fresh retry budget and clears the previous stop flag.
         retryJob?.cancel()
         retryJob = null
+        attemptGeneration += 1
         autoResumeAttempt = 0
         totalResumeAttempts = 0
         progressMark = 0
@@ -924,6 +1440,19 @@ object AgentRunHost {
         lastSessionId = ""
         activeChatId = chatId
         runProjectId = projectId
+        // A brand new task: no phase, tool or recovery state may leak in from the previous one.
+        currentPhase = RunPhase.PREPARING_RUNTIME
+        phaseChangedAt = now()
+        activeToolName = null
+        awaitingApproval = false
+        lastToolActivityAt = 0L
+        lastFailureReason = ""
+        lastFailureClass = ""
+        resetRecovery()
+        RunDiagnostics.beginRun(kind.title, provider.kind.title, provider.model)
+        RunDiagnostics.stageStarted(RunStage.REQUEST_RECEIVED)
+        RunDiagnostics.stageFinished(RunStage.REQUEST_RECEIVED)
+        RunDiagnostics.enterPhase(RunPhase.PREPARING_RUNTIME)
         // A new task owns new session ids. The previous session is retired here, before the
         // new one can start, so an event still in flight for it cannot be read as this run's.
         sessionGuard.beginRun()
@@ -1012,15 +1541,17 @@ object AgentRunHost {
      *  2. **The screen must react immediately.** [runningKind] is cleared here, synchronously.
      *     It used to be cleared inside a launched coroutine after a suspending call, so a stop
      *     that hung on the bridge never reached the UI at all.
-     *  3. **Every bridge is told, not just the selected one.** Bridges run their session under
-     *     `NonCancellable`, so only their own `stopActiveSession` can end it; and after a
-     *     continuation the live session may belong to a bridge the screen no longer names.
+     *  3. **Every bridge is told, not just the selected one.** A bridge may still be inside a
+     *     blocking spawn or a read loop, where coroutine cancellation alone is not enough, and
+     *     after a continuation the live session may belong to a bridge the screen no longer
+     *     names.
      */
     fun stop(kind: AgentKind) {
         if (!installed) return
         // An explicit stop must never be turned into an automatic continuation.
         userStopped = true
         generation += 1
+        attemptGeneration += 1
         statusGate.reset()
         clearSteering()
         retryJob?.cancel()
@@ -1032,8 +1563,11 @@ object AgentRunHost {
         autoResumeAttempt = 0
         progressMark = 0
         stallDetected = false
+        activeToolName = null
+        awaitingApproval = false
         // The UI must stop looking busy now, not after the processes are torn down.
         runningKind = null
+        resetRecovery()
         // The stopped session must never be adopted by the next run: retire it before the
         // stop is reported, so the failure the bridges emit on the way out is recognised as
         // belonging to this run and not to whatever starts next.

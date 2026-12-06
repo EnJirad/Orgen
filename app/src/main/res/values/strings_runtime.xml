@@ -70,6 +70,8 @@
     <string name="rt_exec_channel_results">Task results</string>
     <string name="rt_exec_channel_results_description">Notifies you when a coding task finishes or needs attention</string>
     <string name="rt_bridge_starting">Starting %1$s…</string>
+    <string name="rt_bridge_connecting">Connecting to the provider…</string>
+    <string name="rt_bridge_waiting_first_response">Waiting for %1$s…</string>
     <string name="rt_bridge_thinking">Thinking…</string>
     <string name="rt_bridge_working">%1$s is working…</string>
     <string name="rt_bridge_running_tool">Running %1$s · %2$s</string>
