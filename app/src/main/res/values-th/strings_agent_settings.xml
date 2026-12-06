@@ -66,4 +66,7 @@
     <string name="ctx_settings_open">เปิดการตั้งค่าบริบท</string>
     <string name="ctx_compact_nothing">ข้อความในแชทนี้ยังน้อยเกินกว่าจะบีบอัด</string>
     <string name="perm_mode_use_default">ใช้โหมดเริ่มต้นสำหรับแชทนี้</string>
+    <string name="swarm_seeded_team">เตรียมทีมแล้ว: หัวหน้าทีม 1 คน และ worker 2 คน เปิดตั้งค่าทีมเพื่อเปลี่ยนโมเดลหรือคำสั่งของแต่ละคน</string>
+    <string name="swarm_no_models">เพิ่ม API key ของผู้ให้บริการก่อน เพื่อให้ทีมมีโมเดลสำหรับทำงาน</string>
+    <string name="swarm_fallback_notice">โหมด Swarms ทำงานไม่สำเร็จ: %1$s กำลังทำงานต่อด้วยเอเจนต์เดี่ยว</string>
 </resources>

@@ -2,6 +2,7 @@ package com.orqen.harness.swarm
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,6 +22,13 @@ data class SwarmApiCredential(
     val apiKey: String,
     /** `anthropic` or `openai` — only the two wire shapes the app can actually speak. */
     val protocol: String,
+    /**
+     * Stable seed for this worker's provider session.
+     *
+     * OpenCode Go answers HTTP 400 ("Request is missing x-opencode-session") without it, and a
+     * stable id per worker keeps server-side routing and prompt caching warm between turns.
+     */
+    val sessionId: String = "",
 )
 
 /** One provider reply plus the token usage the provider itself reported. */
@@ -30,8 +38,13 @@ data class SwarmChatReply(
     val outputTokens: Long = 0L,
     val httpStatus: Int = 0,
     val errorMessage: String? = null,
+    /** Set when the provider asked the caller to slow down (`Retry-After`). */
+    val retryAfterMillis: Long? = null,
 ) {
     val succeeded: Boolean get() = errorMessage == null && httpStatus in 200..299 && content.isNotBlank()
+
+    /** Authentication problems must surface, never be retried or papered over. */
+    val isAuthFailure: Boolean get() = httpStatus == 401 || httpStatus == 403
 }
 
 /** Stable ids used by [SwarmMember.providerKind] for provider-backed workers. */
@@ -44,6 +57,23 @@ object SwarmProviderIds {
 }
 
 /**
+ * One chat completion, in the shape the swarm needs.
+ *
+ * An interface rather than a concrete class so the planner fallback and the worker paths can be
+ * tested without network access, and so a different transport can be dropped in later.
+ */
+interface SwarmCompletionClient {
+    suspend fun complete(
+        credential: SwarmApiCredential,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 4_096,
+        promptCharBudget: Int = 0,
+    ): SwarmChatReply
+}
+
+/**
  * Minimal, honest chat-completion client.
  *
  * It speaks the two request shapes the app already supports (Anthropic Messages and OpenAI Chat
@@ -52,16 +82,18 @@ object SwarmProviderIds {
  */
 class SwarmChatClient(
     private val timeoutMillis: Int = 180_000,
-    private val maxOutputTokens: Int = 4_096,
-) {
+    /** Transient failures are retried; a swarm must not die on one 429 or one cold 503. */
+    private val maxRetries: Int = 2,
+    private val retryDelayMillis: Long = 1_200L,
+) : SwarmCompletionClient {
 
-    suspend fun complete(
+    override suspend fun complete(
         credential: SwarmApiCredential,
         model: String,
         systemPrompt: String,
         userPrompt: String,
-        maxTokens: Int = maxOutputTokens,
-        promptCharBudget: Int = 0,
+        maxTokens: Int,
+        promptCharBudget: Int,
     ): SwarmChatReply = withContext(Dispatchers.IO) {
         val base = credential.baseUrl.trim().trimEnd('/')
         if (base.isBlank()) return@withContext SwarmChatReply(errorMessage = "provider base URL is empty")
@@ -83,9 +115,31 @@ class SwarmChatClient(
             openAiBody(model, systemPrompt, boundedPrompt, maxTokens)
         }
 
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (url.openConnection() as HttpURLConnection).apply {
+        var attempt = 0
+        var reply = sendOnce(url, body, credential, anthropic)
+        while (isRetryable(reply) && attempt < maxRetries) {
+            val wait = reply.retryAfterMillis ?: (retryDelayMillis * (attempt + 1))
+            delay(wait.coerceIn(250L, 15_000L))
+            attempt++
+            reply = sendOnce(url, body, credential, anthropic)
+        }
+        reply
+    }
+
+    /**
+     * One HTTP attempt.
+     *
+     * Provider identity headers come from the shared transport helper, so a provider that needs a
+     * session id behaves the same here as it does in the single-agent client.
+     */
+    private fun sendOnce(
+        url: URL,
+        body: String,
+        credential: SwarmApiCredential,
+        anthropic: Boolean,
+    ): SwarmChatReply {
+        val connection = try {
+            (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 30_000
                 readTimeout = timeoutMillis
@@ -98,25 +152,68 @@ class SwarmChatClient(
                 } else {
                     setRequestProperty("Authorization", "Bearer ${credential.apiKey}")
                 }
+                com.orqen.harness.network.providerIdentityHeaders(url.toString(), credential.sessionSeed())
+                    .forEach { (name, value) -> setRequestProperty(name, value) }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return SwarmChatReply(errorMessage = sanitize(error.message ?: error.javaClass.simpleName))
+        }
+        return try {
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (status !in 200..299) {
-                return@withContext SwarmChatReply(
+                SwarmChatReply(
                     httpStatus = status,
-                    errorMessage = errorMessage(text).ifBlank { "HTTP $status from ${url.host}" },
+                    errorMessage = explain(status, errorMessage(text), url.host),
+                    retryAfterMillis = retryAfterOf(connection.getHeaderField("Retry-After")),
                 )
+            } else {
+                val parsed = if (anthropic) parseAnthropic(text) else parseOpenAi(text)
+                parsed.copy(httpStatus = status)
             }
-            val parsed = if (anthropic) parseAnthropic(text) else parseOpenAi(text)
-            parsed.copy(httpStatus = status)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            SwarmChatReply(errorMessage = error.message ?: error.javaClass.simpleName)
+            SwarmChatReply(errorMessage = sanitize(error.message ?: error.javaClass.simpleName))
         } finally {
-            connection?.disconnect()
+            connection.disconnect()
+        }
+    }
+
+    private fun isRetryable(reply: SwarmChatReply): Boolean {
+        if (reply.errorMessage == null || reply.isAuthFailure) return false
+        return reply.httpStatus == 0 || reply.httpStatus in RETRYABLE_STATUSES
+    }
+
+    private fun retryAfterOf(header: String?): Long? {
+        val seconds = header?.trim()?.toLongOrNull() ?: return null
+        return (seconds * 1_000L).takeIf { it > 0 }
+    }
+
+    /**
+     * Turns a provider status into a message that names the next action.
+     *
+     * The OpenCode Go 400 is called out by name because it is the one error a user cannot fix from
+     * the settings screen — it is a transport contract, not a credential problem.
+     */
+    private fun explain(status: Int, providerMessage: String, host: String): String {
+        val detail = sanitize(providerMessage)
+        return when {
+            status == 400 && detail.contains("x-opencode-session", ignoreCase = true) ->
+                "OpenCode Go rejected the request because it carried no session header. " +
+                    "Orqen now sends one automatically; update and retry."
+            status == 401 || status == 403 ->
+                "HTTP $status from $host — the provider rejected this API key for this model."
+            status == 404 -> "HTTP 404 from $host — the model or endpoint does not exist."
+            status == 405 -> "HTTP 405 from $host — this endpoint does not accept chat completions."
+            status == 429 -> "HTTP 429 from $host — the provider is rate limiting this key."
+            status >= 500 -> "HTTP $status from $host — the provider is failing upstream."
+            detail.isNotBlank() -> "HTTP $status from $host: $detail"
+            else -> "HTTP $status from $host"
         }
     }
 
@@ -191,7 +288,31 @@ class SwarmChatClient(
         }
         return root.optString("message").take(300)
     }
+
+    /**
+     * Removes credential-shaped text from anything that can reach the UI or a log.
+     *
+     * A provider is free to echo a request in its error body; that echo must never carry the key.
+     */
+    private fun sanitize(raw: String): String =
+        raw
+            .replace(Regex("(?i)bearer\\s+[A-Za-z0-9._\\-]+"), "Bearer [REDACTED]")
+            .replace(Regex("sk-[A-Za-z0-9_\\-]{8,}"), "[REDACTED]")
+            .replace(
+                Regex("(?i)(x-api-key|api[_-]?key)\\s*[:=]\\s*[A-Za-z0-9._\\-]+"),
+                "\$1: [REDACTED]",
+            )
+            .take(300)
+
+    private companion object {
+        /** Transient statuses worth another attempt; 401/403 are deliberately absent. */
+        val RETRYABLE_STATUSES = setOf(408, 409, 425, 429, 500, 502, 503, 504)
+    }
 }
+
+/** Stable session seed for this credential; falls back to the base URL when the caller had none. */
+private fun SwarmApiCredential.sessionSeed(): String =
+    sessionId.ifBlank { baseUrl + protocol }
 
 /**
  * Parses the lead agent's plan.
@@ -302,20 +423,49 @@ object SwarmPlanParser {
 class ProviderSwarmExecutor(
     private val credentials: Map<String, SwarmApiCredential>,
     private val workspaceOutline: String = "",
-    private val client: SwarmChatClient = SwarmChatClient(),
+    private val client: SwarmCompletionClient = SwarmChatClient(),
 ) : SwarmAgentExecutor {
 
     private fun credentialFor(member: SwarmMember): SwarmApiCredential? = credentials[member.providerKind]
 
+    /** Set when the plan came from the local planner instead of the lead model. */
+    override var planNotice: String? = null
+        private set
+
     override suspend fun plan(request: String, config: SwarmConfig): SwarmTaskGraph {
-        val lead = config.lead ?: throw SwarmNotRunnableException("swarm has no lead")
-        val credential = credentialFor(lead)
-            ?: throw SwarmNotRunnableException("the lead's provider has no usable API key")
-        val reply = client.complete(credential, lead.model, PLAN_SYSTEM_PROMPT, planPrompt(request, config))
-        if (!reply.succeeded) {
-            throw SwarmNotRunnableException(reply.errorMessage ?: "lead planning request failed")
+        planNotice = null
+        // The user wrote the briefs, so there is nothing for a model to plan.
+        if (config.assignment == SwarmTaskAssignment.USER_DEFINED) {
+            val briefed = SwarmLocalPlanner.fromBriefs(request, config)
+            if (config.workers.any { it.brief.isNotBlank() }) return briefed
         }
-        return SwarmPlanParser.parse(reply.content, config)
+
+        val lead = config.lead ?: throw SwarmNotRunnableException("swarm has no lead")
+        val credential = credentials[lead.providerKind]
+        if (credential == null) {
+            // A missing key is a real configuration problem: fall back, but say so.
+            planNotice = "the lead model has no API key, so a local plan was used"
+            return SwarmLocalPlanner.byAngle(request, config, "the lead provider is not connected")
+        }
+
+        val reply = client.complete(credential, lead.model, PLAN_SYSTEM_PROMPT, planPrompt(request, config))
+        if (reply.succeeded) {
+            val graph = runCatching { SwarmPlanParser.parse(reply.content, config) }.getOrNull()
+            if (graph != null && graph.tasks.isNotEmpty()) return graph
+            planNotice = "the lead returned an unusable plan, so a local plan was used"
+            return SwarmLocalPlanner.byAngle(request, config, "the lead returned no usable plan")
+        }
+
+        val failure = reply.errorMessage ?: "lead planning request failed"
+
+        // Authentication problems are never papered over: the user must fix the key.
+        if (reply.isAuthFailure) {
+            throw SwarmNotRunnableException(failure)
+        }
+
+        // Transport, rate-limit and routing failures: the team can still do real work.
+        planNotice = "the lead could not plan ($failure), so a local plan was used"
+        return SwarmLocalPlanner.byAngle(request, config, failure)
     }
 
     override suspend fun runTask(
@@ -383,11 +533,26 @@ class ProviderSwarmExecutor(
     override suspend fun merge(request: String, config: SwarmConfig, outcomes: List<SwarmTaskOutcome>): String {
         val lead = config.lead ?: throw SwarmNotRunnableException("swarm has no lead")
         val credential = credentialFor(lead)
-            ?: throw SwarmNotRunnableException("the lead's provider has no usable API key")
+        val succeeded = outcomes.filter { it.succeeded }
+        if (credential == null) return localMerge(succeeded)
+
         val reply = client.complete(credential, lead.model, MERGE_SYSTEM_PROMPT, mergePrompt(request, outcomes))
-        if (!reply.succeeded) throw IllegalStateException(reply.errorMessage ?: "lead merge request failed")
-        return reply.content
+        if (reply.succeeded) return reply.content
+        // The workers did real work; losing it because the merge call failed would waste the run.
+        return localMerge(succeeded)
     }
+
+    /** Deterministic merge used when the lead cannot be reached for the final answer. */
+    private fun localMerge(outcomes: List<SwarmTaskOutcome>): String = buildString {
+        appendLine("## Team results")
+        appendLine()
+        appendLine("The lead model could not write the final summary, so these are the workers' own results.")
+        outcomes.forEachIndexed { index, outcome ->
+            appendLine()
+            appendLine("### ${index + 1}. Task ${outcome.taskId}")
+            appendLine(outcome.output.trim())
+        }
+    }.trim()
 
     private fun planPrompt(request: String, config: SwarmConfig): String = buildString {
         appendLine("<user_request>")

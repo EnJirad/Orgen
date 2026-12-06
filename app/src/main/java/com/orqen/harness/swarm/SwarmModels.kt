@@ -188,6 +188,11 @@ data class SwarmRunState(
     val finishedAtMillis: Long? = null,
     val leadSummary: String = "",
     val blockerReason: String? = null,
+    /**
+     * Plain-language note when a local fallback planned this run instead of the lead model.
+     * Null means the lead really produced the plan.
+     */
+    val plannerNotice: String? = null,
 ) {
     val totalWorkers: Int get() = workers.size
     val completedWorkers: Int get() = workers.count { it.value.status == SwarmWorkerStatus.COMPLETED }

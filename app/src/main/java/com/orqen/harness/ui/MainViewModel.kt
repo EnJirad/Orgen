@@ -2761,6 +2761,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (vault.get(kind.name).orEmpty().isBlank()) return@forEach
             val model = if (savedProfile.kind == kind) savedProfile.model else kind.defaultModel
             if (model.isBlank()) return@forEach
+            // Without a reachable endpoint a member can never run; do not offer it.
+            val baseUrl = if (savedProfile.kind == kind) savedProfile.resolvedBaseUrl else kind.defaultBaseUrl
+            if (baseUrl.isBlank()) return@forEach
             choices += SwarmModelChoice(
                 providerLabel = kind.title,
                 providerKind = com.orqen.harness.swarm.SwarmProviderIds.of(kind.name),
@@ -2797,7 +2800,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (chatId.isNullOrBlank()) return
         val current = _state.value.swarmConfig
         val enabled = !current.enabled
-        saveSwarmConfig(current.copy(chatId = chatId, enabled = enabled))
+        var next = current.copy(chatId = chatId, enabled = enabled)
+        // Turning the mode on should produce a team that can actually run, not an empty shell.
+        if (enabled && next.members.isEmpty()) {
+            val seeded = seedSwarmTeam(next)
+            if (seeded == null) {
+                _state.update { it.copy(toastMessage = str(R.string.swarm_no_models)) }
+                return
+            }
+            next = seeded
+            _state.update { it.copy(toastMessage = str(R.string.swarm_seeded_team)) }
+        }
+        saveSwarmConfig(next)
+    }
+
+    /**
+     * Builds a usable default team from the connected providers: one lead and two workers.
+     *
+     * Returns null when no provider has a key, because a team with no models can never run.
+     */
+    private fun seedSwarmTeam(config: com.orqen.harness.swarm.SwarmConfig): com.orqen.harness.swarm.SwarmConfig? {
+        val choice = _state.value.swarmModelChoices.firstOrNull() ?: return null
+        val lead = com.orqen.harness.swarm.SwarmMember(
+            role = com.orqen.harness.swarm.SwarmRole.LEAD,
+            name = "Lead",
+            providerLabel = choice.providerLabel,
+            providerKind = choice.providerKind,
+            model = choice.model,
+        )
+        val withLead = config.copy(members = listOf(lead))
+        val workerTemplate = lead.copy(role = com.orqen.harness.swarm.SwarmRole.WORKER, name = "Worker")
+        return com.orqen.harness.swarm.SwarmConfigEditor.withWorkerCount(withLead, 2, workerTemplate)
     }
 
     /** Persists a team configuration. Disabling it never cancels a run that is already going. */
@@ -7508,8 +7541,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * member whose provider has no stored key is skipped: the coordinator then fails that task
      * honestly instead of pretending the worker ran.
      */
-    private fun credentialFor(providerKind: String): com.orqen.harness.swarm.SwarmApiCredential? {
-        val name = com.orqen.harness.swarm.SwarmProviderIds.providerName(providerKind)
+    private fun credentialFor(
+        member: com.orqen.harness.swarm.SwarmMember,
+        runSessionSeed: String,
+    ): com.orqen.harness.swarm.SwarmApiCredential? {
+        val name = com.orqen.harness.swarm.SwarmProviderIds.providerName(member.providerKind)
         val kind = ProviderKind.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: return null
         val key = vault.get(kind.name).orEmpty()
         if (key.isBlank()) return null
@@ -7525,10 +7561,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val profile = preferences.loadProvider(vault)
         val baseUrl = if (profile.kind == kind) profile.resolvedBaseUrl else kind.defaultBaseUrl
+        // A member with no reachable endpoint would fail mid-run; skip it up front instead.
+        if (baseUrl.isBlank()) return null
         return com.orqen.harness.swarm.SwarmApiCredential(
             baseUrl = baseUrl,
             apiKey = key,
             protocol = protocol,
+            // Stable per worker: OpenCode Go needs it to route, and keeps caching warm per member.
+            sessionId = runSessionSeed + member.id,
         )
     }
 
@@ -7544,15 +7584,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.getOrDefault("")
 
     /** Turns the coordinator's live state into the single activity card's rows. */
-    private fun swarmActivity(run: com.orqen.harness.swarm.SwarmRunState): List<ActivityItem> =
-        run.workers.values.map { worker ->
-            ActivityItem(
-                title = worker.memberId,
-                detail = worker.status.name,
-                isComplete = worker.status != com.orqen.harness.swarm.SwarmWorkerStatus.RUNNING &&
-                    worker.status != com.orqen.harness.swarm.SwarmWorkerStatus.PENDING,
+    private fun swarmActivity(
+        run: com.orqen.harness.swarm.SwarmRunState,
+        config: com.orqen.harness.swarm.SwarmConfig,
+    ): List<ActivityItem> = buildList {
+        // A fallback plan is stated plainly instead of looking like the lead's own work.
+        run.plannerNotice?.let { notice ->
+            add(ActivityItem(title = "Planner fallback", detail = notice, isComplete = true))
+        }
+        config.members.forEach { member ->
+            val worker = run.workers[member.id]
+            add(
+                ActivityItem(
+                    title = member.name,
+                    detail = worker?.error ?: (worker?.status ?: com.orqen.harness.swarm.SwarmWorkerStatus.PENDING).name,
+                    isComplete = worker != null &&
+                        worker.status != com.orqen.harness.swarm.SwarmWorkerStatus.RUNNING &&
+                        worker.status != com.orqen.harness.swarm.SwarmWorkerStatus.PENDING,
+                ),
             )
         }
+    }
 
     private fun swarmBrief(requestText: String, leadSummary: String): String = buildString {
         appendLine("<swarm_result>")
@@ -7612,8 +7664,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startAgentRunForegroundService(project)
         swarmJob?.cancel()
         swarmJob = viewModelScope.launch {
+            // Stable per chat, so a member's provider session survives across turns (routing + caching).
+            val runSessionSeed = config.chatId.ifBlank { project.id }
             val credentials = config.members
-                .mapNotNull { member -> credentialFor(member.providerKind)?.let { member.providerKind to it } }
+                .mapNotNull { member ->
+                    credentialFor(member, runSessionSeed)?.let { member.providerKind to it }
+                }
                 .toMap()
             val executor = com.orqen.harness.swarm.ProviderSwarmExecutor(
                 credentials = credentials,
@@ -7622,7 +7678,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val coordinator = com.orqen.harness.swarm.SwarmCoordinator(config, executor)
             val observer = launch {
                 coordinator.state.collect { run ->
-                    _state.update { current -> current.copy(swarmRun = run, liveProcess = swarmActivity(run)) }
+                    _state.update { current ->
+                        current.copy(swarmRun = run, liveProcess = swarmActivity(run, config))
+                    }
                 }
             }
             val result = try {
@@ -7632,15 +7690,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 throw cancelled
             } catch (error: Throwable) {
                 observer.cancel()
-                failSwarmPrompt(error.message ?: error.javaClass.simpleName)
+                fallBackToSingleAgent(project, prompt, attachments, selectedSkill, error.message.orEmpty())
                 return@launch
             }
             observer.cancel()
             if (result.status != com.orqen.harness.swarm.SwarmRunStatus.COMPLETED) {
-                failSwarmPrompt(
-                    result.blockerReason?.let { str(R.string.vm_error_with_message, it) }
-                        ?: str(R.string.vm_error_with_message, "the team could not finish"),
-                )
+                val reason = result.blockerReason ?: "the team could not finish"
+                fallBackToSingleAgent(project, prompt, attachments, selectedSkill, reason)
                 return@launch
             }
             _state.update { current ->
@@ -7677,19 +7733,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun failSwarmPrompt(reason: String) {
+    /**
+     * Keeps the user's request alive when the team cannot finish.
+     *
+     * A swarm that cannot plan or run must not eat the prompt: the same request continues on the
+     * single-agent runtime, and the reason stays visible in the chat instead of being swallowed.
+     */
+    private fun fallBackToSingleAgent(
+        project: Project,
+        prompt: String,
+        attachments: List<ChatAttachment>,
+        selectedSkill: String?,
+        reason: String,
+    ) {
+        val notice = str(R.string.swarm_fallback_notice, reason.ifBlank { "the team could not finish" })
         _state.update {
             it.copy(
                 isRunning = false,
                 liveThinking = false,
                 liveProcess = emptyList(),
-                taskFinishedAtMillis = System.currentTimeMillis(),
-                toastMessage = reason,
-                messages = it.messages + ChatMessage(fromUser = false, text = reason),
+                swarmRun = null,
+                messages = it.messages + ChatMessage(fromUser = false, text = notice),
+                toastMessage = notice,
             )
         }
         persistMessages()
-        finishAgentRunForegroundService(detail = reason, failed = true)
+        startPrompt(
+            project = project,
+            prompt = prompt,
+            attachments = attachments,
+            selectedSkill = selectedSkill,
+            userMessageAlreadyAdded = true,
+        )
     }
 
     private fun startPrompt(

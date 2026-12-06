@@ -192,12 +192,7 @@ class ProviderApiClient(private val context: Context? = null) {
                 if (apiKey.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer $apiKey")
                 }
-                if (endpoint.startsWith("https://opencode.ai/zen/")) {
-                    // OpenCode Zen expects requests to identify the OpenCode client and session.
-                    setRequestProperty("User-Agent", "opencode/1.18.20")
-                    setRequestProperty("x-session-id", "session-${UUID.randomUUID()}")
-                }
-                openCodeGoHeaders(endpoint, "ses_${UUID.randomUUID().toString().replace("-", "")}")
+                providerIdentityHeaders(endpoint, UUID.randomUUID().toString())
                     .forEach { (name, value) -> setRequestProperty(name, value) }
                 if (protocol != ProviderProtocol.OPENROUTER && protocol != ProviderProtocol.OPENAI_CHAT &&
                     protocol != ProviderProtocol.OPENAI_RESPONSES
@@ -398,3 +393,35 @@ internal fun openCodeGoHeaders(endpoint: String, sessionId: String): Map<String,
             "x-opencode-session" to sessionId,
         )
     }
+
+/**
+ * Session id OpenCode accepts: `ses_` plus url-safe characters only.
+ *
+ * The id must stay stable for a conversation so OpenCode keeps routing and prompt caching warm,
+ * and it must differ between independent sessions so parallel workers never share routing state.
+ */
+internal fun openCodeSessionId(seed: String): String =
+    "ses_" + seed.filter { it.isLetterOrDigit() }.ifBlank { "orqen" }
+
+/** OpenCode Zen identifies the client, not a conversation, so it keeps the `opencode/` agent. */
+internal fun openCodeZenHeaders(endpoint: String, seed: String): Map<String, String> =
+    if (!endpoint.startsWith("https://opencode.ai/zen/", ignoreCase = true)) {
+        emptyMap()
+    } else {
+        mapOf(
+            "User-Agent" to "opencode/1.18.20",
+            "x-session-id" to "session-" + seed.filter { it.isLetterOrDigit() }.ifBlank { "orqen" },
+        )
+    }
+
+/**
+ * Every identifying header a provider needs, in one place.
+ *
+ * Both the chat transport and the swarm transport call this, so a provider that requires a
+ * session header (OpenCode Go returns HTTP 400 without `x-opencode-session`) works identically
+ * whether one agent or a whole team is talking to it.
+ */
+internal fun providerIdentityHeaders(endpoint: String, seed: String): Map<String, String> = buildMap {
+    putAll(openCodeZenHeaders(endpoint, seed))
+    putAll(openCodeGoHeaders(endpoint, openCodeSessionId(seed)))
+}

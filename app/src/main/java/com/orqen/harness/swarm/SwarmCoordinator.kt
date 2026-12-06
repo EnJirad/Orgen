@@ -14,6 +14,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * orchestration logic can be tested without a device and the real runtime can be swapped in.
  */
 interface SwarmAgentExecutor {
+    /**
+     * Set when the last [plan] call did not come from the lead model.
+     *
+     * The coordinator publishes it on [SwarmRunState.plannerNotice] so the activity card can say
+     * plainly that a local fallback planned the run instead of hiding the failure.
+     */
+    val planNotice: String?
+        get() = null
+
     /** Lead analyses the request and splits it into a dependency-aware task graph. */
     suspend fun plan(request: String, config: SwarmConfig): SwarmTaskGraph
 
@@ -92,6 +101,7 @@ class SwarmCoordinator(
             taskGraph = assigned,
             status = SwarmRunStatus.RUNNING,
             phaseLabel = "running",
+            plannerNotice = executor.planNotice,
             workers = config.members.associate { member ->
                 member.id to SwarmWorkerResult(
                     memberId = member.id,
