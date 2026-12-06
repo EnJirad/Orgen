@@ -255,7 +255,9 @@ object RunDiagnostics {
     fun noteWorkspace(fileCount: Int, snapshotMillis: Long, checkpointMillis: Long) = synchronized(lock) {
         workspaceFileCount = fileCount
         workspaceSnapshotMillis = snapshotMillis
-        checkpointMillis = checkpointMillis
+        // `this.` is required: the parameter shadows the property, so the bare name would try to
+        // reassign the parameter and fail to compile.
+        this.checkpointMillis = checkpointMillis
         updatedAtMillis = clock()
     }
 
