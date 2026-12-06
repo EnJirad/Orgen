@@ -78,4 +78,11 @@
     <string name="run_resume_reason_config">ปัญหาระบบรันไทม์</string>
     <string name="run_resume_reason_cancelled">ผู้ใช้สั่งหยุด</string>
     <string name="run_resume_reason_unknown">ข้อผิดพลาดที่ไม่คาดคิด</string>
+    <!-- Interjection: a message the user sends while the agent is already working. -->
+    <string name="run_steering_applying">กำลังนำคำสั่งใหม่ไปทำงานต่อ</string>
+    <string name="an_interjection_queued">เพิ่มคำสั่งใหม่เข้าคิวแล้ว</string>
+    <string name="an_interjection_ack">รับทราบ ผมจะนำข้อความนี้ไปรวมกับงานที่กำลังทำอยู่: %1$s</string>
+    <string name="an_interjection_title">เพิ่มระหว่างทำงาน</string>
+    <string name="an_interjection_pending">รอให้ขั้นตอนปัจจุบันเสร็จก่อน</string>
+    <string name="an_interjection_remove">ลบคำสั่งนี้ออก</string>
 </resources>

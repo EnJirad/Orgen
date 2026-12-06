@@ -77,6 +77,13 @@ data class SwarmTask(
     val detail: String = "",
     val assignedMemberId: String? = null,
     val dependsOn: Set<String> = emptySet(),
+    /**
+     * Files this task is expected to change.
+     *
+     * The lead fills this in when it can. Two tasks that declare the same file are serialised by
+     * [SwarmTeamPlan.serializeSharedFiles] so parallel workers never overwrite each other.
+     */
+    val owns: List<String> = emptyList(),
 )
 
 /** The lead agent's plan: an acyclic set of tasks. */
@@ -193,6 +200,13 @@ data class SwarmRunState(
      * Null means the lead really produced the plan.
      */
     val plannerNotice: String? = null,
+    /**
+     * Work the team did not finish, named explicitly.
+     *
+     * A run where some tasks failed is still a finished run when other tasks produced real work;
+     * the gaps are reported here instead of discarding everything.
+     */
+    val gaps: List<String> = emptyList(),
 ) {
     val totalWorkers: Int get() = workers.size
     val completedWorkers: Int get() = workers.count { it.value.status == SwarmWorkerStatus.COMPLETED }

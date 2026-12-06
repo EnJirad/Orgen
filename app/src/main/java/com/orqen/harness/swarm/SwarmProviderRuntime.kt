@@ -315,6 +315,16 @@ private fun SwarmApiCredential.sessionSeed(): String =
     sessionId.ifBlank { baseUrl + protocol }
 
 /**
+ * One task exactly as the lead wrote it, before ids and dependencies are normalised.
+ */
+internal data class RawPlanTask(
+    val title: String,
+    val detail: String = "",
+    val id: String = "",
+    val files: List<String> = emptyList(),
+)
+
+/**
  * Parses the lead agent's plan.
  *
  * The plan format is enforced as JSON, but a model that wraps it in prose or a fenced block is
@@ -331,7 +341,7 @@ object SwarmPlanParser {
         val array = root.optJSONArray("tasks") ?: root.optJSONArray("plan")
             ?: throw SwarmNotRunnableException("lead plan has no tasks array")
 
-        val rawTasks = mutableListOf<Triple<String, String, String>>()
+        val rawTasks = mutableListOf<RawPlanTask>()
         for (index in 0 until array.length()) {
             when (val item = array.opt(index)) {
                 is JSONObject -> {
@@ -340,37 +350,60 @@ object SwarmPlanParser {
                         .ifBlank { item.optString("name") }
                         .trim()
                     if (title.isNotBlank()) {
-                        rawTasks += Triple(
-                            title,
-                            item.optString("detail").ifBlank { item.optString("description") }.trim(),
-                            item.optString("id").trim(),
+                        rawTasks += RawPlanTask(
+                            title = title,
+                            detail = item.optString("detail").ifBlank { item.optString("description") }.trim(),
+                            id = item.optString("id").trim(),
+                            files = filesOf(item),
                         )
                     }
                 }
-                is String -> if (item.isNotBlank()) rawTasks += Triple(item.trim(), "", "")
+                is String -> if (item.isNotBlank()) rawTasks += RawPlanTask(title = item.trim())
             }
         }
         if (rawTasks.isEmpty()) throw SwarmNotRunnableException("lead plan contains no usable tasks")
 
         // Stable ids first (or generated), so dependencies can be remapped regardless of naming.
-        val ids = rawTasks.map { (_, _, id) -> id.ifBlank { UUID.randomUUID().toString() } }
+        val ids = rawTasks.map { it.id.ifBlank { UUID.randomUUID().toString() } }
         val byOriginalId = mutableMapOf<String, String>()
-        rawTasks.forEachIndexed { index, (_, _, originalId) ->
-            if (originalId.isNotBlank()) byOriginalId[originalId] = ids[index]
+        rawTasks.forEachIndexed { index, rawTask ->
+            if (rawTask.id.isNotBlank()) byOriginalId[rawTask.id] = ids[index]
         }
 
-        val tasks = rawTasks.mapIndexed { index, (title, detail, originalId) ->
-            val rawDeps = originalId.takeIf { it.isNotBlank() }
+        val tasks = rawTasks.mapIndexed { index, rawTask ->
+            val rawDeps = rawTask.id.takeIf { it.isNotBlank() }
                 ?.let { dependencyIdsOf(array, it) }
                 .orEmpty()
             SwarmTask(
                 id = ids[index],
-                title = title,
-                detail = detail,
+                title = rawTask.title,
+                detail = rawTask.detail,
                 dependsOn = rawDeps.mapNotNull { byOriginalId[it] ?: it.takeIf { dep -> dep in ids } }.toSet(),
+                owns = rawTask.files,
             )
         }
         return SwarmTaskGraph(tasks)
+    }
+
+    /**
+     * Files the lead says this task will touch.
+     *
+     * A model may answer with `files`, `owns` or `paths`, as a JSON array or one comma separated
+     * string; all of them are accepted because a strict reader would throw away usable planning
+     * detail and lose the conflict detection that depends on it.
+     */
+    private fun filesOf(item: JSONObject): List<String> {
+        val array = item.optJSONArray("files") ?: item.optJSONArray("owns") ?: item.optJSONArray("paths")
+        if (array != null) {
+            return buildList {
+                for (index in 0 until array.length()) {
+                    array.optString(index).trim().takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        }
+        val single = item.optString("files").ifBlank { item.optString("owns") }.trim()
+        if (single.isBlank()) return emptyList()
+        return single.split(',').map { it.trim() }.filter { it.isNotBlank() }
     }
 
     /** Reads `dependsOn` from the original JSON object that carried this task id. */
@@ -472,6 +505,7 @@ class ProviderSwarmExecutor(
         member: SwarmMember,
         task: SwarmTask,
         priorOutputs: Map<String, String>,
+        config: SwarmConfig?,
     ): SwarmTaskOutcome {
         val startedAt = System.currentTimeMillis()
         val credential = credentialFor(member)
@@ -493,7 +527,7 @@ class ProviderSwarmExecutor(
                 credential = credential,
                 model = member.model,
                 systemPrompt = workerSystemPrompt(member),
-                userPrompt = workerPrompt(task, priorOutputs),
+                userPrompt = workerPrompt(task, priorOutputs, config),
                 maxTokens = workerLimits.reservedOutputTokens.coerceIn(256L, 16_384L).toInt(),
                 promptCharBudget = promptBudgetChars,
             )
@@ -574,7 +608,10 @@ class ProviderSwarmExecutor(
         appendLine("</team>")
         appendLine()
         appendLine("Split the request into at most ${config.members.size * 2} tasks that can run in parallel where possible.")
-        append("Reply with JSON only, shaped exactly like: {\"tasks\":[{\"id\":\"t1\",\"title\":\"...\",\"detail\":\"...\",\"dependsOn\":[]}]}")
+        appendLine("Give every task the files it will change in \"files\" (a JSON array of paths).")
+        appendLine("Two tasks may not list the same file: they would overwrite each other.")
+        append("Reply with JSON only, shaped exactly like: " +
+            "{\"tasks\":[{\"id\":\"t1\",\"title\":\"...\",\"detail\":\"...\",\"files\":[\"path/to/file\"],\"dependsOn\":[]}]}")
     }
 
     private fun workerSystemPrompt(member: SwarmMember): String = buildString {
@@ -587,20 +624,40 @@ class ProviderSwarmExecutor(
         }
     }
 
-    private fun workerPrompt(task: SwarmTask, priorOutputs: Map<String, String>): String = buildString {
+    private fun workerPrompt(
+        task: SwarmTask,
+        priorOutputs: Map<String, String>,
+        config: SwarmConfig? = null,
+    ): String = buildString {
         appendLine("<task id=\"${task.id}\">")
         appendLine(task.title)
         if (task.detail.isNotBlank()) appendLine(task.detail)
         appendLine("</task>")
+        // The team plan is shared with every worker: a worker that can see what its teammates are
+        // doing builds on their work instead of repeating it.
+        val plan = config?.let { teamPlanOutline(it) }.orEmpty()
+        if (plan.isNotBlank()) {
+            appendLine()
+            append(plan)
+        }
+        if (task.owns.isNotEmpty()) {
+            appendLine()
+            appendLine("<your_files>")
+            task.owns.take(40).forEach { appendLine(it) }
+            appendLine("</your_files>")
+            appendLine("Only these files are yours in this run. Do not rewrite a file outside this list;")
+            appendLine("another worker owns it and your change there would be lost.")
+        }
         if (priorOutputs.isNotEmpty()) {
             appendLine()
-            appendLine("<dependency_outputs>")
+            appendLine("<teammate_outputs>")
             priorOutputs.forEach { (taskId, output) ->
                 appendLine("<output task=\"$taskId\">")
                 appendLine(output.take(6_000))
                 appendLine("</output>")
             }
-            appendLine("</dependency_outputs>")
+            appendLine("</teammate_outputs>")
+            appendLine("Build on the work above instead of redoing it.")
         }
         if (workspaceOutline.isNotBlank()) {
             appendLine()
@@ -608,6 +665,16 @@ class ProviderSwarmExecutor(
             appendLine(workspaceOutline)
             appendLine("</workspace_outline>")
         }
+    }
+
+    /** The whole team's task list, so every worker knows who is doing what. */
+    private fun teamPlanOutline(config: SwarmConfig): String = buildString {
+        if (config.members.isEmpty()) return ""
+        appendLine("<team_plan>")
+        config.members.forEach { member ->
+            appendLine("- ${member.name} (${if (member.isLead) "lead" else "worker"}, ${member.model})")
+        }
+        appendLine("</team_plan>")
     }
 
     private fun mergePrompt(request: String, outcomes: List<SwarmTaskOutcome>): String = buildString {
@@ -619,9 +686,21 @@ class ProviderSwarmExecutor(
         outcomes.forEach { outcome ->
             appendLine("<result task=\"${outcome.taskId}\" status=\"${outcome.status}\">")
             appendLine(outcome.output.take(8_000))
+            if (!outcome.succeeded) {
+                appendLine("failure: ${outcome.error.orEmpty().take(500)}")
+            }
             appendLine("</result>")
         }
         appendLine("</worker_results>")
+        val unfinished = outcomes.filter { !it.succeeded }
+        if (unfinished.isNotEmpty()) {
+            appendLine()
+            appendLine("<unfinished_tasks>")
+            unfinished.forEach { appendLine("- ${it.taskId}: ${it.error.orEmpty().take(200)}") }
+            appendLine("</unfinished_tasks>")
+            appendLine("Some tasks did not finish. Say so plainly and list what is still missing;")
+            appendLine("do not present their work as done.")
+        }
         appendLine()
         appendLine("Merge the results into one final answer for the user.")
         appendLine("State plainly which parts are complete, and mention any gap a worker left.")

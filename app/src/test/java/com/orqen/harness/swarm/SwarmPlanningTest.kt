@@ -216,6 +216,7 @@ class SwarmPlanningTest {
                 member: SwarmMember,
                 task: SwarmTask,
                 priorOutputs: Map<String, String>,
+                config: SwarmConfig?,
             ): SwarmTaskOutcome = SwarmTaskOutcome(taskId = task.id, status = SwarmTaskStatus.SUCCESS, output = "done")
             override suspend fun merge(
                 request: String,

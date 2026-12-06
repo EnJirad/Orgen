@@ -137,6 +137,19 @@ object AgentRunHost {
     @Volatile private var userStopped: Boolean = false
     @Volatile private var retryJob: Job? = null
 
+    /**
+     * Instructions the user typed while a run was already working.
+     *
+     * They are not a new task and they do not replace the current one: the run finishes its
+     * session, then continues with these merged in, so the agent sees both what it just produced
+     * and the new instruction. Guarded by [textLock] because the compose box and the run loop
+     * touch it from different threads.
+     */
+    private val pendingSteering = ArrayDeque<String>()
+
+    /** Rounds of "finish then continue with the interjection" allowed for one task. */
+    @Volatile private var steeringRounds: Int = 0
+
     /** Set in [install]; reading settings lazily keeps this object free of Android startup order. */
     private var policyProvider: () -> AutoResumePolicy = { AutoResumePolicy() }
     private var resumePromptProvider: (String, String?) -> String = { _, _ -> ResumePromptDefaults.BUILT_IN }
@@ -182,6 +195,42 @@ object AgentRunHost {
         val outcome = pendingOutcome?.takeIf { it.projectId == projectId } ?: return null
         pendingOutcome = null
         outcome
+    }
+
+    // --------------------------------------------------------------- interjection
+
+    /**
+     * Queues an instruction the user typed while the agent was working.
+     *
+     * The current session is never killed for this: killing it would throw away the work in
+     * flight. The instruction is remembered here and applied the moment the running session
+     * finishes, so the agent analyses it against what it just did and continues from there.
+     */
+    fun submitSteering(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        synchronized(textLock) { pendingSteering.addLast(clean) }
+    }
+
+    /** True while at least one interjection is still waiting to be applied. */
+    fun hasPendingSteering(): Boolean = synchronized(textLock) { pendingSteering.isNotEmpty() }
+
+    /** Drops interjections nobody is going to apply (user stopped the task). */
+    fun clearSteering() {
+        synchronized(textLock) { pendingSteering.clear() }
+    }
+
+    /** Interjections currently waiting, oldest first. */
+    fun pendingSteeringItems(): List<String> = synchronized(textLock) { pendingSteering.toList() }
+
+    private fun drainSteering(): List<String> = synchronized(textLock) {
+        if (pendingSteering.isEmpty()) {
+            emptyList()
+        } else {
+            val drained = pendingSteering.toList()
+            pendingSteering.clear()
+            drained
+        }
     }
 
     // Concrete types on purpose: callers use the bridges' own APIs (project roots, hello,
@@ -256,6 +305,9 @@ object AgentRunHost {
                         // A recoverable stop is consumed here: the run continues instead of
                         // being reported as finished.
                         if (handleFailure(bridge, event)) return@collect
+                        // A finished session that still has a queued interjection continues
+                        // instead of ending, so the new instruction is really worked on.
+                        if (handleInterjection(bridge, event)) return@collect
                         record(event)
                         eventBus.emit(event)
                     }
@@ -310,6 +362,7 @@ object AgentRunHost {
         totalResumeAttempts = 0
         progressMark = 0
         userStopped = false
+        steeringRounds = 0
         retryJob?.cancel()
         retryJob = null
     }
@@ -371,6 +424,96 @@ object AgentRunHost {
     /** True when the run produced output since the last continuation was launched. */
     private fun hasProgressSinceResume(): Boolean =
         synchronized(textLock) { liveText.length } > progressMark
+
+    /**
+     * Turns a finished session into the next leg of the same task when the user added something.
+     *
+     * The session really did finish — this is not a failure path. The answer it produced stays in
+     * [liveText], so the continuation is handed the tail of that answer and asked to fold the new
+     * instruction into it instead of starting the task again.
+     *
+     * Returns true when the completion was consumed and must not reach the UI.
+     */
+    private fun handleInterjection(bridge: RuntimeBridge, event: RuntimeEvent): Boolean {
+        if (event !is RuntimeEvent.SessionCompleted) return false
+        if (!installed || userStopped) return false
+        val kind = runningKind ?: return false
+        if (registry.require(kind).runtime !== bridge) return false
+        val request = lastRequest ?: return false
+        if (!hasPendingSteering()) return false
+        // A bound keeps a chatty user from looping the task forever; past it the answer is
+        // reported normally and any further instruction starts a new turn.
+        if (steeringRounds >= MAX_STEERING_ROUNDS) {
+            clearSteering()
+            return false
+        }
+
+        val instructions = drainSteering()
+        if (instructions.isEmpty()) return false
+        steeringRounds += 1
+        continueWithInterjection(kind, request, instructions)
+        return true
+    }
+
+    private fun continueWithInterjection(
+        kind: AgentKind,
+        request: RunRequest,
+        instructions: List<String>,
+    ) {
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            emitStatus(
+                R.string.run_steering_applying,
+                instructions.joinToString(" · ").take(200),
+            )
+            keepProcessAlive(request.projectSlug)
+            // The interjection is not a recovery attempt, so the failure budget restarts: the
+            // continuation must not be refused because earlier reconnects used it up.
+            autoResumeAttempt = 0
+            progressMark = synchronized(textLock) { liveText.length }
+            try {
+                lastSessionId = registry.require(kind).runtime.startSession(
+                    projectId = request.projectId,
+                    projectSlug = request.projectSlug,
+                    projectKind = request.projectKind,
+                    prompt = request.prompt + interjectionSuffix(instructions),
+                    conversationHistory = request.conversationHistory,
+                    provider = request.provider,
+                    selectedSkill = request.selectedSkill,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                Log.e(TAG, "Could not continue with the interjection", error)
+                emitFailure(error.message ?: appContext.getString(R.string.run_resume_stopped))
+            }
+        }
+    }
+
+    /**
+     * Builds the block that carries the user's interjection into the running task.
+     *
+     * It always includes the tail of the answer that was already produced: that is what lets the
+     * agent connect the new instruction to the work in progress instead of restarting it.
+     */
+    private fun interjectionSuffix(instructions: List<String>): String = buildString {
+        append("\n\n<user_interjection>")
+        append('\n')
+        append("The user sent this while you were already working. It is an addition to the current")
+        append(" task, not a new task: fold it into the work already in progress.\n")
+        instructions.forEach { instruction ->
+            append("- ")
+            append(instruction)
+            append('\n')
+        }
+        val partial = synchronized(textLock) { liveText }.trim().takeLast(RESUME_PARTIAL_CHARS)
+        if (partial.isNotBlank()) {
+            append("\nWork already produced in this task (keep what is still correct):\n")
+            append(partial)
+            append('\n')
+        }
+        append("</user_interjection>")
+    }
 
     /** Waits out the backoff, waits for the network if needed, then continues the session. */
     private fun scheduleResume(
@@ -537,6 +680,8 @@ object AgentRunHost {
         totalResumeAttempts = 0
         progressMark = 0
         userStopped = false
+        steeringRounds = 0
+        clearSteering()
         lastSessionId = ""
         activeChatId = chatId
         runProjectId = projectId
@@ -591,6 +736,7 @@ object AgentRunHost {
      */
     fun stopRunning() {
         userStopped = true
+        clearSteering()
         retryJob?.cancel()
         retryJob = null
         lastRequest = null
@@ -604,6 +750,7 @@ object AgentRunHost {
         if (!installed) return
         // An explicit stop must never be turned into an automatic continuation.
         userStopped = true
+        clearSteering()
         retryJob?.cancel()
         retryJob = null
         lastRequest = null
@@ -626,4 +773,7 @@ object AgentRunHost {
      * carry the plan and the current file, small enough not to crowd the prompt budget.
      */
     private const val RESUME_PARTIAL_CHARS = 4_000
+
+    /** How many times one task may be continued because the user interjected. */
+    private const val MAX_STEERING_ROUNDS = 20
 }

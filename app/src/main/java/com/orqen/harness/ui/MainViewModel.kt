@@ -304,6 +304,19 @@ data class QueuedFollowUp(
     val selectedSkill: String? = null,
 )
 
+/**
+ * An instruction the user typed while the agent was already working.
+ *
+ * It is deliberately not a [QueuedFollowUp]: a follow-up waits for the whole task to end, while an
+ * interjection is folded into the task that is running right now, so the agent can connect it to
+ * the work it is in the middle of.
+ */
+data class LiveInterjection(
+    val id: String = UUID.randomUUID().toString(),
+    val text: String,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
 private data class TranscriptWrite(
     val projectId: String,
     val chatId: String,
@@ -413,6 +426,8 @@ data class AppUiState(
     val previewUrl: String? = null,
     val isRunning: Boolean = false,
     val queuedFollowUps: List<QueuedFollowUp> = emptyList(),
+    /** Instructions added while the run was already working; shown above the composer. */
+    val interjections: List<LiveInterjection> = emptyList(),
     /** Per-chat swarm settings; `enabled` stays on until the user turns it off. */
     val swarmConfig: com.orqen.harness.swarm.SwarmConfig = com.orqen.harness.swarm.SwarmConfig(chatId = ""),
     /** Live team run, rendered by the swarm activity groups and the context inspector. */
@@ -619,6 +634,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var lastOpenedAntigravityAuthUrl: String? = null
     private var activeRuntimeRequest: RuntimeRetryRequest? = null
     private val pendingFollowUps = java.util.ArrayDeque<QueuedFollowUp>()
+    private val pendingInterjections = java.util.ArrayDeque<LiveInterjection>()
     @Volatile private var steeringToFollowUp: Boolean = false
     private val failedApiKeyIds = mutableSetOf<String>()
     private val folderMetadataCache = java.util.concurrent.ConcurrentHashMap<String, FolderMetadata>()
@@ -7479,7 +7495,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // The typed text is being consumed, so its draft must not be restored later.
         clearChatDraft()
         if (state.value.isRunning || state.value.androidBuildRunning) {
-            queueFollowUp(project, prompt, attachments, selectedSkill)
+            // Files still need a real turn of their own, so they keep the follow-up queue.
+            // Plain text is folded into the running task instead, which is what the user means
+            // by "add this as well".
+            if (attachments.isEmpty() && prompt.isNotBlank() && state.value.isRunning) {
+                interjectPrompt(prompt)
+            } else {
+                queueFollowUp(project, prompt, attachments, selectedSkill)
+            }
             return
         }
         if (state.value.projectTerminalRunning) {
@@ -7494,6 +7517,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         startPrompt(project, prompt, attachments, selectedSkill)
+    }
+
+    /**
+     * Folds a newly typed instruction into the task that is already running.
+     *
+     * The run is never cancelled for this. The text is queued on [AgentRunHost], acknowledged in
+     * the transcript so the user can see it was taken, and applied the moment the current session
+     * finishes: the continuation carries both the answer produced so far and the new instruction,
+     * so the agent links them instead of starting over.
+     */
+    fun interjectPrompt(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val project = _state.value.activeProject
+        if (!_state.value.isRunning || project == null) {
+            // Nothing is running, so there is no work to fold this into: it becomes the next turn.
+            if (project != null) queueFollowUp(project, clean, emptyList(), null)
+            return
+        }
+        val item = LiveInterjection(text = clean)
+        synchronized(pendingInterjections) { pendingInterjections.addLast(item) }
+        AgentRunHost.submitSteering(clean)
+        val acknowledgement = str(R.string.an_interjection_ack, clean.take(160))
+        _state.update {
+            it.copy(
+                interjections = currentInterjections(),
+                messages = it.messages + ChatMessage(fromUser = false, text = acknowledgement),
+                toastMessage = str(R.string.an_interjection_queued),
+            )
+        }
+        persistMessages()
+    }
+
+    /** Removes an interjection that has not been applied yet. */
+    fun removeInterjection(id: String) {
+        val removed = synchronized(pendingInterjections) {
+            pendingInterjections.firstOrNull { it.id == id }?.also { pendingInterjections.remove(it) }
+        } ?: return
+        AgentRunHost.clearSteering()
+        currentInterjections().forEach { AgentRunHost.submitSteering(it.text) }
+        _state.update {
+            it.copy(
+                interjections = currentInterjections(),
+                toastMessage = str(R.string.an_interjection_pending),
+            )
+        }
+    }
+
+    private fun currentInterjections(): List<LiveInterjection> =
+        synchronized(pendingInterjections) { pendingInterjections.toList() }
+
+    private fun clearInterjections() {
+        synchronized(pendingInterjections) { pendingInterjections.clear() }
+        AgentRunHost.clearSteering()
+        _state.update { it.copy(interjections = emptyList()) }
     }
 
     private fun queueFollowUp(project: Project, prompt: String, attachments: List<ChatAttachment>, selectedSkill: String?) {
@@ -8537,6 +8615,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeRuntimeRequest = null
             failedApiKeyIds.clear()
             steeringToFollowUp = false
+            // The task is over, so anything still queued has been applied or dropped.
+            clearInterjections()
             // The buffer has already been flushed into the timeline; drop the batching
             // deadline too, so the next run's first token is written immediately.
             streamCoalescer.reset()

@@ -27,7 +27,12 @@ interface SwarmAgentExecutor {
     suspend fun plan(request: String, config: SwarmConfig): SwarmTaskGraph
 
     /** Runs one task on the given member's own session, context and tool state. */
-    suspend fun runTask(member: SwarmMember, task: SwarmTask, priorOutputs: Map<String, String>): SwarmTaskOutcome
+    suspend fun runTask(
+        member: SwarmMember,
+        task: SwarmTask,
+        priorOutputs: Map<String, String>,
+        config: SwarmConfig? = null,
+    ): SwarmTaskOutcome
 
     /** Lead merges the worker results into one answer. */
     suspend fun merge(request: String, config: SwarmConfig, outcomes: List<SwarmTaskOutcome>): String
@@ -96,7 +101,9 @@ class SwarmCoordinator(
         if (planIssue != null) return finishFailed(planIssue)
 
         // 2. Assign every task to a concrete member; unassigned tasks go to the workers in order.
-        val assigned = assignTasks(graph, config)
+        //    The graph is then coordinated so two tasks that edit the same file never run at the
+        //    same time: parallel work stays real, but it can no longer overwrite itself.
+        val assigned = SwarmTeamPlan.serializeSharedFiles(assignTasks(graph, config))
         _state.value = _state.value.copy(
             taskGraph = assigned,
             status = SwarmRunStatus.RUNNING,
@@ -122,8 +129,14 @@ class SwarmCoordinator(
 
         if (cancelled.get()) return finishCancelled()
 
-        // 4. A failed or blocked task means the team could not do the job.
-        if (!schedule.allSucceeded) {
+        // 4. Work the team did not finish is named, but it only ends the run when the team
+        //    produced nothing at all: throwing away finished work because one worker failed is
+        //    exactly the "the task never completes" behaviour this swarm exists to avoid.
+        val gaps = SwarmTeamPlan.gaps(
+            outcomes = schedule.outcomes,
+            titles = assigned.tasks.associate { it.id to it.title },
+        )
+        if (schedule.succeeded.isEmpty()) {
             val reason = when {
                 schedule.budgetExhausted -> "budget exhausted (${schedule.budgetStopReason})"
                 schedule.failed.isNotEmpty() -> "worker failed: ${schedule.failed.first().error.orEmpty()}"
@@ -133,20 +146,41 @@ class SwarmCoordinator(
         }
 
         // 5. Lead merges the results.
-        _state.value = _state.value.copy(status = SwarmRunStatus.MERGING, phaseLabel = "merging")
+        _state.value = _state.value.copy(
+            status = SwarmRunStatus.MERGING,
+            phaseLabel = "merging",
+            gaps = gaps,
+        )
         val merged = try {
             executor.merge(request, config, schedule.outcomes)
         } catch (error: kotlinx.coroutines.CancellationException) {
             return finishCancelled()
         } catch (error: Throwable) {
-            return finishFailed("merge failed: ${error.message.orEmpty()}", schedule)
+            // The workers already produced real results; report them as they are.
+            return finishCompleted(SwarmTeamPlan.withGaps(localFallbackSummary(schedule), gaps), gaps)
         }
 
         // 6. Only now is the run complete.
+        return finishCompleted(SwarmTeamPlan.withGaps(merged, gaps), gaps)
+    }
+
+    /** Deterministic answer used when the lead cannot merge its own team's results. */
+    private fun localFallbackSummary(schedule: SwarmScheduleResult): String = buildString {
+        appendLine("## Team results")
+        appendLine()
+        schedule.succeeded.forEach { outcome ->
+            appendLine("### ${outcome.taskId}")
+            appendLine(outcome.output.trim())
+            appendLine()
+        }
+    }.trim()
+
+    private fun finishCompleted(summary: String, gaps: List<String>): SwarmRunState {
         val completed = _state.value.copy(
             status = SwarmRunStatus.COMPLETED,
-            phaseLabel = "completed",
-            leadSummary = merged,
+            phaseLabel = if (gaps.isEmpty()) "completed" else "completed-with-gaps",
+            leadSummary = summary,
+            gaps = gaps,
             finishedAtMillis = clock(),
         )
         _state.value = completed
@@ -171,7 +205,28 @@ class SwarmCoordinator(
             )
         markWorker(member.id, SwarmWorkerStatus.RUNNING)
         val outcome = try {
-            executor.runTask(member, task, outputs.toMap())
+            var attempt = executor.runTask(member, task, outputs.toMap(), config)
+            // A worker that failed for a recoverable reason gets one repair attempt with its own
+            // error fed back. Without it a single dropped socket or one malformed reply leaves a
+            // permanent hole in the team's work.
+            if (!attempt.succeeded && canRepair(attempt)) {
+                val repair = task.copy(
+                    title = "Repair: ${task.title}",
+                    detail = buildString {
+                        if (task.detail.isNotBlank()) {
+                            appendLine(task.detail)
+                            appendLine()
+                        }
+                        appendLine("Your previous attempt at this task failed with:")
+                        appendLine(attempt.error.orEmpty().take(1_500))
+                        append("Do the whole task again and return the complete result.")
+                    },
+                )
+                val repaired = executor.runTask(member, repair, outputs.toMap(), config)
+                // The repair is still the same unit of work, so it keeps the original task id.
+                attempt = repaired.copy(taskId = task.id)
+            }
+            attempt
         } catch (cancellation: kotlinx.coroutines.CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
@@ -190,6 +245,24 @@ class SwarmCoordinator(
             outcome = outcome,
         )
         return outcome
+    }
+
+    /**
+     * True when a failed task is worth one more attempt.
+     *
+     * Repeating a request that was rejected for its credentials or for a missing model just burns
+     * the budget twice, so only transport/format/unknown failures are repaired.
+     */
+    private fun canRepair(outcome: SwarmTaskOutcome): Boolean {
+        if (outcome.status != SwarmTaskStatus.FAILED) return false
+        val reason = outcome.error.orEmpty()
+        if (reason.isBlank()) return true
+        return when (com.orqen.harness.runtime.RunFailureClassifier.classify(reason)) {
+            com.orqen.harness.runtime.RunFailureKind.TRANSIENT,
+            com.orqen.harness.runtime.RunFailureKind.UNKNOWN,
+            -> true
+            else -> false
+        }
     }
 
     private fun validateGraph(graph: SwarmTaskGraph): String? = when {

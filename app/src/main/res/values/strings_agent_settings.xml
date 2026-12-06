@@ -78,4 +78,11 @@
     <string name="run_resume_reason_config">runtime problem</string>
     <string name="run_resume_reason_cancelled">stopped by the user</string>
     <string name="run_resume_reason_unknown">unexpected error</string>
+    <!-- Interjection: a message the user sends while the agent is already working. -->
+    <string name="run_steering_applying">Applying your new instruction</string>
+    <string name="an_interjection_queued">New instruction added to the queue</string>
+    <string name="an_interjection_ack">Understood. I will add this to the task already running: %1$s</string>
+    <string name="an_interjection_title">Added while working</string>
+    <string name="an_interjection_pending">Waiting for the current step to finish</string>
+    <string name="an_interjection_remove">Remove this instruction</string>
 </resources>

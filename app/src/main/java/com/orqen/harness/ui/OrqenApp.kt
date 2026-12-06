@@ -451,6 +451,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onEditAssistantCopy = viewModel::editAssistantMessageCopy,
                 onSteerFollowUp = viewModel::steerQueuedFollowUp,
                 onRemoveFollowUp = viewModel::removeQueuedFollowUp,
+                onRemoveInterjection = viewModel::removeInterjection,
                 onApproval = viewModel::answerApproval,
                 onRefreshFiles = viewModel::refreshProjectFiles,
                 onLoadProjectDirectory = viewModel::loadProjectDirectory,
@@ -4667,6 +4668,7 @@ private fun WorkspaceScreen(
     onEditAssistantCopy: (String, String) -> Unit,
     onSteerFollowUp: (String) -> Unit,
     onRemoveFollowUp: (String) -> Unit,
+    onRemoveInterjection: (String) -> Unit,
     onApproval: (Boolean) -> Unit,
     onRefreshFiles: () -> Unit,
     onLoadProjectDirectory: (String) -> Unit,
@@ -5282,6 +5284,8 @@ private fun WorkspaceScreen(
                     queuedFollowUps = state.queuedFollowUps,
                     onSteerFollowUp = onSteerFollowUp,
                     onRemoveFollowUp = onRemoveFollowUp,
+                    interjections = state.interjections,
+                    onRemoveInterjection = onRemoveInterjection,
                     activeCloudBuild = state.cloudBuild?.takeIf { it.status.isActive },
                     pendingCloudCompletion = state.pendingCloudCompletion,
                     onInstallCloudApk = onInstallCloudApk,
@@ -6892,6 +6896,9 @@ private fun ChatTab(
     queuedFollowUps: List<QueuedFollowUp> = emptyList(),
     onSteerFollowUp: (String) -> Unit = {},
     onRemoveFollowUp: (String) -> Unit = {},
+    /** Instructions added while the run was already working, still waiting to be applied. */
+    interjections: List<LiveInterjection> = emptyList(),
+    onRemoveInterjection: (String) -> Unit = {},
     readOnly: Boolean = false,
     readOnlyBlocked: Boolean = false,
     onContinueHere: () -> Unit = {},
@@ -7109,6 +7116,23 @@ private fun ChatTab(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
+                if (interjections.isNotEmpty()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 140.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        interjections.forEach { interjection ->
+                            InterjectionCard(
+                                interjection = interjection,
+                                onRemove = { onRemoveInterjection(interjection.id) },
+                            )
+                        }
+                    }
+                }
                 if (queuedFollowUps.isNotEmpty()) {
                     Column(
                         Modifier
@@ -7284,6 +7308,66 @@ private fun ChatTab(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Shows one instruction that was added while the agent was already working.
+ *
+ * It is visually distinct from a queued follow-up on purpose: this text is folded into the running
+ * task, so it is already being acted on rather than waiting for the current task to end.
+ */
+@Composable
+private fun InterjectionCard(
+    interjection: LiveInterjection,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Default.PlayArrow,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.size(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.an_interjection_title),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    interjection.text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    stringResource(R.string.an_interjection_pending),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onRemove, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = stringResource(R.string.an_interjection_remove),
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
