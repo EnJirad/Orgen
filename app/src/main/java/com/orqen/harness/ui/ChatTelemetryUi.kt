@@ -548,9 +548,6 @@ fun CompactTurnUsageFooter(
 @Composable
 private fun buildFooterLine(telemetry: TurnTelemetry, config: TelemetryDisplayConfig): String {
     val parts = mutableListOf<String>()
-    if (telemetry.provider.startsWith("AiPASS", ignoreCase = true)) {
-        parts += stringResource(R.string.aipass_two_agents_badge)
-    }
     if (config.showCachePercentage) {
         telemetry.cacheHitRate?.let { rate ->
             parts += stringResource(R.string.telemetry_cache_hit_pct, rate.toString())

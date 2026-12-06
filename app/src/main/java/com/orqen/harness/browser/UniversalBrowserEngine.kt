@@ -28,7 +28,6 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.orqen.harness.aipass.AiPassCustomTabsLauncher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -50,7 +49,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Shared process-scoped Universal Browser Engine used by:
  * - All projects (isolated per `projectId`)
- * - All chat sessions and all AI providers (Claude Code, DeepSeek, Antigravity, AiPASS)
+ * - All chat sessions and all AI providers (Claude Code, DeepSeek, Antigravity)
  * - Manual user browsing, local dev server previews, web research, and automated UI testing
  */
 class UniversalBrowserEngine private constructor(
@@ -328,7 +327,7 @@ class UniversalBrowserEngine private constructor(
                                 when (BrowserSecurityPolicy.decideNavigation(popupUrl)) {
                                     BrowserNavigationDecision.ALLOW_IN_WEBVIEW -> hostView.loadUrl(popupUrl)
                                     BrowserNavigationDecision.OPEN_IN_CUSTOM_TAB -> {
-                                        AiPassCustomTabsLauncher.launch(contextForCustomTabs ?: appContext, popupUrl)
+                                        BrowserCustomTabsLauncher.launch(contextForCustomTabs ?: appContext, popupUrl)
                                     }
                                     BrowserNavigationDecision.BLOCK -> Unit
                                 }
@@ -369,7 +368,7 @@ class UniversalBrowserEngine private constructor(
                     return when (BrowserSecurityPolicy.decideNavigation(target)) {
                         BrowserNavigationDecision.ALLOW_IN_WEBVIEW -> false
                         BrowserNavigationDecision.OPEN_IN_CUSTOM_TAB -> {
-                            AiPassCustomTabsLauncher.launch(contextForCustomTabs ?: appContext, target)
+                            BrowserCustomTabsLauncher.launch(contextForCustomTabs ?: appContext, target)
                             true
                         }
                         BrowserNavigationDecision.BLOCK -> true
@@ -918,6 +917,88 @@ class UniversalBrowserEngine private constructor(
         return filtered
     }
 
+    /**
+     * Returns the live DOM HTML of the page, or of one element when [selector] is given.
+     *
+     * Honest scope: this is the DOM exactly as the shared WebView currently holds it, truncated so
+     * an enormous page cannot flood the model's context. It is a real DOM read, not a
+     * DevTools-protocol dump.
+     */
+    suspend fun getPageDom(
+        projectId: String,
+        selector: String? = null,
+        tabId: String? = null,
+        maxChars: Int = 20_000,
+    ): String = opMutex.withLock {
+        val tab = resolveTab(projectId, tabId)
+        val script = if (selector.isNullOrBlank()) {
+            "document.documentElement ? document.documentElement.outerHTML : ''"
+        } else {
+            "(function(){var el=document.querySelector(${JSONObject.quote(selector)});return el?el.outerHTML:'';})()"
+        }
+        val eval = evalRawJs(projectId, tab.tabId, script)
+        val label = selector?.takeIf { it.isNotBlank() } ?: "document"
+        recordActivity(projectId, tab.tabId, "browser_get_dom", label, ok = eval.ok)
+        val html = eval.value ?: eval.error ?: ""
+        val budget = maxChars.coerceIn(1_000, 120_000)
+        if (html.length > budget) html.take(budget) + "\n[... truncated at $budget chars]" else html
+    }
+
+    /** Opens [url] in the user's own browser (Custom Tabs) instead of this WebView. */
+    fun openInExternalBrowser(projectId: String, url: String, tabId: String? = null): Boolean {
+        val tab = resolveTab(projectId, tabId)
+        val target = url.ifBlank { tab.url }
+        if (target.isBlank()) return false
+        val opened = BrowserCustomTabsLauncher.launch(appContext, target)
+        recordActivity(projectId, tab.tabId, "browser_open_external", target, ok = opened)
+        return opened
+    }
+
+    /**
+     * Reports the measured health of the shared browser session.
+     *
+     * Only observable facts are included. Anything Android WebView cannot see is listed in
+     * [BrowserRuntimeDiagnostics.limitations] rather than fabricated.
+     */
+    fun runtimeDiagnostics(projectId: String, tabId: String? = null): BrowserRuntimeDiagnostics {
+        val tab = resolveTab(projectId, tabId)
+        val console = _consoleLogs.value
+        val network = _networkLogs.value
+        val consoleErrors = console.filter { it.level.equals("error", ignoreCase = true) }
+        val networkErrors = network.filter { it.isError }
+        return BrowserRuntimeDiagnostics(
+            tabId = tab.tabId,
+            url = tab.url,
+            title = tab.title,
+            isLoading = tab.isLoading,
+            progress = tab.progress,
+            rendererGeneration = tab.rendererGeneration,
+            retainedWebView = webViews.containsKey(tab.tabId),
+            canGoBack = tab.canGoBack,
+            canGoForward = tab.canGoForward,
+            viewportLabel = "${tab.viewport.preset.label} ${tab.viewport.effectiveWidthDp ?: "auto"}x${tab.viewport.effectiveHeightDp ?: "auto"}",
+            lastError = tab.lastError,
+            tabsOpen = tabsForProject(projectId).size,
+            agentControlling = _isAgentControlling.value,
+            agentStatus = _agentStatusText.value,
+            consoleEntries = console.size,
+            consoleErrors = consoleErrors.size,
+            networkEntries = network.size,
+            networkErrors = networkErrors.size,
+            consoleErrorSamples = consoleErrors.takeLast(8).map { it.message.take(240) },
+            networkErrorSamples = networkErrors.takeLast(8).map { entry ->
+                "${entry.method} ${entry.statusCode ?: "ERR"} ${entry.url}${entry.errorDetail?.let { " [$it]" }.orEmpty()}"
+            },
+            recentActivity = _activity.value
+                .filter { it.projectId == projectId }
+                .takeLast(10)
+                .reversed()
+                .map { "${it.action}: ${it.detail}" },
+            usage = _usageMetrics.value,
+            limitations = BROWSER_DIAGNOSTIC_LIMITATIONS,
+        )
+    }
+
     suspend fun clearCookiesAndSiteData(projectId: String) = withContext(Dispatchers.Main) {
         runCatching {
             CookieManager.getInstance().removeAllCookies(null)
@@ -1069,6 +1150,19 @@ class UniversalBrowserEngine private constructor(
     companion object {
         const val DEFAULT_PROJECT_ID = "default"
         private const val MAX_LOG_ENTRIES = 250
+
+        /**
+         * What this browser honestly cannot observe on Android.
+         *
+         * Reported by `browser_runtime_diagnostics` so a model never mistakes an absent value for
+         * a clean result, and never receives invented DevTools data.
+         */
+        private val BROWSER_DIAGNOSTIC_LIMITATIONS = listOf(
+            "Android WebView does not expose the full Chrome DevTools Protocol.",
+            "JS fetch/XHR response bodies are not intercepted; only resource-level HTTP status and errors are recorded.",
+            "Cross-origin iframe internals and service-worker caches are not inspectable.",
+            "Screenshot capture uses the WebView drawing surface, not a DevTools page capture.",
+        )
 
         @Volatile
         private var instance: UniversalBrowserEngine? = null

@@ -62,6 +62,26 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("primary_agent_kind", "") ?: ""
         set(value) { preferences.edit().putString("primary_agent_kind", value).apply() }
 
+    /**
+     * Removes every preference owned by the retired AiPASS provider and repairs a saved
+     * selection of it. Returns true when anything changed.
+     *
+     * Only AiPASS keys are deleted; project data, chat history and the sessions of every other
+     * provider are untouched.
+     */
+    fun migrateRemovedAiPass(): Boolean {
+        val repairedAgent = LegacyAiPassState.repairedAgentId(preferences.getString("agent_kind", null))
+        val repairedPrimary = LegacyAiPassState.repairedAgentId(preferences.getString("primary_agent_kind", null))
+        val staleKeys = preferences.all.keys.filter(LegacyAiPassState::isAiPassDataKey)
+        if (repairedAgent == null && repairedPrimary == null && staleKeys.isEmpty()) return false
+        preferences.edit().apply {
+            repairedAgent?.let { putString("agent_kind", it) }
+            if (repairedPrimary != null) remove("primary_agent_kind")
+            staleKeys.forEach { remove(it) }
+        }.apply()
+        return true
+    }
+
     var antigravityModel: String
         get() = preferences.getString("agent_antigravity_model", "") ?: ""
         set(value) { preferences.edit().putString("agent_antigravity_model", value).apply() }
@@ -175,13 +195,6 @@ class AppPreferences(private val context: Context) {
             .apply()
     }
 
-    fun loadAiPassConfig(): com.orqen.harness.aipass.AiPassProviderConfig {
-        val raw = preferences.getString("aipass_provider_config", null) ?: return com.orqen.harness.aipass.AiPassProviderConfig.DEFAULT
-        return runCatching {
-            com.orqen.harness.aipass.AiPassProviderConfig.fromJson(org.json.JSONObject(raw))
-        }.getOrDefault(com.orqen.harness.aipass.AiPassProviderConfig.DEFAULT)
-    }
-
     /**
      * Swarm settings are stored per chat, so turning the team on in one conversation never changes
      * another conversation's agent mode.
@@ -204,35 +217,6 @@ class AppPreferences(private val context: Context) {
     fun clearSwarmConfig(chatId: String) {
         if (chatId.isBlank()) return
         preferences.edit().remove("swarm_config_$chatId").apply()
-    }
-
-    fun saveAiPassConfig(config: com.orqen.harness.aipass.AiPassProviderConfig) {
-        preferences.edit()
-            .putString("aipass_provider_config", config.sanitized().toJson().toString())
-            .apply()
-    }
-
-    fun loadAiPassSessionSnapshot(sessionKey: String): com.orqen.harness.aipass.AiPassSessionSnapshot? {
-        if (sessionKey.isBlank()) return null
-        val raw = preferences.getString("aipass_session_$sessionKey", null) ?: return null
-        return runCatching {
-            val obj = org.json.JSONObject(raw)
-            com.orqen.harness.aipass.AiPassSessionSnapshot(
-                sessionKey = sessionKey,
-                config = com.orqen.harness.aipass.AiPassProviderConfig.fromJson(obj.getJSONObject("config")),
-                capturedAtMillis = obj.optLong("capturedAtMillis", 0L),
-            )
-        }.getOrNull()
-    }
-
-    fun saveAiPassSessionSnapshot(snapshot: com.orqen.harness.aipass.AiPassSessionSnapshot) {
-        if (snapshot.sessionKey.isBlank()) return
-        val obj = org.json.JSONObject()
-            .put("capturedAtMillis", snapshot.capturedAtMillis)
-            .put("config", snapshot.config.sanitized().toJson())
-        preferences.edit()
-            .putString("aipass_session_${snapshot.sessionKey}", obj.toString())
-            .apply()
     }
 
     var githubLogin: String

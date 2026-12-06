@@ -554,10 +554,6 @@ data class AppUiState(
     /** Persisted display preferences for minimal chat & collapsible telemetry. */
     val telemetryDisplayConfig: com.orqen.harness.intelligence.TelemetryDisplayConfig =
         com.orqen.harness.intelligence.TelemetryDisplayConfig.DEFAULT,
-    /** Isolated configuration for the native AiPASS composite provider. */
-    val aiPassConfig: com.orqen.harness.aipass.AiPassProviderConfig =
-        com.orqen.harness.aipass.AiPassProviderConfig.DEFAULT,
-    val hasSavedAiPassSecret: Boolean = false,
     /** Pending AI summary waiting for Cloud Build APK before unified publication & notification. */
     val pendingCloudCompletion: com.orqen.harness.cloud.PendingCloudCompletion? = null,
 )
@@ -572,6 +568,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val vault = ApiKeyVault(application)
     private val preferences = AppPreferences(application)
+
+    init {
+        // A device that still has the retired AiPASS provider selected must be repaired before
+        // initialAgentKind and the first UI state are built.
+        preferences.migrateRemovedAiPass()
+        com.orqen.harness.data.LegacyAiPassState.vaultProviderIds().forEach { vault.remove(it) }
+    }
 
     /** Context limits, permission modes, remembered approvals and resume prompts. */
     private val agentSettings by lazy { com.orqen.harness.data.AgentSettingsStore(preferences) }
@@ -695,9 +698,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             backupFeatureSeen = preferences.backupFeatureSeen,
             intelligenceConfig = preferences.loadIntelligenceConfig(),
             telemetryDisplayConfig = preferences.loadTelemetryDisplayConfig(),
-            aiPassConfig = preferences.loadAiPassConfig(),
             allCloudBuilds = cloudStore.records().sortedByDescending { it.updatedAtMillis },
-            hasSavedAiPassSecret = vault.contains(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY),
             githubActionsBuildOnly = cloudStore.buildOnlyEnabled,
         ),
     ).also {
@@ -2464,7 +2465,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _state.value
         return when (current.agentKind) {
             AgentKind.ANTIGRAVITY -> current.antigravityModel.ifBlank { current.provider.model }
-            AgentKind.AIPASS -> current.aiPassConfig.executorModel.ifBlank { current.provider.model }
             else -> current.provider.model
         }
     }
@@ -2474,7 +2474,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _state.value
         return when (current.agentKind) {
             AgentKind.ANTIGRAVITY -> "ANTIGRAVITY"
-            AgentKind.AIPASS -> "AIPASS"
             else -> current.provider.kind.name
         }
     }
@@ -2865,60 +2864,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         swarmJob?.cancel()
         swarmJob = null
         _state.update { it.copy(swarmRun = null) }
-    }
-
-    fun saveAiPassConfig(config: com.orqen.harness.aipass.AiPassProviderConfig, secret: String) {
-        val safe = config.sanitized()
-        preferences.saveAiPassConfig(safe)
-        if (secret.isNotBlank()) {
-            vault.put(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY, secret.trim())
-        }
-        val sessionKey = activeTelemetrySessionKey()
-        if (sessionKey.isNotBlank() && sessionKey != "/") {
-            preferences.saveAiPassSessionSnapshot(
-                com.orqen.harness.aipass.AiPassSessionSnapshot(sessionKey, safe),
-            )
-        }
-        _state.update {
-            it.copy(
-                aiPassConfig = safe,
-                hasSavedAiPassSecret = vault.contains(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY),
-            )
-        }
-    }
-
-    fun activateAiPass(config: com.orqen.harness.aipass.AiPassProviderConfig, secret: String) {
-        if (_state.value.isRunning) {
-            _state.update { it.copy(toastMessage = str(R.string.vm_stop_agent_before_switching)) }
-            return
-        }
-        saveAiPassConfig(config, secret)
-        selectAgent(AgentKind.AIPASS)
-    }
-
-    suspend fun testAiPassConnection(
-        config: com.orqen.harness.aipass.AiPassProviderConfig,
-        secret: String,
-    ): com.orqen.harness.aipass.AiPassTransportResult = withContext(Dispatchers.IO) {
-        val effectiveSecret = secret.trim().ifBlank {
-            vault.get(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY).orEmpty()
-        }
-        com.orqen.harness.aipass.AiPassBridgeAdapter().testConnection(config.sanitized(), effectiveSecret)
-    }
-
-    /**
-     * Asks the connected AiPASS surface for its real model catalog. Returns the honest failure
-     * reason when the provider does not expose one, instead of inventing model ids.
-     */
-    suspend fun discoverAiPassModels(
-        config: com.orqen.harness.aipass.AiPassProviderConfig,
-        secret: String,
-    ): com.orqen.harness.aipass.AiPassModelCatalog = withContext(Dispatchers.IO) {
-        val effectiveSecret = secret.trim().ifBlank {
-            vault.get(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY).orEmpty()
-        }
-        com.orqen.harness.aipass.AiPassBridgeAdapter()
-            .discoverModelsDetailed(config.sanitized(), effectiveSecret)
     }
 
     /** Live per-session context telemetry map; observed only by the compact context indicator. */
@@ -8005,10 +7950,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopTask() {
         val buildActive = cloudBuildJob?.isActive == true
-        if (!_state.value.isRunning && !buildActive) return
+        // The host is consulted as well as the screen state: the two can disagree — a task that
+        // is reconnecting has no screen state of its own, and a stop that returns early here is
+        // a stop button that does nothing.
+        val hostBusy = AgentRunHost.isRunning || AgentRunHost.isResuming
+        if (!_state.value.isRunning && !buildActive && !hostBusy) return
         steeringToFollowUp = false
         pendingFollowUps.clear()
-        _state.update { it.copy(queuedFollowUps = emptyList()) }
+        _state.update {
+            it.copy(
+                queuedFollowUps = emptyList(),
+                // Clearing this here, not only on the terminal event, is what makes the button
+                // take effect on a task whose session never answers. The terminal event still
+                // arrives and is ignored while `isRunning` is false, so no duplicate message.
+                isRunning = false,
+                liveThinking = false,
+            )
+        }
         if (buildActive) cancelCloudBuild()
         AgentRunHost.stop(_state.value.agentKind)
         _state.value.activeProject?.let { clearAgentRunMarker(it.id) }
@@ -8729,15 +8687,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             kotlinx.coroutines.delay(300)
-            request.runtime.startSession(
-                request.project.id,
-                request.project.slug,
-                request.project.kind,
-                request.prompt,
-                request.history,
-                request.provider,
-                request.selectedSkill,
-            )
+            // Rotate through the same supervisor that owns every other run. Starting the
+            // bridge directly here used to create a second, unsupervised session: no watchdog
+            // was armed for it, so a rotated key that then stalled waited for ever. The host
+            // also keeps the current task's request intact, so the work continues rather than
+            // starting from nothing.
+            val started = AgentRunHost.startSession(
+                kind = current.agentKind,
+                chatId = current.activeChatId,
+                projectId = request.project.id,
+                projectSlug = request.project.slug,
+                projectKind = request.project.kind,
+                prompt = request.prompt,
+                conversationHistory = request.history,
+                provider = request.provider,
+                selectedSkill = request.selectedSkill,
+            ) { error ->
+                _state.update {
+                    it.copy(
+                        isRunning = false,
+                        liveThinking = false,
+                        toastMessage = error.message ?: str(R.string.cloud_build_failed_title),
+                    )
+                }
+            }
+            if (!started) {
+                // The host was not installed (should not happen); fall back to the bridge.
+                request.runtime.startSession(
+                    request.project.id,
+                    request.project.slug,
+                    request.project.kind,
+                    request.prompt,
+                    request.history,
+                    request.provider,
+                    request.selectedSkill,
+                )
+            }
         }
         return true
     }

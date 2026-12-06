@@ -249,14 +249,13 @@ data class SwarmProviderCapability(
  * Static capability table for the agent runtimes shipped with the app.
  *
  * The CLI runtimes start one OS process per session and their bridges hold per-instance state,
- * so the app can genuinely run several of them at once. AI Pass drives a single WebView chat
- * surface, so it is pinned to one session; claiming otherwise would fake parallelism.
+ * so the app can genuinely run several of them at once. Provider-backed members are independent
+ * HTTPS sessions, so they can run in parallel as well.
  */
 object SwarmCapabilities {
     const val CLAUDE_CODE = "claude-code"
     const val DEEPSEEK_HARNESS = "deepseek-harness"
     const val ANTIGRAVITY = "antigravity"
-    const val AIPASS = "aipass"
 
     /** Process-per-session runtimes: real OS-level parallelism. */
     private const val PROCESS_CONCURRENCY = 4
@@ -273,12 +272,6 @@ object SwarmCapabilities {
             maxConcurrentSessions = PROCESS_CONCURRENCY,
             verified = true,
             note = "process-per-session",
-        )
-        AIPASS -> SwarmProviderCapability(
-            providerKind = stableId,
-            maxConcurrentSessions = 1,
-            verified = true,
-            note = "single-webview-session",
         )
         else -> if (SwarmProviderIds.isProviderBacked(stableId)) {
             SwarmProviderCapability(

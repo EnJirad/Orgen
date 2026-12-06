@@ -189,6 +189,15 @@ class AntigravityRuntimeBridge(
     private val finished = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var activeProcess: Process? = null
     @Volatile private var activeSessionId: String? = null
+    /**
+     * Bumped by every stop request.
+     *
+     * `startSession` runs under `NonCancellable`, so a stop cannot interrupt it; and it used to
+     * reset `userStopRequested = false`, wiping a stop that arrived while the session was still
+     * being prepared. A session remembers the epoch it started in and aborts when it changed,
+     * which is what makes the stop button work during a reconnect.
+     */
+    @Volatile private var stopEpoch: Int = 0
     @Volatile private var userStopRequested = false
     @Volatile private var foregroundResultPosted = false
     @Volatile private var activeProjectSlug = ""
@@ -321,6 +330,9 @@ class AntigravityRuntimeBridge(
     ): String = withContext(Dispatchers.IO + NonCancellable) {
         val sessionId = UUID.randomUUID().toString()
         val sessionStartedAtMillis = System.currentTimeMillis()
+        // A stop that arrived while this session was being prepared must survive the reset
+        // below, so the epoch is read first and honoured again before anything is launched.
+        val epochAtStart = stopEpoch
         activeSessionId = sessionId
         userStopRequested = false
         foregroundResultPosted = false
@@ -331,6 +343,11 @@ class AntigravityRuntimeBridge(
         eventBus.emit(RuntimeEvent.SessionStarted(sessionId))
         if (!installer.isAgentInstalled(com.orqen.harness.model.AgentKind.ANTIGRAVITY)) {
             emitFailure(sessionId, "Antigravity CLI is not installed. Open Settings → Coding agent to install it.")
+            return@withContext sessionId
+        }
+        if (stopEpoch != epochAtStart) {
+            // The user pressed stop while this session was starting: end it before it can run.
+            emitFailure(sessionId, STOPPED_BY_USER)
             return@withContext sessionId
         }
 
@@ -527,7 +544,28 @@ class AntigravityRuntimeBridge(
         }
     }
 
-    override suspend fun stopActiveSession() = activeSessionId?.let { stopSession(it) } ?: Unit
+    override suspend fun stopActiveSession() {
+        // Recorded before anything else: a session that is still starting must see this and
+        // abort, otherwise pressing stop during a reconnect has no effect at all.
+        stopEpoch += 1
+        userStopRequested = true
+        val sessionId = activeSessionId
+        if (sessionId != null) {
+            stopSession(sessionId)
+        } else {
+            killRunningProcess()
+        }
+    }
+
+    /** Ends whatever process is running, for a stop that arrives before a session registers. */
+    private suspend fun killRunningProcess() = withContext(Dispatchers.IO) {
+        activeProcess?.let { running ->
+            runCatching { running.destroy() }
+            delay(500)
+            if (running.isAlive) runCatching { running.destroyForcibly() }
+        }
+        Unit
+    }
 
     override suspend fun undoLastChanges(projectId: String): Boolean = withContext(Dispatchers.IO) {
         val checkpoint = checkpoints.checkpointDir(projectId)

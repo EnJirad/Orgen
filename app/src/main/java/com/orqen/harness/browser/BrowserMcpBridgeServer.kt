@@ -15,9 +15,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Built-in loopback-only (`127.0.0.1`) Streamable HTTP MCP Server exposing all 26
+ * Built-in loopback-only (`127.0.0.1`) Streamable HTTP MCP Server exposing every
  * Universal AI Browser Tools (`orqen_browser`) to EVERY coding agent inside Orqen:
- * Claude Code, DeepSeek Harness, Antigravity, and AiPASS.
+ * Claude Code, DeepSeek Harness and Antigravity.
  *
  * Security guarantees:
  * - Binds strictly to `127.0.0.1` on an ephemeral OS-assigned port (never public).

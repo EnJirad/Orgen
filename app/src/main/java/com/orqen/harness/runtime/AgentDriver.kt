@@ -45,7 +45,6 @@ class AgentRegistry(drivers: List<AgentDriver>) {
             claude: RuntimeBridge,
             deepSeek: RuntimeBridge,
             antigravity: RuntimeBridge,
-            aiPass: RuntimeBridge? = null,
         ) = AgentRegistry(
             buildList {
                 add(
@@ -84,18 +83,6 @@ class AgentRegistry(drivers: List<AgentDriver>) {
                             AgentCapability.MODEL_PICKER,
                             AgentCapability.REASONING_EFFORT,
                             AgentCapability.RESUME,
-                        ),
-                    ),
-                )
-                add(
-                    BuiltInAgentDriver(
-                        AgentKind.AIPASS,
-                        aiPass ?: claude,
-                        setOf(
-                            AgentCapability.API_KEY,
-                            AgentCapability.MODEL_PICKER,
-                            AgentCapability.REASONING_EFFORT,
-                            AgentCapability.INTERACTIVE_APPROVALS,
                         ),
                     ),
                 )

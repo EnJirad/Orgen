@@ -106,6 +106,10 @@ object BrowserSecurityPolicy {
             "browser_snapshot", "browser_get_text", "browser_get_links", "browser_find",
             "browser_screenshot", "browser_console", "browser_network", "browser_dom_inspect",
             "browser_tabs", "browser_search", "browser_wait",
+            // Canonical read-only names.
+            "browser_read", "browser_get_dom", "browser_get_logs", "browser_wait_for",
+            "browser_get_url", "browser_inspect_element", "browser_network_logs",
+            "browser_runtime_diagnostics",
             -> BrowserActionRisk.SAFE_READ
             else -> BrowserActionRisk.STANDARD_INTERACTION
         }

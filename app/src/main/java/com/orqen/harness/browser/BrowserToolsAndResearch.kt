@@ -25,8 +25,8 @@ data class BrowserToolCallResult(
 )
 
 /**
- * Central registry of all 26 Universal AI Browser Tools exposed to every
- * coding agent (Claude Code, DeepSeek Harness, Antigravity, AiPASS).
+ * Central registry of every Universal AI Browser Tool exposed to every
+ * coding agent (Claude Code, DeepSeek Harness, Antigravity).
  */
 object BrowserToolRegistry {
 
@@ -192,6 +192,82 @@ object BrowserToolRegistry {
             inputSchema = objSchema(mapOf("query" to strProp("Search query."), "tab_id" to strProp("Optional tab ID.")), required = listOf("query")),
             readOnly = true,
         ),
+
+        // ---------------------------------------------------------------------------------
+        // Canonical agent-facing names.
+        //
+        // The tools above grew organically; these are the names the agent contract specifies and
+        // they all execute against the same shared WebView rather than a private one. Each entry
+        // is a real implementation (not a label) — see [BrowserToolExecutor.execute].
+        // ---------------------------------------------------------------------------------
+        BrowserToolSpec(
+            name = "browser_read",
+            description = "Read the current page as clean, deduplicated visible text, framed as untrusted web data. Use this to read an article or a rendered page.",
+            inputSchema = objSchema(mapOf("max_chars" to intProp("Maximum characters to return (default 4000)."), "tab_id" to strProp("Optional tab ID."))),
+            readOnly = true,
+        ),
+        BrowserToolSpec(
+            name = "browser_get_dom",
+            description = "Return the live DOM HTML of the current page, or of a single element when selector is given. Truncated to a safe budget.",
+            inputSchema = objSchema(mapOf("selector" to strProp("Optional CSS selector; omit for the whole document."), "max_chars" to intProp("Maximum characters (default 20000)."), "tab_id" to strProp("Optional tab ID."))),
+            readOnly = true,
+        ),
+        BrowserToolSpec(
+            name = "browser_eval",
+            description = "Evaluate a JavaScript expression or IIFE in the shared page context and return its real result.",
+            inputSchema = objSchema(mapOf("script" to strProp("JavaScript expression or IIFE to evaluate."), "tab_id" to strProp("Optional tab ID.")), required = listOf("script")),
+        ),
+        BrowserToolSpec(
+            name = "browser_get_logs",
+            description = "Read real WebView console logs, optionally filtered by level (error, warning, log).",
+            inputSchema = objSchema(mapOf("level" to strProp("Optional level filter: error, warning, log."), "clear" to boolProp("Clear logs after reading."))),
+            readOnly = true,
+        ),
+        BrowserToolSpec(
+            name = "browser_wait_for",
+            description = "Wait until a selector exists, text appears, the URL contains a fragment, or the document finishes loading.",
+            inputSchema = objSchema(mapOf("condition" to strProp("selector, text, url, or load."), "value" to strProp("Expected selector, text, or URL fragment."), "timeout_ms" to intProp("Timeout in ms (default 5000)."), "tab_id" to strProp("Optional tab ID.")), required = listOf("condition", "value")),
+            readOnly = true,
+        ),
+        BrowserToolSpec(
+            name = "browser_refresh",
+            description = "Reload the current page in the shared tab.",
+            inputSchema = objSchema(mapOf("tab_id" to strProp("Optional tab ID."))),
+        ),
+        BrowserToolSpec(
+            name = "browser_get_url",
+            description = "Report the current tab's URL, title, loading state and history availability.",
+            inputSchema = objSchema(mapOf("tab_id" to strProp("Optional tab ID."))),
+            readOnly = true,
+        ),
+        BrowserToolSpec(
+            name = "browser_open_external",
+            description = "Open a URL in the user's own browser (Chrome Custom Tabs) when a site refuses to work inside a WebView.",
+            inputSchema = objSchema(mapOf("url" to strProp("URL to open externally; defaults to the current tab."), "tab_id" to strProp("Optional tab ID."))),
+        ),
+        BrowserToolSpec(
+            name = "browser_close_tab",
+            description = "Close a browser tab by tab_id (or the active tab).",
+            inputSchema = objSchema(mapOf("tab_id" to strProp("Tab ID to close."))),
+        ),
+        BrowserToolSpec(
+            name = "browser_inspect_element",
+            description = "Inspect one element: tag, id/classes, bounding box, key computed CSS styles and outerHTML excerpt.",
+            inputSchema = objSchema(mapOf("selector" to strProp("CSS selector (default 'body')."), "tab_id" to strProp("Optional tab ID."))),
+            readOnly = true,
+        ),
+        BrowserToolSpec(
+            name = "browser_network_logs",
+            description = "Inspect recorded WebView resource requests and HTTP/network errors (honest WebView-level visibility; JS bodies are not intercepted).",
+            inputSchema = objSchema(mapOf("errors_only" to boolProp("Return only failed/error requests."), "clear" to boolProp("Clear network log after reading."))),
+            readOnly = true,
+        ),
+        BrowserToolSpec(
+            name = "browser_runtime_diagnostics",
+            description = "Report measured browser runtime health: retained WebView, renderer generation, loading state, console/network error counts, agent activity and Android WebView limitations.",
+            inputSchema = objSchema(mapOf("tab_id" to strProp("Optional tab ID."))),
+            readOnly = true,
+        ),
     )
 
     val toolNames: Set<String> = allTools.map { it.name }.toSet()
@@ -209,7 +285,7 @@ object BrowserToolRegistry {
 }
 
 /**
- * Executes all 26 Universal AI Browser Tools against [UniversalBrowserEngine]
+ * Executes every Universal AI Browser Tool against [UniversalBrowserEngine]
  * with real WebView execution, security checks, and context optimization.
  */
 class BrowserToolExecutor(
@@ -407,6 +483,98 @@ class BrowserToolExecutor(
                         BrowserToolCallResult(snap.error == null, formatResearchResult(query, snap))
                     }
                 }
+
+                // ------------------------------------------------------- canonical agent names
+                "browser_read" -> {
+                    val maxChars = args.optInt("max_chars", 4_000).coerceIn(500, 12_000)
+                    val snap = engine.snapshot(projectId, tabId)
+                    val (framed, estTokens) = BrowserSecurityPolicy.sanitizeAndFrameWebContent(snap.url, snap.textSummary, maxChars)
+                    engine.recordUsage(estimatedTokens = estTokens.toLong(), rawChars = snap.textSummary.length.toLong(), sentChars = framed.length.toLong())
+                    BrowserToolCallResult(snap.error == null, framed, estimatedTokens = estTokens)
+                }
+                "browser_get_dom" -> {
+                    val selector = args.optString("selector").ifBlank { null }
+                    val maxChars = args.optInt("max_chars", 20_000)
+                    BrowserToolCallResult(true, engine.getPageDom(projectId, selector, tabId, maxChars))
+                }
+                "browser_eval" -> {
+                    val script = args.optString("script")
+                    if (script.isBlank()) BrowserToolCallResult(false, "Missing required argument: script")
+                    else {
+                        val res = engine.evaluateJs(projectId, script, tabId)
+                        BrowserToolCallResult(res.ok, res.value ?: res.error ?: "")
+                    }
+                }
+                "browser_get_logs" -> {
+                    val level = args.optString("level").ifBlank { null }
+                    val clear = args.optBoolean("clear", false)
+                    val logs = engine.getConsoleLogs(level, clear)
+                    val out = if (logs.isEmpty()) "(no console logs)" else {
+                        logs.takeLast(40).joinToString("\n") { "[${it.level}] ${it.message} (${it.source}:${it.line})" }
+                    }
+                    BrowserToolCallResult(true, out)
+                }
+                "browser_wait_for" -> {
+                    val cond = args.optString("condition", "load")
+                    val value = args.optString("value")
+                    val timeout = args.optLong("timeout_ms", 5_000L)
+                    val snap = engine.waitFor(projectId, cond, value, timeout, tabId)
+                    BrowserToolCallResult(snap.error == null, formatSnapshot(snap))
+                }
+                "browser_refresh" -> {
+                    val snap = engine.reload(projectId, tabId)
+                    BrowserToolCallResult(snap.error == null, formatSnapshot(snap))
+                }
+                "browser_get_url" -> {
+                    val tab = if (tabId != null) engine.tabsForProject(projectId).firstOrNull { it.tabId == tabId }
+                    else engine.activeTabForProject(projectId)
+                    if (tab == null) BrowserToolCallResult(false, "Tab $tabId not found")
+                    else BrowserToolCallResult(
+                        true,
+                        buildString {
+                            appendLine("url: ${tab.url.ifBlank { "(blank)" }}")
+                            appendLine("title: ${tab.title.ifBlank { "(no title)" }}")
+                            appendLine("tab_id: ${tab.tabId}")
+                            appendLine("loading: ${tab.isLoading} (${tab.progress}%)")
+                            appendLine("can_go_back: ${tab.canGoBack}")
+                            appendLine("can_go_forward: ${tab.canGoForward}")
+                            if (!tab.lastError.isNullOrBlank()) appendLine("last_error: ${tab.lastError}")
+                        }.trimEnd(),
+                    )
+                }
+                "browser_open_external" -> {
+                    val url = args.optString("url").ifBlank { engine.activeTabForProject(projectId).url }
+                    val opened = engine.openInExternalBrowser(projectId, url, tabId)
+                    BrowserToolCallResult(
+                        opened,
+                        if (opened) "Opened ${url.ifBlank { "(current page)" }} in the user's browser (Custom Tabs)."
+                        else "Could not open an external browser for this URL.",
+                    )
+                }
+                "browser_close_tab" -> {
+                    val target = tabId ?: engine.activeTabIdForProject(projectId)
+                    val closed = engine.closeTab(projectId, target)
+                    BrowserToolCallResult(closed, if (closed) "Closed tab $target" else "Tab $target not found")
+                }
+                "browser_inspect_element" -> {
+                    val selector = args.optString("selector", "body")
+                    BrowserToolCallResult(true, engine.domInspect(projectId, selector, tabId))
+                }
+                "browser_network_logs" -> {
+                    val errorsOnly = args.optBoolean("errors_only", false)
+                    val clear = args.optBoolean("clear", false)
+                    val logs = engine.getNetworkLogs(errorsOnly, clear)
+                    val note = "Note: Android WebView reports resource requests and HTTP/network errors; JS fetch/XHR bodies are not intercepted directly."
+                    val out = if (logs.isEmpty()) "(no network entries)\n$note" else {
+                        logs.takeLast(40).joinToString("\n") {
+                            "${it.method} ${it.statusCode ?: "-"} ${it.url}${it.errorDetail?.let { e -> " [$e]" }.orEmpty()}"
+                        } + "\n$note"
+                    }
+                    BrowserToolCallResult(true, out)
+                }
+                "browser_runtime_diagnostics" -> {
+                    BrowserToolCallResult(true, formatDiagnostics(engine.runtimeDiagnostics(projectId, tabId)))
+                }
                 else -> BrowserToolCallResult(false, "Unknown browser tool: $toolName")
             }
         } finally {
@@ -418,7 +586,10 @@ class BrowserToolExecutor(
     private fun humanStatusFor(toolName: String): String = when (toolName) {
         "browser_search" -> "Searching the web…"
         "browser_screenshot", "browser_resize" -> "Analyzing UI layout…"
-        "browser_console", "browser_network", "browser_dom_inspect" -> "Inspecting website…"
+        "browser_console", "browser_network", "browser_get_logs", "browser_network_logs",
+        "browser_dom_inspect", "browser_inspect_element", "browser_get_dom",
+        "browser_runtime_diagnostics", "browser_get_url",
+        -> "Inspecting website…"
         "browser_click", "browser_type", "browser_select", "browser_press_key" -> "Testing website…"
         else -> "Browsing website…"
     }
@@ -459,6 +630,43 @@ class BrowserToolExecutor(
         }
         val (framed, _) = BrowserSecurityPolicy.sanitizeAndFrameWebContent(snap.url, snap.textSummary, maxChars = 2_500)
         appendLine("\n$framed")
+    }.trimEnd()
+
+    /**
+     * Formats real, measured runtime diagnostics.
+     *
+     * The limitations block is always printed: it is what stops a model from reading "0 network
+     * errors" as proof that a failed request never happened, or from expecting a DevTools dump
+     * that Android WebView cannot produce.
+     */
+    fun formatDiagnostics(d: BrowserRuntimeDiagnostics): String = buildString {
+        appendLine("Browser runtime diagnostics")
+        appendLine("Tab: ${d.tabId}")
+        appendLine("URL: ${d.url.ifBlank { "(blank)" }}")
+        appendLine("Title: ${d.title.ifBlank { "(no title)" }}")
+        appendLine("Loading: ${d.isLoading} (${d.progress}%) · retained WebView: ${d.retainedWebView}")
+        appendLine("Renderer generation: ${d.rendererGeneration}")
+        appendLine("History: back=${d.canGoBack}, forward=${d.canGoForward} · viewport: ${d.viewportLabel}")
+        appendLine("Open tabs in project: ${d.tabsOpen}")
+        d.lastError?.takeIf { it.isNotBlank() }?.let { appendLine("Last error: $it") }
+        appendLine("Console: ${d.consoleEntries} entries, ${d.consoleErrors} errors")
+        appendLine("Network: ${d.networkEntries} entries, ${d.networkErrors} errors")
+        appendLine("Agent controlling the browser: ${d.agentControlling}${d.agentStatus?.let { " — $it" }.orEmpty()}")
+        appendLine("Tool calls: ${d.usage.toolCalls} · screenshots: ${d.usage.screenshotsCaptured} · est. tokens: ${d.usage.estimatedContextTokens}")
+        if (d.consoleErrorSamples.isNotEmpty()) {
+            appendLine("\nRecent console errors:")
+            d.consoleErrorSamples.forEach { appendLine("- $it") }
+        }
+        if (d.networkErrorSamples.isNotEmpty()) {
+            appendLine("\nRecent network errors:")
+            d.networkErrorSamples.forEach { appendLine("- $it") }
+        }
+        if (d.recentActivity.isNotEmpty()) {
+            appendLine("\nRecent browser activity:")
+            d.recentActivity.forEach { appendLine("- $it") }
+        }
+        appendLine("\nKnown Android WebView limitations:")
+        d.limitations.forEach { appendLine("- $it") }
     }.trimEnd()
 }
 

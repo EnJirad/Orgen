@@ -168,11 +168,20 @@ class AgentSettingsStore(private val preferences: AppPreferences) {
 /** Prompts Orqen uses when resuming interrupted work. */
 object ResumePromptDefaults {
     /**
-     * Built-in resume prompt. It states that finished tool results are
-     * authoritative so a resumed agent inspects reality instead of repeating an
-     * operation that already succeeded.
+     * Built-in resume prompt.
+     *
+     * It states that finished tool results are authoritative so a resumed agent inspects
+     * reality instead of repeating an operation that already succeeded, and it removes the
+     * habit that made continuations useless: the agent stopping to report the interruption
+     * and ask whether to carry on. A continuation exists to finish the work, so a problem in
+     * the way is something to diagnose and fix, not a reason to wait for the user.
      */
     const val BUILT_IN =
         "Resume the interrupted task from saved progress. Completed tool results are authoritative. " +
-            "Inspect uncertain outcomes before further actions; do not repeat completed operations."
+            "Inspect uncertain outcomes before further actions; do not repeat completed operations. " +
+            "If the previous attempt stopped because of an error, work out what caused it, fix it, " +
+            "and carry on. Do not stop to report the interruption or to ask whether to continue: " +
+            "continue until the task is actually finished. Only ask the user when a decision is " +
+            "genuinely theirs to make (a missing credential, a destructive action, or a product " +
+            "choice); anything you can verify or repair yourself, do it and keep going."
 }

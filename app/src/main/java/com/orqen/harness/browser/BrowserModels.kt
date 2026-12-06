@@ -146,6 +146,39 @@ data class BrowserEvalResult(
     val error: String? = null,
 )
 
+/**
+ * A real, measured snapshot of the shared browser's runtime health.
+ *
+ * Everything here comes from state the engine actually holds: the retained WebView map, the tab
+ * state, the recorded console/network entries and the activity log. It deliberately carries no
+ * invented values — what Android WebView cannot observe is listed in [limitations] instead.
+ */
+data class BrowserRuntimeDiagnostics(
+    val tabId: String,
+    val url: String,
+    val title: String,
+    val isLoading: Boolean,
+    val progress: Int,
+    val rendererGeneration: Int,
+    val retainedWebView: Boolean,
+    val canGoBack: Boolean,
+    val canGoForward: Boolean,
+    val viewportLabel: String,
+    val lastError: String?,
+    val tabsOpen: Int,
+    val agentControlling: Boolean,
+    val agentStatus: String?,
+    val consoleEntries: Int,
+    val consoleErrors: Int,
+    val networkEntries: Int,
+    val networkErrors: Int,
+    val consoleErrorSamples: List<String>,
+    val networkErrorSamples: List<String>,
+    val recentActivity: List<String>,
+    val usage: BrowserUsageMetrics,
+    val limitations: List<String>,
+)
+
 data class BrowserScreenshotResult(
     val filePath: String,
     val fileName: String,

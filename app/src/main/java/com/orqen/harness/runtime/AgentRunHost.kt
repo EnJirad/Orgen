@@ -2,6 +2,7 @@ package com.orqen.harness.runtime
 
 import android.app.Application
 import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.orqen.harness.R
@@ -138,6 +139,33 @@ object AgentRunHost {
     @Volatile private var retryJob: Job? = null
 
     /**
+     * Bumped on every start and every stop.
+     *
+     * Bridges run their session under `NonCancellable`, so cancelling the coroutine that drives
+     * them cannot interrupt one. A continuation therefore checks this value after every wait: a
+     * stale attempt sees that a newer run (or a stop) replaced it and exits without starting a
+     * session, instead of resurrecting a task the user already stopped.
+     */
+    @Volatile private var generation: Int = 0
+
+    /** When this run last produced any event, on the monotonic clock. */
+    @Volatile private var lastEventAt: Long = 0L
+
+    /** Last time the "still waiting" notice was published, so it cannot spam the log. */
+    @Volatile private var lastIdleNoticeAt: Long = 0L
+
+    @Volatile private var watchdogJob: Job? = null
+
+    /**
+     * Set when the watchdog had to break a silent session.
+     *
+     * Breaking it makes the bridge report its own failure ("stopped by the user"), which would
+     * otherwise be classified as a deliberate stop and end the task. The flag lets the
+     * supervisor read that failure as the stall it really was.
+     */
+    @Volatile private var stallDetected: Boolean = false
+
+    /**
      * Instructions the user typed while a run was already working.
      *
      * They are not a new task and they do not replace the current one: the run finishes its
@@ -260,8 +288,6 @@ object AgentRunHost {
         private set
     lateinit var antigravity: AntigravityRuntimeBridge
         private set
-    lateinit var aiPass: com.orqen.harness.aipass.AiPassRuntimeBridge
-        private set
     lateinit var registry: AgentRegistry
         private set
 
@@ -303,24 +329,14 @@ object AgentRunHost {
                     }
                 },
             )
-            aiPass = com.orqen.harness.aipass.AiPassRuntimeBridge(
-                context = application,
-                preferences = preferences,
-                vault = vault,
-                bridgeForExecutor = { kind ->
-                    when (com.orqen.harness.aipass.AiPassProviderConfig.sanitizeExecutorAgent(kind)) {
-                        AgentKind.DEEPSEEK_HARNESS -> deepSeek
-                        AgentKind.ANTIGRAVITY -> antigravity
-                        else -> claude
-                    }
-                },
-                activeSessionKey = { "$runProjectId/${activeChatId.orEmpty()}" },
-            )
-            registry = AgentRegistry.builtIns(claude, deepSeek, antigravity, aiPass)
+            registry = AgentRegistry.builtIns(claude, deepSeek, antigravity)
 
-            listOf(claude, deepSeek, antigravity, aiPass).forEach { bridge ->
+            listOf(claude, deepSeek, antigravity).forEach { bridge ->
                 scope.launch {
                     bridge.events.collect { event ->
+                        // Any event is proof of life for the watchdog, including the ones the
+                        // supervisor consumes below.
+                        lastEventAt = SystemClock.elapsedRealtime()
                         // A recoverable stop is consumed here: the run continues instead of
                         // being reported as finished.
                         if (handleFailure(bridge, event)) return@collect
@@ -382,6 +398,9 @@ object AgentRunHost {
         progressMark = 0
         userStopped = false
         steeringRounds = 0
+        stallDetected = false
+        watchdogJob?.cancel()
+        watchdogJob = null
         retryJob?.cancel()
         retryJob = null
     }
@@ -423,21 +442,123 @@ object AgentRunHost {
         val request = lastRequest ?: return false
 
         lastSessionId = event.sessionId
+        // A session the watchdog broke reports "stopped by the user". It was not: reading it as
+        // a user stop would end a task that is merely wedged, so it is reported as the stall it
+        // is and continues with the normal budget.
+        val reason = if (stallDetected) {
+            stallDetected = false
+            STALLED_RUN_REASON
+        } else {
+            event.reason
+        }
         val policy = policyProvider()
         // Progress resets the consecutive counter. A task that keeps producing output is long,
         // not stuck, so it must never hit the "tried too often" wall while it is still moving.
         if (autoResumeAttempt > 0 && hasProgressSinceResume()) autoResumeAttempt = 0
         val decision = RunRetryPolicy.decide(
             attempt = autoResumeAttempt,
-            reason = event.reason,
+            reason = reason,
             policy = policy,
             totalAttempts = totalResumeAttempts,
         )
-        Log.d(TAG, "Run stopped (${RunFailureClassifier.classify(event.reason)}), decision=$decision")
-        if (decision !is ResumeDecision.Retry) return false
+        Log.d(TAG, "Run stopped (${RunFailureClassifier.classify(reason)}), decision=$decision")
+        if (decision !is ResumeDecision.Retry) {
+            if (reason != STALLED_RUN_REASON) return false
+            // The stall budget is spent. The bridge's own message says "stopped by the user",
+            // which is not what happened, so report the real cause instead of passing it on.
+            scope.launch { emitFailure(appContext.getString(R.string.run_stall_exhausted)) }
+            return true
+        }
 
         scheduleResume(kind, request, decision, policy)
         return true
+    }
+
+    // ----------------------------------------------------------------- watchdog
+
+    /**
+     * Guards a run against a session that goes silent and never ends.
+     *
+     * Every recoverable failure path assumes the bridge will eventually *report* something. A
+     * wedged provider request, a CLI blocked on a pipe, or a child process that died without
+     * closing the stream never reports anything at all: the task sits in "running" for ever and
+     * the only way out is to kill the app. This watches the time since the last event and, past
+     * [AutoResumePolicy.idleTimeoutMillis] of complete silence, breaks the session and lets the
+     * supervisor continue the work.
+     */
+    private fun armWatchdog() {
+        watchdogJob?.cancel()
+        lastEventAt = SystemClock.elapsedRealtime()
+        lastIdleNoticeAt = 0L
+        val armedFor = generation
+        watchdogJob = scope.launch {
+            while (true) {
+                delay(WATCHDOG_TICK_MS)
+                // A newer run, or a stop, owns the state now.
+                if (generation != armedFor) return@launch
+                val kind = runningKind ?: return@launch
+                if (userStopped) return@launch
+                val policy = policyProvider()
+                val idle = SystemClock.elapsedRealtime() - lastEventAt
+
+                if (idle < policy.idleTimeoutMillis) {
+                    // Liveness only: a long tool run is silent by nature, so this must never be
+                    // treated as a stall. It exists so the screen shows a task that is waiting,
+                    // not one that died.
+                    if (idle >= policy.idleNoticeMillis &&
+                        SystemClock.elapsedRealtime() - lastIdleNoticeAt >= policy.idleNoticeMillis
+                    ) {
+                        lastIdleNoticeAt = SystemClock.elapsedRealtime()
+                        val seconds = (idle / 1_000L).toString()
+                        emitStatus(R.string.run_still_waiting, "", seconds)
+                    }
+                    continue
+                }
+
+                Log.w(TAG, "No output for ${idle}ms; continuing the task")
+                stallDetected = true
+                val silentSeconds = (idle / 1_000L).toString()
+                emitStatus(R.string.run_stalled, "", silentSeconds)
+                // Break the wedged session. Its own failure is re-read as this stall by
+                // handleFailure, so it continues through the normal budget.
+                runCatching { registry.require(kind).runtime.stopActiveSession() }
+                    .onFailure { Log.w(TAG, "Could not stop the stalled session", it) }
+                // Give the bridge a moment to report; a bridge that never reports would leave
+                // the run waiting again, so continue it directly instead.
+                delay(STALL_GRACE_MS)
+                if (generation != armedFor) return@launch
+                if (userStopped) return@launch
+                if (stallDetected) {
+                    stallDetected = false
+                    if (retryJob?.isActive != true) continueStalledRun(kind)
+                }
+                return@launch
+            }
+        }
+    }
+
+    /** Continues a run the watchdog broke, when no bridge failure arrived to do it instead. */
+    private fun continueStalledRun(kind: AgentKind) {
+        if (!installed || userStopped) return
+        if (kind != runningKind) return
+        val request = lastRequest ?: return
+        val policy = policyProvider()
+        if (autoResumeAttempt > 0 && hasProgressSinceResume()) autoResumeAttempt = 0
+        val decision = RunRetryPolicy.decide(
+            attempt = autoResumeAttempt,
+            reason = STALLED_RUN_REASON,
+            policy = policy,
+            totalAttempts = totalResumeAttempts,
+        )
+        // The watchdog is ending here. Clearing the handle first means the arming inside
+        // [scheduleResume] cannot cancel the coroutine that is still unwinding this one.
+        watchdogJob = null
+        if (decision is ResumeDecision.Retry) {
+            scheduleResume(kind, request, decision, policy)
+        } else {
+            // The budget is spent. Report it rather than pretend the task is still working.
+            scope.launch { emitFailure(appContext.getString(R.string.run_stall_exhausted)) }
+        }
     }
 
     /** True when the run produced output since the last continuation was launched. */
@@ -495,6 +616,7 @@ object AgentRunHost {
             // continuation must not be refused because earlier reconnects used it up.
             autoResumeAttempt = 0
             progressMark = synchronized(textLock) { liveText.length }
+            armWatchdog()
             try {
                 lastSessionId = registry.require(kind).runtime.startSession(
                     projectId = request.projectId,
@@ -546,11 +668,9 @@ object AgentRunHost {
         decision: ResumeDecision.Retry,
         policy: AutoResumePolicy,
     ) {
-        // The previous job is deliberately not cancelled here. A retry that fails straight away
-        // reports that failure from inside its own job, so cancelling it from within would turn
-        // one recoverable failure into a cancelled coroutine and hide the real reason. A stale
-        // job cannot be sitting here either: a job only reaches this point while it is
-        // re-launching the session, never while it is still inside its backoff delay.
+        // A stale attempt must not start once a newer run (or a stop) took over. Bridges run
+        // their session under NonCancellable, so cancelling this job is not enough on its own.
+        val scheduledFor = generation
         retryJob = scope.launch {
             val reason = failureLabel(decision.kind)
             emitStatus(R.string.run_resume_reconnecting, reason, reason)
@@ -565,6 +685,7 @@ object AgentRunHost {
             // The delay is inside the coroutine, so the user can still stop the task while
             // it waits.
             delay(decision.delayMillis)
+            if (generation != scheduledFor) return@launch
             if (userStopped) return@launch
 
             autoResumeAttempt = decision.attempt + 1
@@ -579,6 +700,9 @@ object AgentRunHost {
                 autoResumeAttempt.toString(),
                 policy.maxAttempts.toString(),
             )
+            // The continuation is a session like any other: it needs the same silence guard,
+            // otherwise a resumed session that never answers waits for ever.
+            armWatchdog()
             try {
                 lastSessionId = registry.require(kind).runtime.startSession(
                     projectId = request.projectId,
@@ -594,6 +718,7 @@ object AgentRunHost {
             } catch (error: Throwable) {
                 // A failure the supervisor cannot replay is reported, never swallowed.
                 Log.e(TAG, "Resume failed to start", error)
+                if (generation != scheduledFor || userStopped) return@launch
                 val failureReason = error.message ?: appContext.getString(R.string.run_resume_stopped)
                 emitFailure(failureReason)
             }
@@ -705,10 +830,14 @@ object AgentRunHost {
         progressMark = 0
         userStopped = false
         steeringRounds = 0
+        stallDetected = false
         clearSteering()
         lastSessionId = ""
         activeChatId = chatId
         runProjectId = projectId
+        // Anything still in flight belongs to the previous task; a later stop must not be
+        // confused with it, and a stale continuation must never start under this one.
+        generation += 1
         lastRequest = RunRequest(
             kind = kind,
             chatId = chatId,
@@ -723,6 +852,8 @@ object AgentRunHost {
         synchronized(textLock) { liveText = "" }
         pendingOutcome = null
         runningKind = kind
+        armWatchdog()
+        val startedFor = generation
         scope.launch {
             try {
                 lastSessionId = registry.require(kind).runtime.startSession(
@@ -736,7 +867,9 @@ object AgentRunHost {
                 )
             } catch (error: Throwable) {
                 // A cancelled session just means the user stopped it; nothing to report.
-                if (error !is CancellationException) onFailure(error)
+                if (error !is CancellationException && generation == startedFor && !userStopped) {
+                    onFailure(error)
+                }
             }
         }
         return true
@@ -759,30 +892,62 @@ object AgentRunHost {
      * activity is gone, so it cannot capture a view model.
      */
     fun stopRunning() {
-        userStopped = true
-        clearSteering()
-        retryJob?.cancel()
-        retryJob = null
-        lastRequest = null
-        totalResumeAttempts = 0
-        progressMark = 0
-        val kind = runningKind ?: return
-        stop(kind)
+        stop(runningKind ?: AgentKind.CLAUDE_CODE)
     }
 
+    /**
+     * Stops the task for good.
+     *
+     * Three things have to be true for the stop button to feel like it works, and all three
+     * were missing before:
+     *
+     *  1. **Nothing may continue.** The retry coroutine, the watchdog and any queued
+     *     interjection are cancelled, and [generation] is bumped so a continuation that is
+     *     already past its wait exits instead of starting a new session.
+     *  2. **The screen must react immediately.** [runningKind] is cleared here, synchronously.
+     *     It used to be cleared inside a launched coroutine after a suspending call, so a stop
+     *     that hung on the bridge never reached the UI at all.
+     *  3. **Every bridge is told, not just the selected one.** Bridges run their session under
+     *     `NonCancellable`, so only their own `stopActiveSession` can end it; and after a
+     *     continuation the live session may belong to a bridge the screen no longer names.
+     */
     fun stop(kind: AgentKind) {
         if (!installed) return
         // An explicit stop must never be turned into an automatic continuation.
         userStopped = true
+        generation += 1
         clearSteering()
         retryJob?.cancel()
         retryJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
         lastRequest = null
         totalResumeAttempts = 0
+        autoResumeAttempt = 0
         progressMark = 0
-        scope.launch {
-            runCatching { registry.require(kind).runtime.stopActiveSession() }
-            markStopped()
+        stallDetected = false
+        // The UI must stop looking busy now, not after the processes are torn down.
+        runningKind = null
+        if (clientAttached) {
+            // Nothing will report a terminal event for a session that never answered, so the
+            // screen is told directly; the bridges also emit their own one when they can.
+            scope.launch { eventBus.emit(RuntimeEvent.SessionFailed(lastSessionId, STOPPED_BY_USER)) }
+        }
+        scope.launch { stopEveryBridge() }
+    }
+
+    /**
+     * Asks every bridge to end its session.
+     *
+     * Deliberately unfiltered: a bridge that is not running ignores the call, and stopping one
+     * that *is* running but whose kind the screen no longer reports is the difference between a
+     * stop button that works and one that leaves the agent writing files in the background.
+     */
+    private suspend fun stopEveryBridge() {
+        AgentKind.entries.forEach { candidate ->
+            val bridge = runCatching { registry.require(candidate).runtime }.getOrNull() ?: return@forEach
+            runCatching { bridge.stopActiveSession() }
+                .onFailure { Log.w(TAG, "Could not stop ${candidate.stableId}", it) }
         }
     }
 
@@ -800,4 +965,11 @@ object AgentRunHost {
 
     /** How many times one task may be continued because the user interjected. */
     private const val MAX_STEERING_ROUNDS = 20
+
+    /** How often the watchdog compares the clock against the last event. */
+    private const val WATCHDOG_TICK_MS = 15_000L
+
+    /** How long a broken session gets to report its own failure before one is forced. */
+    private const val STALL_GRACE_MS = 20_000L
+
 }

@@ -83,12 +83,6 @@ enum class AgentKind(
         "Google's official coding agent · Google account",
         "39.9 MB",
     ),
-    AIPASS(
-        "aipass",
-        "AiPASS",
-        "Planner–Executor composite provider · AiPASS Brain + Selected Executor",
-        "Built-in",
-    ),
     ;
 
     companion object {
@@ -159,7 +153,6 @@ fun providersForAgent(agent: AgentKind): List<ProviderKind> = when (agent) {
     AgentKind.DEEPSEEK_HARNESS -> ProviderKind.entries.filter { it in DEEPSEEK_HARNESS_PROVIDERS }
     AgentKind.CLAUDE_CODE -> ProviderKind.entries.filterNot { it == ProviderKind.OPENCODE_ZEN }
     AgentKind.ANTIGRAVITY -> emptyList()
-    AgentKind.AIPASS -> emptyList()
 }
 
 data class ProviderProfile(

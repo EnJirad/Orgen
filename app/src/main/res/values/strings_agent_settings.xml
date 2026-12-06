@@ -73,6 +73,9 @@
     <string name="run_resume_waiting_network">Waiting for a network connection before continuing.</string>
     <string name="run_resume_continuing">Continuing where it stopped (attempt %1$s of %2$s)</string>
     <string name="run_resume_stopped">The task could not continue automatically.</string>
+    <string name="run_still_waiting">Still waiting for the provider (%1$s s of silence). The task is still working.</string>
+    <string name="run_stalled">No response for %1$s s. Dropping the stalled connection and continuing the task.</string>
+    <string name="run_stall_exhausted">The provider stopped responding and the task can no longer continue automatically. Check the connection or API key, then ask it to continue.</string>
     <string name="run_resume_reason_transient">network or provider timeout</string>
     <string name="run_resume_reason_auth">credentials rejected</string>
     <string name="run_resume_reason_config">runtime problem</string>

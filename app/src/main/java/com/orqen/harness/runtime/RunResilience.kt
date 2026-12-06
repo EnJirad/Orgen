@@ -50,7 +50,41 @@ data class AutoResumePolicy(
     val capDelayMillis: Long = 60_000L,
     val waitForNetwork: Boolean = true,
     val maxNetworkWaitMillis: Long = 15 * 60_000L,
+    /**
+     * How long a session may stay **completely silent** before the supervisor treats it as
+     * wedged and continues the task.
+     *
+     * A session that produces no event at all is not working: it is a provider request that
+     * never answered, a CLI waiting on a pipe nobody drains, or a dead child whose exit was
+     * never observed. Without this bound the task sits there for ever, which is exactly the
+     * "it stopped and just waits" behaviour users report.
+     *
+     * The value is deliberately above the runtime's own request timeout (10 minutes) so a slow
+     * provider surfaces its own timeout first, carrying a precise reason; this only catches the
+     * cases that timeout cannot see.
+     */
+    val idleTimeoutMillis: Long = 12 * 60_000L,
+    /** After this much silence the UI is told the task is alive but waiting, not dead. */
+    val idleNoticeMillis: Long = 90_000L,
 )
+
+/**
+ * Reason recorded when the watchdog has to continue a session that went silent.
+ *
+ * It is deliberately a plain transient phrase: the supervisor classifies it like any other
+ * failure, so a stalled session is continued by exactly the same budget as a dropped socket.
+ */
+const val STALLED_RUN_REASON = "runtime stopped responding: the session produced no output"
+
+/**
+ * The phrase every bridge uses when a session was ended on purpose.
+ *
+ * It lives here, next to the classifier that reads it, so a synthetic stop reported by the
+ * supervisor and a real one from a bridge are recognised by exactly the same rule. If this text
+ * ever stopped matching [RunFailureClassifier]'s user-cancel markers, a stop would be retried
+ * as though the provider had failed.
+ */
+const val STOPPED_BY_USER = "Stopped by user"
 
 /** What the supervisor should do with a run that just stopped. */
 sealed interface ResumeDecision {
@@ -160,6 +194,11 @@ object RunFailureClassifier {
         "temporarily unavailable",
         "stream error",
         "stream interrupted",
+        // The watchdog's own reason: a session that produces no output at all is wedged, and
+        // continuing it is the whole point of the bound in [AutoResumePolicy.idleTimeoutMillis].
+        "stopped responding",
+        "stalled",
+        "produced no output",
         "unexpected eof",
         "premature close",
         "eof",
@@ -203,21 +242,49 @@ object RunFailureClassifier {
     }
 }
 
-/** Turns an attempt number into a decision, with bounded exponential backoff. */
+/**
+ * Turns an attempt number into a retry delay.
+ *
+ * The first interruption is retried **immediately** (0 ms): most drops are a single dead socket,
+ * and making the user watch a spinner for a problem that is already gone is worse than retrying
+ * at once. Only if that does not stick does the wait grow (1 s, 2 s, 4 s, 8 s) and then follow a
+ * capped exponential backoff. Jitter is applied from the second step so several resumed workers
+ * do not hit the provider together.
+ */
 object RunRetryPolicy {
 
-    /** Attempts start at zero, so the first retry uses the base delay. */
+    /** Immediate first attempt, then the documented 1/2/4/8 second ladder. */
+    val INITIAL_RETRY_SCHEDULE_MS: LongArray = longArrayOf(0L, 1_000L, 2_000L, 4_000L, 8_000L)
+
+    /** At most a quarter of the delay is added, so the cap still holds. */
+    const val JITTER_RATIO = 0.25
+
     fun backoffMillis(
         attempt: Int,
         policy: AutoResumePolicy,
         random: Random = Random.Default,
     ): Long {
         val safeAttempt = attempt.coerceIn(0, 20)
-        val exponential = policy.baseDelayMillis shl safeAttempt
-        val capped = exponential.coerceAtMost(policy.capDelayMillis).coerceAtLeast(0L)
-        // Jitter keeps several resumed workers from hitting the provider together.
+        val cap = policy.capDelayMillis.coerceAtLeast(0L)
+
+        // The explicit ladder. Step 0 is a real 0 ms retry, never a fabricated minimum wait.
+        if (safeAttempt < INITIAL_RETRY_SCHEDULE_MS.size) {
+            val scheduled = INITIAL_RETRY_SCHEDULE_MS[safeAttempt].coerceAtMost(cap)
+            if (scheduled <= 0L) return 0L
+            val jitter = (scheduled * JITTER_RATIO * random.nextDouble()).toLong()
+            return (scheduled + jitter).coerceAtMost(cap).coerceAtLeast(1L)
+        }
+
+        // Past the ladder, double from the last step until the policy cap is reached.
+        val extra = safeAttempt - (INITIAL_RETRY_SCHEDULE_MS.size - 1)
+        var value = INITIAL_RETRY_SCHEDULE_MS.last()
+        repeat(extra.coerceIn(0, 16)) {
+            value = if (value >= cap || value > Long.MAX_VALUE / 2) cap else value * 2L
+        }
+        val capped = value.coerceAtMost(cap).coerceAtLeast(0L)
+        if (capped <= 0L) return 0L
         val jitter = (capped * JITTER_RATIO * random.nextDouble()).toLong()
-        return (capped + jitter).coerceAtMost(policy.capDelayMillis)
+        return (capped + jitter).coerceAtMost(cap).coerceAtLeast(1L)
     }
 
     /**
@@ -226,6 +293,10 @@ object RunRetryPolicy {
      * [attempt] counts consecutive stops **without progress**; the caller resets it as soon
      * as a continuation produces new output. [totalAttempts] is the absolute count for the
      * whole task and is what stops a run that keeps limping along for ever.
+     *
+     * [retryAfterMillis] carries a provider hint (HTTP 429 `Retry-After` or an equivalent): the
+     * wait is never shorter than what the provider asked for, and it is still bounded by the
+     * policy cap so a hostile header cannot park the task for ever.
      */
     fun decide(
         attempt: Int,
@@ -233,6 +304,7 @@ object RunRetryPolicy {
         policy: AutoResumePolicy,
         totalAttempts: Int = attempt,
         random: Random = Random.Default,
+        retryAfterMillis: Long? = null,
     ): ResumeDecision {
         val kind = RunFailureClassifier.classify(reason)
         if (!policy.enabled) return ResumeDecision.Stop(kind, reason)
@@ -241,13 +313,15 @@ object RunRetryPolicy {
             return ResumeDecision.Stop(kind, reason)
         }
         if (attempt >= policy.maxAttempts.coerceAtLeast(0)) return ResumeDecision.Stop(kind, reason)
+        val scheduled = backoffMillis(attempt, policy, random)
+        val honored = retryAfterMillis
+            ?.coerceIn(0L, policy.capDelayMillis.coerceAtLeast(0L))
+            ?.takeIf { it > scheduled }
+            ?: scheduled
         return ResumeDecision.Retry(
             attempt = attempt,
-            delayMillis = backoffMillis(attempt, policy, random),
+            delayMillis = honored,
             kind = kind,
         )
     }
-
-    /** At most a quarter of the delay is added, so the cap still holds. */
-    const val JITTER_RATIO = 0.25
 }

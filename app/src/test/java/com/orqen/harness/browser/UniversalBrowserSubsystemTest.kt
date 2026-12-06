@@ -50,6 +50,15 @@ class UniversalBrowserSubsystemTest {
         assertEquals(BrowserActionRisk.REQUIRES_APPROVAL, BrowserSecurityPolicy.classifyActionRisk("browser_type", "password=mysecret"))
         assertEquals(BrowserActionRisk.REQUIRES_APPROVAL, BrowserSecurityPolicy.classifyActionRisk("browser_click", "confirm payment"))
         assertEquals(BrowserActionRisk.SAFE_READ, BrowserSecurityPolicy.classifyActionRisk("browser_snapshot", ""))
+        // The canonical agent read tools are read-only; interactions still need a standard call.
+        assertEquals(BrowserActionRisk.SAFE_READ, BrowserSecurityPolicy.classifyActionRisk("browser_read", ""))
+        assertEquals(BrowserActionRisk.SAFE_READ, BrowserSecurityPolicy.classifyActionRisk("browser_get_dom", "body"))
+        assertEquals(BrowserActionRisk.SAFE_READ, BrowserSecurityPolicy.classifyActionRisk("browser_runtime_diagnostics", ""))
+        assertEquals(BrowserActionRisk.STANDARD_INTERACTION, BrowserSecurityPolicy.classifyActionRisk("browser_click", "#go"))
+        assertEquals(
+            BrowserActionRisk.REQUIRES_APPROVAL,
+            BrowserSecurityPolicy.classifyActionRisk("browser_type", "password=hunter2"),
+        )
 
         val (framed, tokens) = BrowserSecurityPolicy.sanitizeAndFrameWebContent(
             url = "https://example.com",
@@ -63,21 +72,38 @@ class UniversalBrowserSubsystemTest {
     }
 
     @Test
-    fun toolRegistryExposesAll26UniversalBrowserTools() {
-        val expected = listOf(
-            "browser_open", "browser_navigate", "browser_back", "browser_forward",
-            "browser_reload", "browser_close", "browser_snapshot", "browser_get_text",
-            "browser_get_links", "browser_find", "browser_click", "browser_type",
-            "browser_scroll", "browser_hover", "browser_press_key", "browser_select",
-            "browser_wait", "browser_screenshot", "browser_evaluate", "browser_console",
-            "browser_network", "browser_dom_inspect", "browser_tabs", "browser_switch_tab",
-            "browser_resize", "browser_search",
+    fun toolRegistryExposesEveryRequiredAgentBrowserTool() {
+        // The Phase-3 contract: these exact names must be callable by every provider/agent.
+        val requiredAgentTools = listOf(
+            "browser_navigate", "browser_click", "browser_type", "browser_scroll",
+            "browser_get_dom", "browser_read", "browser_eval", "browser_screenshot",
+            "browser_get_logs", "browser_wait_for", "browser_back", "browser_forward",
+            "browser_refresh", "browser_get_url", "browser_open_external", "browser_tabs",
+            "browser_switch_tab", "browser_close_tab", "browser_inspect_element",
+            "browser_network_logs", "browser_runtime_diagnostics",
         )
-        assertEquals(26, BrowserToolRegistry.allTools.size)
-        expected.forEach { name ->
-            assertTrue("Missing tool: $name", name in BrowserToolRegistry.toolNames)
+        requiredAgentTools.forEach { name ->
+            assertTrue("Missing required agent tool: $name", name in BrowserToolRegistry.toolNames)
         }
-        assertEquals(26, BrowserToolRegistry.mcpToolsJsonArray().length())
+
+        // The original interaction tools must keep working; nothing was renamed away.
+        val originalTools = listOf(
+            "browser_open", "browser_reload", "browser_close", "browser_snapshot",
+            "browser_get_text", "browser_get_links", "browser_find", "browser_hover",
+            "browser_press_key", "browser_select", "browser_wait", "browser_evaluate",
+            "browser_console", "browser_network", "browser_dom_inspect", "browser_resize",
+            "browser_search",
+        )
+        originalTools.forEach { name ->
+            assertTrue("Missing legacy tool: $name", name in BrowserToolRegistry.toolNames)
+        }
+
+        assertEquals(BrowserToolRegistry.allTools.size, BrowserToolRegistry.toolNames.size)
+        assertEquals(BrowserToolRegistry.allTools.size, BrowserToolRegistry.mcpToolsJsonArray().length())
+        // Every required name is exposed over MCP, not only in the Kotlin registry.
+        val exposed = BrowserToolRegistry.mcpToolsJsonArray()
+        val exposedNames = (0 until exposed.length()).map { exposed.getJSONObject(it).getString("name") }.toSet()
+        assertEquals(BrowserToolRegistry.toolNames, exposedNames)
     }
 
     @Test

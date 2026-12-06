@@ -313,7 +313,6 @@ private enum class WorkspaceTab(@StringRes val labelRes: Int, val icon: ImageVec
     TERMINAL(R.string.tab_terminal, Icons.Default.Terminal),
     CHANGES(R.string.tab_changes, Icons.Default.Code),
     PREVIEW(R.string.tab_preview, Icons.Default.Preview),
-    AIPASS(R.string.tab_aipass, Icons.Default.Language),
 }
 
 @Composable
@@ -331,7 +330,6 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
     val navigationState = rememberSaveableStateHolder()
     var showSkills by rememberSaveable { mutableStateOf(false) }
     var showMcpServers by rememberSaveable { mutableStateOf(false) }
-    var showAiPassWeb by rememberSaveable { mutableStateOf(false) }
     val activeProjectId = state.activeProject?.id
     var draftSkill by rememberSaveable(activeProjectId, state.activeChatId) { mutableStateOf<String?>(null) }
     when {
@@ -423,7 +421,6 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onContinue = viewModel::finishBackgroundSetup,
             )
         showMcpServers -> McpServersScreen(onBack = { showMcpServers = false })
-        showAiPassWeb -> AiPassWebScreen(onClose = { showAiPassWeb = false })
         showSkills -> SkillsScreen(
             projectId = activeProjectId,
             onBack = { showSkills = false },
@@ -521,7 +518,6 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onRetryPendingCloudBuild = viewModel::retryPendingCloudBuild,
                 onSyncLatestCloudBuild = viewModel::syncLatestCloudBuild,
                 onOpenCloudRun = viewModel::openCloudRun,
-                onOpenAiPassWeb = { showAiPassWeb = true },
                 onUpdateChatDraft = viewModel::updateChatDraft,
                 onOpenModelsAndProviders = viewModel::requestOpenSettings,
                 onSetAiReplyLanguage = viewModel::setAiReplyLanguage,
@@ -539,7 +535,6 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 state, viewModel, projectsListState,
                 onOpenSkills = { showSkills = true },
                 onOpenMcpServers = { showMcpServers = true },
-                onOpenAiPassWeb = { showAiPassWeb = true },
             )
         }
     }
@@ -1675,7 +1670,6 @@ private fun toolchainDownloadSummary(selected: Set<DevStack>, agent: AgentKind):
             AgentKind.CLAUDE_CODE -> CLAUDE_RUNTIME_DOWNLOAD_MB
             AgentKind.DEEPSEEK_HARNESS -> DSH_RUNTIME_DOWNLOAD_MB
             AgentKind.ANTIGRAVITY -> AGY_RUNTIME_DOWNLOAD_MB
-            AgentKind.AIPASS -> 0
         } +
         (if (DevStack.PYTHON in selected) PYTHON_RUNTIME_DOWNLOAD_MB else 0) +
         (if (DevStack.ANDROID in selected) ANDROID_RUNTIME_DOWNLOAD_MB else 0)
@@ -1765,13 +1759,11 @@ private fun AgentChoiceRow(
         AgentKind.CLAUDE_CODE -> Color(0xFFD97757)
         AgentKind.DEEPSEEK_HARNESS -> Color(0xFF4D6BFE)
         AgentKind.ANTIGRAVITY -> Color(0xFF4285F4)
-        AgentKind.AIPASS -> OrqenEmerald
     }
     val mark = when (agent) {
         AgentKind.CLAUDE_CODE -> "CC"
         AgentKind.DEEPSEEK_HARNESS -> "DS"
         AgentKind.ANTIGRAVITY -> "AG"
-        AgentKind.AIPASS -> "AP"
     }
     Row(
         modifier = Modifier
@@ -2566,7 +2558,6 @@ private fun RootScreenHost(
     projectsListState: LazyListState,
     onOpenSkills: () -> Unit,
     onOpenMcpServers: () -> Unit,
-    onOpenAiPassWeb: () -> Unit = {},
 ) {
     var screen by rememberSaveable { mutableStateOf(RootScreen.PROJECTS) }
     var showQuickTerminal by rememberSaveable { mutableStateOf(false) }
@@ -2658,7 +2649,6 @@ private fun RootScreenHost(
                     onDownloadCloudApkPath = { path -> viewModel.downloadCloudApk(apkPath = path) },
                     onOpenCloudRun = viewModel::openCloudRun,
                     onCancelCloudBuild = viewModel::cancelCloudBuild,
-                    onOpenAiPassWeb = onOpenAiPassWeb,
                 )
                 RootScreen.AGENT -> AgentScreen(
                     state = state,
@@ -2684,11 +2674,6 @@ private fun RootScreenHost(
                     onSetAntigravityModel = viewModel::setAntigravityModel,
                     onSetAntigravityEffort = viewModel::setAntigravityEffort,
                     onOpenMcpServers = onOpenMcpServers,
-                    onSaveAiPassConfig = viewModel::saveAiPassConfig,
-                    onActivateAiPass = viewModel::activateAiPass,
-                    onTestAiPassConnection = viewModel::testAiPassConnection,
-                    onDiscoverAiPassModels = viewModel::discoverAiPassModels,
-                    onOpenAiPassWeb = onOpenAiPassWeb,
                 )
                 RootScreen.SETTINGS -> SettingsScreen(
                     state = state,
@@ -3776,7 +3761,6 @@ private fun ProjectsScreen(
     onDownloadCloudApkPath: (String?) -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
     onCancelCloudBuild: () -> Unit = {},
-    onOpenAiPassWeb: () -> Unit = {},
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
@@ -3804,15 +3788,6 @@ private fun ProjectsScreen(
                 modifier = Modifier.padding(top = 8.dp),
                 title = { Row(verticalAlignment = Alignment.CenterVertically) { BrandMark(compact = true); Spacer(Modifier.width(9.dp)); Text("Orqen", fontWeight = FontWeight.Bold) } },
                 actions = {
-                    if (state.agentKind == AgentKind.AIPASS) {
-                        IconButton(onClick = onOpenAiPassWeb) {
-                            Icon(
-                                imageVector = Icons.Default.Language,
-                                contentDescription = stringResource(R.string.aipass_open_web_cta),
-                                tint = OrqenEmerald,
-                            )
-                        }
-                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
@@ -4640,12 +4615,10 @@ private fun ReadOnlyProjectScreen(
                 telemetryDisplayConfig = state.telemetryDisplayConfig,
                 telemetryProvider = when (state.agentKind) {
                     AgentKind.ANTIGRAVITY -> "Antigravity"
-                    AgentKind.AIPASS -> "AiPASS → ${state.aiPassConfig.executorDisplayLabel}"
                     else -> state.provider.kind.title
                 },
                 telemetryModel = when (state.agentKind) {
                     AgentKind.ANTIGRAVITY -> state.antigravityModel
-                    AgentKind.AIPASS -> state.aiPassConfig.executorModel
                     else -> state.provider.model
                 },
             )
@@ -4738,7 +4711,6 @@ private fun WorkspaceScreen(
     onRetryPendingCloudBuild: () -> Unit = {},
     onSyncLatestCloudBuild: () -> Unit = {},
     onOpenCloudRun: (String) -> Unit = {},
-    onOpenAiPassWeb: () -> Unit = {},
     onUpdateChatDraft: (String) -> Unit = {},
     // Overflow menu / context indicator wiring. Every one of these is a real ViewModel action:
     // there is no menu entry that only dismisses itself.
@@ -4987,13 +4959,6 @@ private fun WorkspaceScreen(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(WorkspaceTab.CHAT) }
-    // The AiPASS surface only exists while AiPASS is the active provider; falling back keeps the
-    // workspace valid when the user switches to another agent while that tab was selected.
-    LaunchedEffect(state.agentKind) {
-        if (selectedTab == WorkspaceTab.AIPASS && state.agentKind != AgentKind.AIPASS) {
-            selectedTab = WorkspaceTab.CHAT
-        }
-    }
     var showChats by rememberSaveable { mutableStateOf(false) }
     var showAndroidBuild by rememberSaveable { mutableStateOf(false) }
     val activeChat = state.projectChats.firstOrNull { it.id == state.activeChatId }
@@ -5130,21 +5095,16 @@ private fun WorkspaceScreen(
                 actions = {
                     val browserEngine = remember(context) { com.orqen.harness.browser.UniversalBrowserEngine.getInstance(context) }
                     val browserAiActive by browserEngine.isAgentControlling.collectAsStateWithLifecycle()
-                    if (browserAiActive && selectedTab != WorkspaceTab.PREVIEW) {
+                    // The browser is reachable from chat at any time: while the agent is driving it
+                    // the icon is highlighted, so "watch the AI" is one tap from the conversation.
+                    if (selectedTab != WorkspaceTab.PREVIEW) {
                         IconButton(onClick = { selectedTab = WorkspaceTab.PREVIEW }) {
                             Icon(
                                 imageVector = Icons.Default.Language,
-                                contentDescription = stringResource(R.string.browser_watch_ai),
-                                tint = OrqenBuildOrange,
-                            )
-                        }
-                    }
-                    if (state.agentKind == AgentKind.AIPASS) {
-                        IconButton(onClick = onOpenAiPassWeb) {
-                            Icon(
-                                imageVector = Icons.Default.Language,
-                                contentDescription = stringResource(R.string.aipass_open_web_cta),
-                                tint = OrqenEmerald,
+                                contentDescription = stringResource(
+                                    if (browserAiActive) R.string.browser_watch_ai else R.string.tab_preview,
+                                ),
+                                tint = if (browserAiActive) OrqenBuildOrange else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -5154,13 +5114,11 @@ private fun WorkspaceScreen(
                     // Context & Usage (ring glyph) → Android APK Manager (Android glyph) → overflow (More).
                     val telemetryProvider = when (state.agentKind) {
                         AgentKind.ANTIGRAVITY -> "Antigravity"
-                        AgentKind.AIPASS -> "AiPASS → ${state.aiPassConfig.executorDisplayLabel}"
-                        else -> state.provider.kind.title
+                            else -> state.provider.kind.title
                     }
                     val telemetryModel = when (state.agentKind) {
                         AgentKind.ANTIGRAVITY -> state.antigravityModel
-                        AgentKind.AIPASS -> state.aiPassConfig.executorModel
-                        else -> state.provider.model
+                            else -> state.provider.model
                     }
                     TopBarContextIndicator(
                         sessionKey = "${state.activeProject?.id.orEmpty()}/${state.activeChatId.orEmpty()}",
@@ -5215,10 +5173,6 @@ private fun WorkspaceScreen(
             if (!keyboardVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 WorkspaceTab.entries
                     .filter { it != WorkspaceTab.CHANGES }
-                    // The AiPASS tab is the dedicated AiPASS web surface; it only exists while
-                    // AiPASS is the active provider, so the Chat/Files/Terminal/Browser tabs of
-                    // every other provider stay exactly as before.
-                    .filter { it != WorkspaceTab.AIPASS || state.agentKind == AgentKind.AIPASS }
                     .forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab,
@@ -5406,9 +5360,6 @@ private fun WorkspaceScreen(
                     onUndoFileChange,
                     onKeepFileChange,
                 )
-                WorkspaceTab.AIPASS -> {
-                    AiPassWebScreen(onClose = { selectedTab = WorkspaceTab.CHAT })
-                }
                 WorkspaceTab.PREVIEW -> {
                     val activeProj = state.activeProject
                     val wsRoot = activeProj?.slug?.takeIf { it.isNotBlank() }?.let { slug ->
@@ -5418,6 +5369,9 @@ private fun WorkspaceScreen(
                         projectId = activeProj?.id ?: com.orqen.harness.browser.UniversalBrowserEngine.DEFAULT_PROJECT_ID,
                         workspaceRoot = wsRoot,
                         initialPreviewUrl = if (state.previewReady) state.previewUrl else null,
+                        onSend = { prompt -> onSend(prompt, null) },
+                        onStop = onStop,
+                        isAgentRunning = state.isRunning,
                     )
                 }
             }

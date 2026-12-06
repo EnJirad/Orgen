@@ -125,17 +125,49 @@ class RunResilienceTest {
     // ---------------------------------------------------------------- backoff
 
     @Test
-    fun `backoff grows and never passes the cap`() {
+    fun `the first retry is immediate`() {
+        assertEquals(0L, RunRetryPolicy.backoffMillis(0, policy, Random(7)))
+        val first = RunRetryPolicy.decide(0, "connection reset", policy) as ResumeDecision.Retry
+        assertEquals(0L, first.delayMillis)
+    }
+
+    @Test
+    fun `the documented ladder is used before exponential growth`() {
         val fixed = Random(7)
-        val first = RunRetryPolicy.backoffMillis(0, policy, fixed)
-        val second = RunRetryPolicy.backoffMillis(1, policy, fixed)
-        val third = RunRetryPolicy.backoffMillis(2, policy, fixed)
-        assertTrue("first=$first second=$second", second > first)
-        assertTrue("second=$second third=$third", third > second)
-        for (attempt in 0..12) {
+        assertEquals(0L, RunRetryPolicy.backoffMillis(0, policy, fixed))
+        // 1s, 2s, 4s, 8s, plus at most a quarter jitter.
+        assertTrue(RunRetryPolicy.backoffMillis(1, policy, fixed) in 1_000L..1_250L)
+        assertTrue(RunRetryPolicy.backoffMillis(2, policy, fixed) in 2_000L..2_500L)
+        assertTrue(RunRetryPolicy.backoffMillis(3, policy, fixed) in 4_000L..5_000L)
+        assertTrue(RunRetryPolicy.backoffMillis(4, policy, fixed) in 8_000L..10_000L)
+    }
+
+    @Test
+    fun `backoff never passes the cap`() {
+        val fixed = Random(7)
+        for (attempt in 0..16) {
             val delay = RunRetryPolicy.backoffMillis(attempt, policy, fixed)
-            assertTrue("attempt=$attempt delay=$delay", delay in 1..policy.capDelayMillis)
+            assertTrue("attempt=$attempt delay=$delay", delay in 0..policy.capDelayMillis)
         }
+    }
+
+    @Test
+    fun `a provider retry-after is honored but still bounded`() {
+        val decision = RunRetryPolicy.decide(
+            attempt = 1,
+            reason = "http 429 too many requests",
+            policy = policy,
+            retryAfterMillis = 6_000L,
+        ) as ResumeDecision.Retry
+        assertEquals(6_000L, decision.delayMillis)
+
+        val hostile = RunRetryPolicy.decide(
+            attempt = 1,
+            reason = "http 429 too many requests",
+            policy = policy,
+            retryAfterMillis = 9_999_999L,
+        ) as ResumeDecision.Retry
+        assertEquals(policy.capDelayMillis, hostile.delayMillis)
     }
 
     @Test
