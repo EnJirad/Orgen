@@ -40,7 +40,7 @@ private const val MAX_MEDIA_ITEMS = 10
  *  - Photo/video: Android Photo Picker (no storage permission needed), still falling back to a
  *    plain document picker on devices whose picker cannot hand back media.
  *  - Take photo: keeps the previous camera flow.
- *  - Any file: Storage Access Framework with `*​/*`.
+ *  - Any file: Storage Access Framework with the wildcard type.
  *  - Swarms: toggles the multi-agent mode for this chat.
  *
  * The launchers live here so the host screen only supplies callbacks, and every picked Uri is

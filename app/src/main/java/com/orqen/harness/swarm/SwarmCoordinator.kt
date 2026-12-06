@@ -103,10 +103,10 @@ class SwarmCoordinator(
         val schedule = try {
             scheduler.run(assigned) { task ->
                 if (cancelled.get()) {
-                    return@scheduler.run SwarmTaskOutcome(taskId = task.id, status = SwarmTaskStatus.CANCELLED)
+                    return@run SwarmTaskOutcome(taskId = task.id, status = SwarmTaskStatus.CANCELLED)
                 }
                 val member = config.members.firstOrNull { it.id == task.assignedMemberId }
-                    ?: return@scheduler.run SwarmTaskOutcome(
+                    ?: return@run SwarmTaskOutcome(
                         taskId = task.id,
                         status = SwarmTaskStatus.FAILED,
                         error = "task has no member",
