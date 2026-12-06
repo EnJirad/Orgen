@@ -205,6 +205,8 @@ fun SettingsScreen(
     var contextScope by rememberSaveable {
         mutableStateOf(com.orqen.harness.intelligence.ContextSettingsScope.GLOBAL)
     }
+    // Whether the resume prompt editor writes the global or the per-chat value.
+    var resumeChatScope by rememberSaveable { mutableStateOf(false) }
 
     stackPendingRemoval?.let { stack ->
         AlertDialog(
@@ -548,10 +550,11 @@ fun SettingsScreen(
                     ResumePromptPanel(
                         current = state.resumePrompt,
                         isCustom = state.resumePromptIsCustom,
-                        chatOverride = false,
+                        chatOverride = resumeChatScope,
+                        onChatScopeChange = { resumeChatScope = it },
                         onSaveGlobal = onSaveResumePrompt,
                         onSaveChat = onSaveChatResumePrompt,
-                        onReset = { onResetResumePrompt(false) },
+                        onReset = { onResetResumePrompt(resumeChatScope) },
                     )
                 }
             }

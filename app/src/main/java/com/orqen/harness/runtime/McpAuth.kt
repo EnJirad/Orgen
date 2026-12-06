@@ -26,6 +26,20 @@ internal object McpAuthNormalizer {
         "basic", "digest", "negotiate", "ntlm", "apikey", "api-key", "token", "key", "sso-key", "jwt",
     )
 
+    /** Display casing for the schemes above; the token itself is never touched. */
+    private val canonicalSchemes = mapOf(
+        "basic" to "Basic",
+        "digest" to "Digest",
+        "negotiate" to "Negotiate",
+        "ntlm" to "NTLM",
+        "apikey" to "ApiKey",
+        "api-key" to "Api-Key",
+        "token" to "Token",
+        "key" to "Key",
+        "sso-key" to "SSO-Key",
+        "jwt" to "JWT",
+    )
+
     private val headerNamePattern = Regex("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 
     /**
@@ -55,9 +69,16 @@ internal object McpAuthNormalizer {
         if (value.isBlank()) return null
         // After removing an accidental double Bearer the remainder may itself be
         // a real scheme: "Bearer Basic abc" is a Basic credential, not a Bearer.
-        val scheme = value.substringBefore(' ', "").lowercase()
-        if (scheme in nonBearerSchemes) return value
-        // A bare "bearer" (or "Bearer" left after collapsing) carries no credential.
+        val spaceIndex = value.indexOf(' ')
+        val schemeToken = if (spaceIndex >= 0) value.substring(0, spaceIndex) else value
+        val scheme = schemeToken.lowercase()
+        if (scheme in nonBearerSchemes) {
+            // Keep the credential byte-for-byte; only the scheme casing is canonical.
+            val rest = if (spaceIndex >= 0) value.substring(spaceIndex) else ""
+            return (canonicalSchemes[scheme] ?: schemeToken) + rest
+        }
+        // A bare "bearer" (or "Bearer" left after collapsing) carries no credential,
+        // and sending it is exactly what produces "Authorization is badly formatted".
         if (scheme == "bearer") return null
         return "Bearer $value"
     }
@@ -83,7 +104,8 @@ internal object McpAuthNormalizer {
     /** True when [value] already carries an authentication scheme. */
     fun hasExplicitScheme(value: String?): Boolean {
         val cleaned = sanitizeValue(value) ?: return false
-        val scheme = cleaned.substringBefore(' ', "").lowercase()
+        // A single word is the scheme itself; only split when a credential follows.
+        val scheme = cleaned.substringBefore(' ').lowercase()
         return scheme == "bearer" || scheme in nonBearerSchemes
     }
 

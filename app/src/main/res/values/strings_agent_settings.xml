@@ -65,4 +65,5 @@
     <string name="resume_builtin_badge">Built-in</string>
     <string name="ctx_settings_open">Open context settings</string>
     <string name="ctx_compact_nothing">Not enough messages in this chat to compact yet.</string>
+    <string name="perm_mode_use_default">Use the default mode for this chat</string>
 </resources>

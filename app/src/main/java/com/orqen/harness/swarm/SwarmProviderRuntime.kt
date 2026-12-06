@@ -60,6 +60,8 @@ class SwarmChatClient(
         model: String,
         systemPrompt: String,
         userPrompt: String,
+        maxTokens: Int = maxOutputTokens,
+        promptCharBudget: Int = 0,
     ): SwarmChatReply = withContext(Dispatchers.IO) {
         val base = credential.baseUrl.trim().trimEnd('/')
         if (base.isBlank()) return@withContext SwarmChatReply(errorMessage = "provider base URL is empty")
@@ -68,10 +70,17 @@ class SwarmChatClient(
 
         val anthropic = credential.protocol.equals("anthropic", ignoreCase = true)
         val url = URL(if (anthropic) anthropicEndpoint(base) else openAiEndpoint(base))
-        val body = if (anthropic) {
-            anthropicBody(model, systemPrompt, userPrompt)
+        // Each worker is bounded by its own model's effective window, so one member
+        // cannot spend the whole swarm's budget.
+        val boundedPrompt = if (promptCharBudget > 0 && userPrompt.length > promptCharBudget) {
+            userPrompt.take(promptCharBudget)
         } else {
-            openAiBody(model, systemPrompt, userPrompt)
+            userPrompt
+        }
+        val body = if (anthropic) {
+            anthropicBody(model, systemPrompt, boundedPrompt, maxTokens)
+        } else {
+            openAiBody(model, systemPrompt, boundedPrompt, maxTokens)
         }
 
         var connection: HttpURLConnection? = null
@@ -121,18 +130,18 @@ class SwarmChatClient(
     private fun openAiEndpoint(base: String): String =
         if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
 
-    private fun anthropicBody(model: String, systemPrompt: String, userPrompt: String): String =
+    private fun anthropicBody(model: String, systemPrompt: String, userPrompt: String, maxTokens: Int): String =
         JSONObject().apply {
             put("model", model)
-            put("max_tokens", maxOutputTokens)
+            put("max_tokens", maxTokens)
             put("system", systemPrompt)
             put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", userPrompt)))
         }.toString()
 
-    private fun openAiBody(model: String, systemPrompt: String, userPrompt: String): String =
+    private fun openAiBody(model: String, systemPrompt: String, userPrompt: String, maxTokens: Int): String =
         JSONObject().apply {
             put("model", model)
-            put("max_tokens", maxOutputTokens)
+            put("max_tokens", maxTokens)
             put(
                 "messages",
                 JSONArray().apply {
@@ -324,7 +333,20 @@ class ProviderSwarmExecutor(
                 finishedAtMillis = System.currentTimeMillis(),
             )
         return try {
-            val reply = client.complete(credential, member.model, workerSystemPrompt(member), workerPrompt(task, priorOutputs))
+            // Worker context is separate: its own model's window, minus its reserved output.
+            val workerLimits = com.orqen.harness.intelligence.EffectiveContextLimitsRegistry
+                .resolve(member.model)
+            val promptBudgetChars = ((workerLimits.effectiveWindowTokens - workerLimits.reservedOutputTokens) * 4L)
+                .coerceIn(4_000L, 4_000_000L)
+                .toInt()
+            val reply = client.complete(
+                credential = credential,
+                model = member.model,
+                systemPrompt = workerSystemPrompt(member),
+                userPrompt = workerPrompt(task, priorOutputs),
+                maxTokens = workerLimits.reservedOutputTokens.coerceIn(256L, 16_384L).toInt(),
+                promptCharBudget = promptBudgetChars,
+            )
             val finishedAt = System.currentTimeMillis()
             if (!reply.succeeded) {
                 SwarmTaskOutcome(

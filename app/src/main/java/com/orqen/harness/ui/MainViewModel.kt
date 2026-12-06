@@ -7583,6 +7583,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         selectedSkill: String?,
         config: com.orqen.harness.swarm.SwarmConfig,
     ) {
+        // Team members are real provider sessions, so the policy gates the whole dispatch.
+        val allowed = permissionAllows(
+            category = com.orqen.harness.runtime.PermissionCategory.SWARM_WORKER_ACTION,
+            detail = "swarm team with ${config.members.size} workers",
+            scopeKey = config.chatId,
+        ) { startSwarmPrompt(project, prompt, attachments, selectedSkill, config) }
+        if (!allowed) return
         val requestText = prompt.trim().ifBlank { "Please review the attached files." }
         updateActiveChatTitle(prompt.trim().ifBlank { str(R.string.md_chat_title_attachments) })
         val startedAt = System.currentTimeMillis()

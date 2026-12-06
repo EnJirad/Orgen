@@ -337,6 +337,7 @@ fun ResumePromptPanel(
     current: String,
     isCustom: Boolean,
     chatOverride: Boolean,
+    onChatScopeChange: (Boolean) -> Unit,
     onSaveGlobal: (String) -> Unit,
     onSaveChat: (String?) -> Unit,
     onReset: () -> Unit,
@@ -356,6 +357,17 @@ fun ResumePromptPanel(
             lineHeight = 15.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.resume_scope_chat), fontSize = 12.sp)
+                Text(
+                    stringResource(R.string.resume_prompt_desc),
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = chatOverride, onCheckedChange = onChatScopeChange)
+        }
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },

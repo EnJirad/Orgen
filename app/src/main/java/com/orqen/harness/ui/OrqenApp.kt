@@ -530,6 +530,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onApprovePermission = viewModel::approvePendingPermission,
                 onDenyPermission = viewModel::denyPendingPermission,
                 onOpenContextSettings = { viewModel.requestOpenSettings("CONTEXT") },
+                onSetSessionPermissionMode = viewModel::setSessionPermissionMode,
             )
         }
         else -> navigationState.SaveableStateProvider("root") {
@@ -4747,6 +4748,7 @@ private fun WorkspaceScreen(
     onApprovePermission: (Boolean) -> Unit = {},
     onDenyPermission: () -> Unit = {},
     onOpenContextSettings: () -> Unit = {},
+    onSetSessionPermissionMode: (com.orqen.harness.runtime.PermissionMode?) -> Unit = {},
 ) {
     // Leaving while a terminal command runs asks whether to stop it or keep it running.
     var confirmLeaveTerminal by rememberSaveable { mutableStateOf(false) }
@@ -5196,6 +5198,9 @@ private fun WorkspaceScreen(
                         onSummaryLanguage = { showSummaryLanguage = true },
                         onWorkHistory = { showWorkHistory = true },
                         onExportChat = { shareChatTranscript(context, state.messages) },
+                        permissionMode = state.permissionMode,
+                        permissionModeIsSessionOverride = state.permissionModeIsSessionOverride,
+                        onSetSessionPermissionMode = onSetSessionPermissionMode,
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),

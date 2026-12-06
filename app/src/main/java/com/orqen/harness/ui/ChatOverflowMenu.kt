@@ -45,6 +45,9 @@ fun ChatOverflowMenu(
     onSummaryLanguage: () -> Unit,
     onWorkHistory: () -> Unit,
     onExportChat: () -> Unit,
+    permissionMode: com.orqen.harness.runtime.PermissionMode = com.orqen.harness.runtime.PermissionMode.FULL_AUTO,
+    permissionModeIsSessionOverride: Boolean = false,
+    onSetSessionPermissionMode: (com.orqen.harness.runtime.PermissionMode?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -66,6 +69,35 @@ fun ChatOverflowMenu(
                 leadingIcon = { Icon(Icons.Default.SmartToy, null) },
                 onClick = { open = false; onModelsAndProviders() },
             )
+            HorizontalDivider()
+            // The permission mode for this chat only; the global default stays in Settings.
+            listOf(
+                com.orqen.harness.runtime.PermissionMode.CONFIRM_ALL to R.string.perm_mode_confirm_all,
+                com.orqen.harness.runtime.PermissionMode.CONFIRM_RISKY to R.string.perm_mode_confirm_risky,
+                com.orqen.harness.runtime.PermissionMode.FULL_AUTO to R.string.perm_mode_full_auto,
+                com.orqen.harness.runtime.PermissionMode.FULL_ACCESS to R.string.perm_mode_full_access,
+            ).forEach { (mode, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    trailingIcon = {
+                        if (permissionMode == mode) Icon(Icons.Default.Check, null)
+                    },
+                    onClick = {
+                        open = false
+                        onSetSessionPermissionMode(mode)
+                    },
+                )
+            }
+            if (permissionModeIsSessionOverride) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.perm_mode_use_default)) },
+                    onClick = {
+                        open = false
+                        onSetSessionPermissionMode(null)
+                    },
+                )
+            }
+            HorizontalDivider()
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.overflow_swarm_settings)) },
                 leadingIcon = { Icon(Icons.Default.Groups, null) },
