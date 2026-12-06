@@ -34,6 +34,29 @@ function summarizeHttpError(status, bodyText) {
   return `HTTP ${status}: ${cleaned}`;
 }
 
+// An authentication failure never proves the transport is wrong. Retrying the
+// same credentials over another transport only hides the real problem, so these
+// errors are rethrown instead of falling back.
+function isAuthFailure(err) {
+  if (!err) return false;
+  if (err.httpStatus === 401 || err.httpStatus === 403) return true;
+  if (err.httpStatus !== 400) return false;
+  return /authoriz|authenticat|credential|token|bearer|api[_-]?key|unauthorized|forbidden/i.test(
+    String(err.message || ''),
+  );
+}
+
+// Describes how the request authenticates without ever echoing the secret.
+function describeAuthStatus(config) {
+  const headers = config && config.headers ? config.headers : {};
+  let value = null;
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === 'authorization') value = String(headers[key] || '');
+  }
+  if (!value) return 'none';
+  return /^bearer\s+/i.test(value) ? 'bearer' : 'custom';
+}
+
 async function readLimitedText(response) {
   const reader = response.body?.getReader?.();
   if (!reader) return '';
@@ -543,7 +566,9 @@ async function runRemote(config, signal) {
       return await initializeAndDiscover(httpClient);
     } catch (httpErr) {
       // If an explicit HTTP endpoint rejects POST with 405/406 or 400 on /sse path, try Legacy SSE before giving up
-      if (httpErr.httpStatus === 405 || httpErr.httpStatus === 406 || (httpErr.httpStatus === 400 && looksLikeSsePath)) {
+      if (!isAuthFailure(httpErr) &&
+          (httpErr.httpStatus === 405 || httpErr.httpStatus === 406 ||
+           (httpErr.httpStatus === 400 && looksLikeSsePath))) {
         try {
           const sseClient = await createLegacySseClient(url, config.headers, signal);
           try {
@@ -571,8 +596,9 @@ async function runRemote(config, signal) {
       return await initializeAndDiscover(client);
     } catch (err) {
       if (!firstError) firstError = err;
-      // Don't retry auth errors across transports
-      if (err.httpStatus === 401 || err.httpStatus === 403) throw err;
+      // Don't retry auth errors across transports: a rejected credential must be
+      // reported as such, never masked by a fallback attempt.
+      if (isAuthFailure(err)) throw err;
     } finally {
       if (client) await client.close().catch(() => {});
     }
@@ -596,6 +622,8 @@ async function main() {
     } else {
       report = await runRemote(config, controller.signal);
     }
+    // Derived from the configuration actually sent, independent of transport.
+    report.authStatus = describeAuthStatus(config);
     process.stdout.write(`${JSON.stringify(report)}\n`);
   } finally {
     clearTimeout(timeout);

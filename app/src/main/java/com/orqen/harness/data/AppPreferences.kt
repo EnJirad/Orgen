@@ -289,6 +289,36 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("ai_reply_language", "") ?: ""
         set(value) { preferences.edit().putString("ai_reply_language", value).apply() }
 
+    /** Context window / budget settings for every scope, as JSON. */
+    var contextSettingsJson: String
+        get() = preferences.getString("context_settings_json", "") ?: ""
+        set(value) { preferences.edit().putString("context_settings_json", value).apply() }
+
+    /** Default agent permission mode id (see PermissionMode). */
+    var permissionMode: String
+        get() = preferences.getString("permission_mode", "full_auto") ?: "full_auto"
+        set(value) { preferences.edit().putString("permission_mode", value).apply() }
+
+    /** Per-chat permission mode overrides, as a JSON map of chat key to mode id. */
+    var permissionModeOverridesJson: String
+        get() = preferences.getString("permission_mode_overrides_json", "") ?: ""
+        set(value) { preferences.edit().putString("permission_mode_overrides_json", value).apply() }
+
+    /** Remembered approvals, as a JSON array. Scoped per project. */
+    var permissionApprovalsJson: String
+        get() = preferences.getString("permission_approvals_json", "") ?: ""
+        set(value) { preferences.edit().putString("permission_approvals_json", value).apply() }
+
+    /** Custom global resume prompt. Empty means the built-in default is used. */
+    var resumePrompt: String
+        get() = preferences.getString("resume_prompt", "") ?: ""
+        set(value) { preferences.edit().putString("resume_prompt", value).apply() }
+
+    /** Per-chat resume prompt overrides, as a JSON map of chat key to prompt. */
+    var resumePromptOverridesJson: String
+        get() = preferences.getString("resume_prompt_overrides_json", "") ?: ""
+        set(value) { preferences.edit().putString("resume_prompt_overrides_json", value).apply() }
+
     var legacySeededCredentialRemoved: Boolean
         get() = preferences.getBoolean("legacy_seeded_credential_removed", false)
         set(value) { preferences.edit().putBoolean("legacy_seeded_credential_removed", value).apply() }
@@ -325,6 +355,13 @@ class AppPreferences(private val context: Context) {
             preferences.edit().putString("selected_dev_stacks", arr.toString()).apply()
         }
 
+
+    /** Raw string access for specialist stores that own their own encoding. */
+    internal fun rawString(key: String): String = preferences.getString(key, "") ?: ""
+
+    internal fun putRawString(key: String, value: String) {
+        preferences.edit().putString(key, value).apply()
+    }
 
     /** Every portable setting, typed, for backups. Device-only state stays out. */
     fun exportAll(): JSONObject {

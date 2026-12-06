@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import com.orqen.harness.R
 import com.orqen.harness.model.AgentKind
 import com.orqen.harness.runtime.ManagedMcpServer
+import com.orqen.harness.runtime.McpAuthNormalizer
+import com.orqen.harness.runtime.McpPresets
 import com.orqen.harness.runtime.ManagedMcpServers
 import com.orqen.harness.runtime.McpConnectionReport
 import com.orqen.harness.runtime.McpTransport
@@ -328,6 +330,19 @@ private fun McpServerCard(
                     if (report.tools.isNotEmpty()) {
                         Text(report.tools.joinToString(", "), style = MaterialTheme.typography.bodySmall)
                     }
+                    val authLabel = when (report.authStatus) {
+                        "bearer" -> stringResource(R.string.mcp_auth_bearer)
+                        "custom" -> stringResource(R.string.mcp_auth_custom)
+                        "none" -> stringResource(R.string.mcp_auth_none)
+                        else -> ""
+                    }
+                    if (authLabel.isNotBlank()) {
+                        Text(
+                            stringResource(R.string.mcp_auth_status, authLabel),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (report.resources.isNotEmpty() || report.prompts.isNotEmpty()) {
                         Text(
                             stringResource(R.string.mcp_extra_capabilities, report.resources.size, report.prompts.size),
@@ -377,7 +392,15 @@ private fun McpEditorDialog(
             priorHeaders.optString(it).startsWith("Bearer ", true) }
     }
     var bearer by remember(form) {
-        mutableStateOf(bearerHeader?.let { priorHeaders.optString(it).substringAfter(' ') }.orEmpty())
+        // Pre-fill the editable token only when the saved value really is a Bearer
+        // credential. Basic or custom schemes are shown verbatim so saving again can
+        // never rewrite them into a Bearer token.
+        mutableStateOf(
+            bearerHeader?.let { header ->
+                val saved = priorHeaders.optString(header)
+                McpAuthNormalizer.bearerTokenOf(saved) ?: saved
+            }.orEmpty(),
+        )
     }
     var advanced by remember(form) { mutableStateOf(false) }
     var headers by remember(form) {
@@ -393,12 +416,12 @@ private fun McpEditorDialog(
         val config = JSONObject(previous?.config?.toString() ?: "{}")
         listOf("type", "url", "serverUrl", "command", "args", "headers", "env").forEach(config::remove)
         if (transport.isRemote) {
-            val customHeaders = if (headers.isBlank()) JSONObject() else JSONObject(headers)
-            if (bearer.isNotBlank()) {
-                customHeaders.keys().asSequence().filter { it.equals("Authorization", true) }
-                    .toList().forEach(customHeaders::remove)
-                customHeaders.put("Authorization", "Bearer ${bearer.trim()}")
-            }
+            // One canonical Authorization entry: accepts a raw token or a complete
+            // scheme, collapses duplicate headers and never doubles `Bearer`.
+            val customHeaders = McpAuthNormalizer.buildHeaders(
+                bearer,
+                if (headers.isBlank()) null else JSONObject(headers),
+            )
             config.remove("cwd")
             val typeString = when (transport) {
                 McpTransport.AUTO -> "auto"
@@ -477,7 +500,17 @@ private fun McpEditorDialog(
                             bearer, { bearer = it }, label = { Text(stringResource(R.string.mcp_bearer)) },
                             singleLine = true, visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
+                            supportingText = { Text(stringResource(R.string.mcp_auth_hint)) },
                         )
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                name = McpPresets.GITHUB.name
+                                url = McpPresets.GITHUB.url
+                                transport = McpPresets.GITHUB.transport
+                                localError = null
+                            },
+                        ) { Text(stringResource(R.string.mcp_github_preset)) }
                     } else {
                         OutlinedTextField(
                             command, { command = it }, label = { Text(stringResource(R.string.mcp_command)) },

@@ -88,7 +88,18 @@ private fun requireStringMap(config: JSONObject, key: String) {
         it.isNotBlank() && it.none(Char::isISOControl) && value is String &&
             (key != "headers" || value.none { c -> c == '\r' || c == '\n' })
     }) { "Enter $key as names and string values." }
+    if (key == "headers") {
+        // Reject duplicate or malformed Authorization headers before they reach a server.
+        McpAuthNormalizer.validateHeaders(McpAuthNormalizer.normalizeHeaders(map))
+    }
 }
+
+/**
+ * The headers a server must actually receive: one canonical Authorization entry,
+ * never a doubled `Bearer Bearer …` prefix.
+ */
+internal fun mcpRequestHeaders(config: JSONObject): JSONObject =
+    McpAuthNormalizer.normalizeHeaders(config.optJSONObject("headers"))
 
 internal fun importMcpServers(json: String, agents: Set<AgentKind>): List<ManagedMcpServer> {
     val root = JSONObject(json)
@@ -191,6 +202,11 @@ internal fun decodeMcpServers(json: String): List<ManagedMcpServer> {
 
 internal fun nativeMcpConfig(kind: AgentKind, config: JSONObject): JSONObject? {
     val result = JSONObject(config.toString())
+    // Every runtime gets the canonical header set, so a pasted full-scheme token
+    // can never arrive as `Authorization: Bearer Bearer …`.
+    result.optJSONObject("headers")?.let { headers ->
+        result.put("headers", McpAuthNormalizer.normalizeHeaders(headers))
+    }
     val transport = mcpTransport(config)
     if (transport == null) return result.takeIf { kind == AgentKind.CLAUDE_CODE }
     if (kind == AgentKind.DEEPSEEK_HARNESS) {

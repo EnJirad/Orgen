@@ -117,7 +117,7 @@ import com.orqen.harness.ui.theme.AppThemeMode
 import com.orqen.harness.ui.theme.OrqenEmerald
 import kotlinx.coroutines.launch
 
-private enum class SettingsSection { APPEARANCE, LANGUAGE, INTELLIGENCE, TELEMETRY, TOOLS, RUNTIME, DIAGNOSTICS, BACKUP, UPDATE_CHANNEL, GITHUB }
+private enum class SettingsSection { APPEARANCE, LANGUAGE, CONTEXT, CODING, INTELLIGENCE, TELEMETRY, TOOLS, RUNTIME, DIAGNOSTICS, BACKUP, UPDATE_CHANNEL, GITHUB }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -174,6 +174,17 @@ fun SettingsScreen(
     onPushCloudRepository: () -> Unit = {},
     onOpenCloudRepository: () -> Unit = {},
     onSetAiReplyLanguage: (String) -> Unit = {},
+    onSaveContextSettings: (com.orqen.harness.intelligence.ContextSettingsScope, String, com.orqen.harness.intelligence.ContextLimitSettings) -> Unit = { _, _, _ -> },
+    onResetContextSettings: (com.orqen.harness.intelligence.ContextSettingsScope, String) -> Unit = { _, _ -> },
+    onCompactContext: () -> Unit = {},
+    contextScopeKey: (com.orqen.harness.intelligence.ContextSettingsScope) -> String = { "" },
+    onSetPermissionMode: (com.orqen.harness.runtime.PermissionMode) -> Unit = {},
+    onSetSessionPermissionMode: (com.orqen.harness.runtime.PermissionMode?) -> Unit = {},
+    onRevokeApproval: (com.orqen.harness.runtime.RememberedApproval) -> Unit = {},
+    onClearProjectApprovals: () -> Unit = {},
+    onSaveResumePrompt: (String) -> Unit = {},
+    onSaveChatResumePrompt: (String?) -> Unit = {},
+    onResetResumePrompt: (Boolean) -> Unit = { _ -> },
 ) {
     val context = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
@@ -181,6 +192,10 @@ fun SettingsScreen(
     var showReliabilityHelp by rememberSaveable { mutableStateOf(false) }
     var stackPendingRemoval by remember { mutableStateOf<DevStack?>(null) }
     var showCloudLogs by rememberSaveable { mutableStateOf(false) }
+    // Scope edited by the Context section; each scope persists separately.
+    var contextScope by rememberSaveable {
+        mutableStateOf(com.orqen.harness.intelligence.ContextSettingsScope.GLOBAL)
+    }
 
     stackPendingRemoval?.let { stack ->
         AlertDialog(
@@ -463,6 +478,72 @@ fun SettingsScreen(
                             ) { Text(stringResource(R.string.st_open_developer_options)) }
                         }
                     }
+                }
+            }
+
+            item {
+                SettingsAccordion(
+                    title = stringResource(R.string.settings_section_context),
+                    subtitle = formatTokenCount(state.effectiveContext.effectiveWindowTokens) + " · " +
+                        state.effectiveContext.sourceScope.name.lowercase(),
+                    icon = Icons.Default.Memory,
+                    expanded = expanded == SettingsSection.CONTEXT,
+                    onClick = { toggle(SettingsSection.CONTEXT) },
+                ) {
+                    ContextSettingsPanel(
+                        current = state.contextSettings.forScope(contextScope, contextScopeKey(contextScope)),
+                        scope = contextScope,
+                        effective = state.effectiveContext,
+                        telemetry = null,
+                        onScopeChange = { contextScope = it },
+                        onSave = { settings ->
+                            onSaveContextSettings(contextScope, contextScopeKey(contextScope), settings)
+                        },
+                        onReset = { onResetContextSettings(contextScope, contextScopeKey(contextScope)) },
+                        onCompact = onCompactContext,
+                    )
+                }
+            }
+            item {
+                SettingsAccordion(
+                    title = stringResource(R.string.settings_section_coding),
+                    subtitle = stringResource(R.string.agent_behavior_title) + " · " +
+                        stringResource(
+                            when (state.permissionMode) {
+                                com.orqen.harness.runtime.PermissionMode.CONFIRM_ALL -> R.string.perm_mode_confirm_all
+                                com.orqen.harness.runtime.PermissionMode.CONFIRM_RISKY -> R.string.perm_mode_confirm_risky
+                                com.orqen.harness.runtime.PermissionMode.FULL_AUTO -> R.string.perm_mode_full_auto
+                                com.orqen.harness.runtime.PermissionMode.FULL_ACCESS -> R.string.perm_mode_full_access
+                            },
+                        ),
+                    icon = Icons.Default.Code,
+                    expanded = expanded == SettingsSection.CODING,
+                    onClick = { toggle(SettingsSection.CODING) },
+                ) {
+                    Text(
+                        stringResource(R.string.agent_behavior_title),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    AgentBehaviorPanel(
+                        mode = state.permissionMode,
+                        sessionOverride = state.permissionModeIsSessionOverride,
+                        approvals = state.rememberedApprovals,
+                        onSetDefaultMode = onSetPermissionMode,
+                        onSetSessionMode = onSetSessionPermissionMode,
+                        onRevoke = onRevokeApproval,
+                        onClearProject = onClearProjectApprovals,
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ResumePromptPanel(
+                        current = state.resumePrompt,
+                        isCustom = state.resumePromptIsCustom,
+                        chatOverride = false,
+                        onSaveGlobal = onSaveResumePrompt,
+                        onSaveChat = onSaveChatResumePrompt,
+                        onReset = { onResetResumePrompt(false) },
+                    )
                 }
             }
 

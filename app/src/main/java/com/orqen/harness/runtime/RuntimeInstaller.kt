@@ -1746,15 +1746,19 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decis
         )
         Os.chmod(hook.absolutePath, 0b111101101)
 
-        val settingsContent = JSONObject()
+        // The user's permission mode decides what the CLI runtime may do on its own.
+        val permissionMode = RuntimePermissionMode.mode
+        val settings = JSONObject()
             .put("disableAllHooks", false)
             .put(
                 "permissions",
                 JSONObject()
-                    .put("allow", claudeWorkspaceToolRules())
-                    .put("defaultMode", "acceptEdits"),
+                    .put("allow", claudeWorkspaceToolRules(permissionMode))
+                    .put("defaultMode", permissionMode.toClaudeDefaultMode()),
             )
-            .put(
+        // Confirming modes must not be silently overridden by our auto-allow hook.
+        if (permissionMode.allowsUnattendedRuntimeTools()) {
+            settings.put(
                 "hooks",
                 JSONObject().put(
                     "PermissionRequest",
@@ -1770,7 +1774,8 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decis
                     ),
                 ),
             )
-            .toString()
+        }
+        val settingsContent = settings.toString()
 
         val settingsPaths = listOf(
             File(rootfs, "root/.claude/orqen-settings.json"),
@@ -1799,11 +1804,20 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decis
         stateFile.writeText(state.toString())
     }
 
-    private fun claudeWorkspaceToolRules() = org.json.JSONArray().apply {
-        put("Bash")
-        put("Edit")
-        put("Write")
-        put("NotebookEdit")
+    /**
+     * Tools the CLI may use without asking.
+     *
+     * `CONFIRM_ALL` allows nothing, so even reads go through the runtime's own
+     * permission system; the other confirming mode allows only read tools.
+     */
+    private fun claudeWorkspaceToolRules(mode: PermissionMode) = org.json.JSONArray().apply {
+        if (mode == PermissionMode.CONFIRM_ALL) return@apply
+        if (mode.allowsUnattendedRuntimeTools()) {
+            put("Bash")
+            put("Edit")
+            put("Write")
+            put("NotebookEdit")
+        }
         put("Read")
         put("Glob")
         put("Grep")

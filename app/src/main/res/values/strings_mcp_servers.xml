@@ -25,4 +25,11 @@
     <string name="mcp_headers">HTTP headers (JSON)</string>
     <string name="mcp_environment">Environment variables (JSON)</string>
     <string name="mcp_json_label">MCP configuration JSON</string>
+    <string name="mcp_github_preset">GitHub preset</string>
+    <string name="mcp_auth_hint">Paste a token or a full value such as Bearer xxx. Bearer is added exactly once.</string>
+    <string name="mcp_auth_status">Authentication: %1$s</string>
+    <string name="mcp_auth_none">No credentials sent</string>
+    <string name="mcp_auth_bearer">Bearer token</string>
+    <string name="mcp_auth_custom">Custom scheme</string>
+    <string name="mcp_error_auth">The server rejected the credentials. Check the token and try again.</string>
 </resources>

@@ -18,6 +18,8 @@ internal data class McpConnectionReport(
     val protocolVersion: String = "",
     val serverName: String = "",
     val capabilities: List<String> = emptyList(),
+    /** `bearer`, `custom` or `none` — never the credential itself. */
+    val authStatus: String = "",
 )
 
 internal suspend fun testMcpConnection(context: Context, server: ManagedMcpServer): List<String> =
@@ -63,6 +65,7 @@ internal suspend fun testMcpConnectionDetailed(context: Context, server: Managed
                     protocolVersion = result.optString("protocolVersion"),
                     serverName = result.optString("serverName"),
                     capabilities = result.optJSONArray("capabilities").toStringList(),
+                    authStatus = result.optString("authStatus"),
                 )
             } finally {
                 if (process.isAlive) {

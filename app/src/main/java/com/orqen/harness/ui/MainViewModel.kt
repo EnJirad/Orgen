@@ -315,6 +315,19 @@ private data class ImportedZipProject(
     val sourceAttachment: ChatAttachment,
 )
 
+/**
+ * An action waiting for the user's approval.
+ *
+ * [onApprove] runs only after the user allows it, so a denied action never
+ * executes — the policy gate returns before the work is started.
+ */
+data class PendingPermission(
+    val request: com.orqen.harness.runtime.PermissionRequest,
+    val reason: com.orqen.harness.runtime.PermissionReason,
+    val canRemember: Boolean,
+    val onApprove: () -> Unit,
+)
+
 data class AppUiState(
     val startupStage: StartupStage = StartupStage.CHECKING,
     val startupProgress: Float = 0f,
@@ -406,6 +419,28 @@ data class AppUiState(
     val swarmRun: com.orqen.harness.swarm.SwarmRunState? = null,
     /** Provider/model pairs the team sheet can assign, built from connected providers only. */
     val swarmModelChoices: List<SwarmModelChoice> = emptyList(),
+    /** Context limit settings persisted for every scope. */
+    val contextSettings: com.orqen.harness.intelligence.ContextSettingsSnapshot =
+        com.orqen.harness.intelligence.ContextSettingsSnapshot.DEFAULT,
+    /** The limits actually in force for the current model in the current chat. */
+    val effectiveContext: com.orqen.harness.intelligence.EffectiveContextLimits =
+        com.orqen.harness.intelligence.ContextLimitResolver.resolve(
+            "",
+            com.orqen.harness.intelligence.ContextSettingsSnapshot.DEFAULT,
+        ),
+    /** Permission mode in force for the active chat. */
+    val permissionMode: com.orqen.harness.runtime.PermissionMode =
+        com.orqen.harness.runtime.PermissionMode.FULL_AUTO,
+    /** True when this chat overrides the global permission mode. */
+    val permissionModeIsSessionOverride: Boolean = false,
+    /** Approvals remembered for the active project. */
+    val rememberedApprovals: List<com.orqen.harness.runtime.RememberedApproval> = emptyList(),
+    /** An action waiting for the user's approval, if any. */
+    val pendingPermission: PendingPermission? = null,
+    /** Resume prompt in force for the active chat. */
+    val resumePrompt: String = com.orqen.harness.data.ResumePromptDefaults.BUILT_IN,
+    /** True when a custom resume prompt is configured. */
+    val resumePromptIsCustom: Boolean = false,
     /** Per-agent usage of the last run; never aggregated into a single context window. */
     val swarmTeamUsage: com.orqen.harness.swarm.SwarmTeamUsage? = null,
     /** Incremented when the workspace asks to jump to Settings (models & providers). */
@@ -520,6 +555,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val vault = ApiKeyVault(application)
     private val preferences = AppPreferences(application)
+
+    /** Context limits, permission modes, remembered approvals and resume prompts. */
+    private val agentSettings by lazy { com.orqen.harness.data.AgentSettingsStore(preferences) }
+
+    /** Operation ledger used to resume interrupted work without repeating it. */
+    private val resumeCheckpoints by lazy { com.orqen.harness.data.ResumeCheckpointStore(preferences) }
     /**
      * The bridges live in [AgentRunHost] for the whole process, so a run keeps going when the
      * screen (and this view model) is destroyed.
@@ -849,6 +890,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
+    init {
+        // Context limits, permission mode and resume prompt exist before the first screen,
+        // so the top-bar ring never starts from a wrong default.
+        refreshAgentSettings()
+    }
+
     private val _terminalLines = MutableStateFlow<List<TerminalOutputLine>>(emptyList())
     val terminalLines: StateFlow<List<TerminalOutputLine>> = _terminalLines.asStateFlow()
 
@@ -868,6 +915,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _terminalLines.value = emptyList()
             return
         }
+        // The permission policy runs before anything is executed.
+        val category = com.orqen.harness.runtime.PermissionPolicy.categoriseCommand(command)
+        val allowed = permissionAllows(
+            category = category,
+            detail = command.take(MAX_PERMISSION_DETAIL_CHARS),
+            scopeKey = command.take(MAX_PERMISSION_SCOPE_CHARS),
+        ) { runTerminalCommand(command) }
+        if (!allowed) return
+        executeTerminalCommand(command)
+    }
+
+    /** Runs an approved terminal command. */
+    private fun executeTerminalCommand(command: String) {
         _isTerminalRunning.value = true
         _terminalCurrentCommand.value = command
         _terminalLiveOutput.value = ""
@@ -987,6 +1047,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * connected in Settings (through gh's credential helper) when there is one.
      */
     fun commitAndPushProject(message: String) {
+        val allowed = permissionAllows(
+            category = com.orqen.harness.runtime.PermissionCategory.GIT_OPERATION,
+            detail = "git commit and push",
+            scopeKey = message.take(MAX_PERMISSION_SCOPE_CHARS),
+        ) { commitAndPushProject(message) }
+        if (!allowed) return
         val project = _state.value.activeProject ?: return
         if (_state.value.projectTerminalRunning || _state.value.androidBuildRunning || _state.value.isRunning) return
         val commitMessage = message.trim().ifBlank { str(R.string.git_default_commit_message) }
@@ -2336,6 +2402,320 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(telemetryDisplayConfig = config) }
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Context limits, permissions and resume
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Set while an approval dialog has already been answered for the action that is
+     * about to re-enter its own function. Prevents a second prompt for one action.
+     */
+    private var permissionApprovedForReentry = false
+
+    /**
+     * Returns true when [category] may run now.
+     *
+     * When a decision is needed, the dialog is shown and [retry] is remembered; the
+     * caller returns immediately so nothing runs before approval.
+     */
+    private fun permissionAllows(
+        category: com.orqen.harness.runtime.PermissionCategory,
+        detail: String,
+        scopeKey: String = "",
+        retry: () -> Unit,
+    ): Boolean {
+        if (permissionApprovedForReentry) {
+            permissionApprovedForReentry = false
+            return true
+        }
+        return gatePermission(category, detail, scopeKey) {
+            permissionApprovedForReentry = true
+            retry()
+        }
+    }
+
+    /** Stable key for the active chat, used by per-chat overrides and checkpoints. */
+    private fun chatKeyFor(projectId: String?, chatId: String?): String =
+        if (projectId.isNullOrBlank() || chatId.isNullOrBlank()) "" else "$projectId/$chatId"
+
+    /** The model whose context window is currently in force. */
+    private fun currentModelName(): String {
+        val current = _state.value
+        return when (current.agentKind) {
+            AgentKind.ANTIGRAVITY -> current.antigravityModel.ifBlank { current.provider.model }
+            AgentKind.AIPASS -> current.aiPassConfig.executorModel.ifBlank { current.provider.model }
+            else -> current.provider.model
+        }
+    }
+
+    /** Provider key used for provider-scoped context settings. */
+    private fun currentProviderKey(): String {
+        val current = _state.value
+        return when (current.agentKind) {
+            AgentKind.ANTIGRAVITY -> "ANTIGRAVITY"
+            AgentKind.AIPASS -> "AIPASS"
+            else -> current.provider.kind.name
+        }
+    }
+
+    /**
+     * Recomputes the limits, mode and resume prompt in force and publishes them.
+     *
+     * Called whenever the project, chat or model changes and after any settings
+     * edit, so the UI and telemetry never describe stale values.
+     */
+    private fun refreshAgentSettings() {
+        val current = _state.value
+        val chatKey = chatKeyFor(current.activeProject?.id, current.activeChatId)
+        val providerKey = currentProviderKey()
+        val snapshot = agentSettings.contextSettings()
+        val model = currentModelName()
+        com.orqen.harness.intelligence.EffectiveContextLimitsRegistry.update(snapshot, providerKey, chatKey)
+        // The runtime bridges read this when they prepare the next session.
+        com.orqen.harness.runtime.RuntimePermissionMode.mode = agentSettings.effectivePermissionMode(chatKey)
+        val effective = com.orqen.harness.intelligence.EffectiveContextLimitsRegistry.resolve(model)
+        val projectId = current.activeProject?.id.orEmpty()
+        _state.update {
+            it.copy(
+                contextSettings = snapshot,
+                effectiveContext = effective,
+                permissionMode = agentSettings.effectivePermissionMode(chatKey),
+                permissionModeIsSessionOverride = agentSettings.sessionPermissionMode(chatKey) != null,
+                rememberedApprovals = agentSettings.approvalsFor(projectId),
+                resumePrompt = agentSettings.resumePromptFor(chatKey),
+                resumePromptIsCustom = agentSettings.chatResumePrompt(chatKey) != null ||
+                    agentSettings.resumePrompt.isNotBlank(),
+            )
+        }
+    }
+
+    /** Persists context limits for one scope and applies them immediately. */
+    fun saveContextSettings(
+        scope: com.orqen.harness.intelligence.ContextSettingsScope,
+        key: String,
+        settings: com.orqen.harness.intelligence.ContextLimitSettings,
+    ) {
+        val current = agentSettings.contextSettings()
+        agentSettings.saveContextSettings(current.withScope(scope, key, settings))
+        refreshAgentSettings()
+    }
+
+    /** Clears the override for one scope so it inherits again. */
+    fun resetContextSettings(scope: com.orqen.harness.intelligence.ContextSettingsScope, key: String) {
+        val current = agentSettings.contextSettings()
+        agentSettings.saveContextSettings(
+            current.withScope(scope, key, com.orqen.harness.intelligence.ContextLimitSettings.DEFAULT),
+        )
+        refreshAgentSettings()
+    }
+
+    /** Provider/model/chat key the settings UI should edit for [scope]. */
+    fun contextScopeKey(scope: com.orqen.harness.intelligence.ContextSettingsScope): String {
+        val current = _state.value
+        return when (scope) {
+            com.orqen.harness.intelligence.ContextSettingsScope.GLOBAL -> ""
+            com.orqen.harness.intelligence.ContextSettingsScope.PROVIDER -> currentProviderKey()
+            com.orqen.harness.intelligence.ContextSettingsScope.MODEL -> currentModelName()
+            com.orqen.harness.intelligence.ContextSettingsScope.CHAT ->
+                chatKeyFor(current.activeProject?.id, current.activeChatId)
+        }
+    }
+
+    /**
+     * Compacts the active chat on request.
+     *
+     * Older turns are replaced by one summary message built from their real text
+     * (truncated), so the prompt fits the budget without inventing content.
+     */
+    fun compactActiveContext(keepRecentMessages: Int = KEEP_RECENT_MESSAGES_AFTER_COMPACTION) {
+        val current = _state.value
+        val project = current.activeProject
+        if (project == null || current.activeChatId.isNullOrBlank()) return
+        val messages = current.messages
+        if (messages.size <= keepRecentMessages + 1) {
+            _state.update { it.copy(toastMessage = application.getString(com.orqen.harness.R.string.ctx_compact_nothing)) }
+            return
+        }
+        val dropped = messages.dropLast(keepRecentMessages)
+        val kept = messages.takeLast(keepRecentMessages)
+        val summaryText = dropped.joinToString("\n\n") { message ->
+            (if (message.fromUser) "User: " else "Assistant: ") + message.text
+        }.take(MAX_COMPACT_SUMMARY_CHARS)
+        val summary = ChatMessage(
+            fromUser = false,
+            text = "**Compacted context** — ${dropped.size} earlier messages summarised below.\n\n$summaryText",
+        )
+        _state.update { it.copy(messages = listOf(summary) + kept, toastMessage = null) }
+        persistMessages()
+        refreshAgentSettings()
+    }
+
+    /** Sets the global default permission mode. */
+    fun setPermissionMode(mode: com.orqen.harness.runtime.PermissionMode) {
+        agentSettings.defaultPermissionMode = mode
+        refreshAgentSettings()
+    }
+
+    /** Sets (or clears with null) the permission mode for the active chat only. */
+    fun setSessionPermissionMode(mode: com.orqen.harness.runtime.PermissionMode?) {
+        val current = _state.value
+        val chatKey = chatKeyFor(current.activeProject?.id, current.activeChatId)
+        if (chatKey.isBlank()) return
+        agentSettings.setSessionPermissionMode(chatKey, mode)
+        refreshAgentSettings()
+    }
+
+    /** Saves the global resume prompt. */
+    fun setResumePrompt(prompt: String) {
+        agentSettings.resumePrompt = prompt
+        refreshAgentSettings()
+    }
+
+    /** Saves a resume prompt for the active chat only. */
+    fun setSessionResumePrompt(prompt: String?) {
+        val current = _state.value
+        val chatKey = chatKeyFor(current.activeProject?.id, current.activeChatId)
+        if (chatKey.isBlank()) return
+        agentSettings.setChatResumePrompt(chatKey, prompt)
+        refreshAgentSettings()
+    }
+
+    /** Restores the built-in resume prompt for the active scope. */
+    fun resetResumePrompt(chatOnly: Boolean = false) {
+        if (chatOnly) setSessionResumePrompt(null) else setResumePrompt("")
+        refreshAgentSettings()
+    }
+
+    /** Approves the pending action, optionally remembering it for this project. */
+    fun approvePendingPermission(remember: Boolean) {
+        val pending = _state.value.pendingPermission ?: return
+        if (remember && pending.canRemember) {
+            agentSettings.rememberApproval(
+                projectId = pending.request.projectId,
+                category = pending.request.category,
+                scopeKey = pending.request.scopeKey,
+            )
+        }
+        _state.update { it.copy(pendingPermission = null) }
+        refreshAgentSettings()
+        pending.onApprove()
+    }
+
+    /** Rejects the pending action; it never runs. */
+    fun denyPendingPermission() {
+        val pending = _state.value.pendingPermission ?: return
+        _state.update {
+            it.copy(
+                pendingPermission = null,
+                toastMessage = application.getString(com.orqen.harness.R.string.perm_denied),
+            )
+        }
+    }
+
+    /** Revokes one remembered approval. */
+    fun revokeRememberedApproval(approval: com.orqen.harness.runtime.RememberedApproval) {
+        agentSettings.revokeApproval(approval.projectId, approval.category, approval.scopeKey)
+        refreshAgentSettings()
+    }
+
+    /** Revokes every approval remembered for the active project. */
+    fun clearProjectApprovals() {
+        val projectId = _state.value.activeProject?.id.orEmpty()
+        if (projectId.isNotBlank()) agentSettings.clearProjectApprovals(projectId)
+        refreshAgentSettings()
+    }
+
+    /**
+     * Asks the centralized policy whether an action may run.
+     *
+     * Returns true when the action already ran (or was allowed and executed
+     * immediately). Returns false when a dialog is pending or the action was
+     * denied, so callers must not continue.
+     */
+    private fun gatePermission(
+        category: com.orqen.harness.runtime.PermissionCategory,
+        detail: String,
+        scopeKey: String = "",
+        onAllow: () -> Unit,
+    ): Boolean {
+        val current = _state.value
+        val projectId = current.activeProject?.id.orEmpty()
+        val chatKey = chatKeyFor(current.activeProject?.id, current.activeChatId)
+        val request = com.orqen.harness.runtime.PermissionRequest(category, projectId, scopeKey, detail)
+        return when (val decision = agentSettings.policyFor(chatKey, projectId).decide(request)) {
+            com.orqen.harness.runtime.PermissionDecision.Allow -> {
+                onAllow()
+                true
+            }
+            is com.orqen.harness.runtime.PermissionDecision.Ask -> {
+                _state.update {
+                    it.copy(
+                        pendingPermission = PendingPermission(
+                            request = request,
+                            reason = decision.reason,
+                            canRemember = category != com.orqen.harness.runtime.PermissionCategory.PACKAGE_INSTALL,
+                            onApprove = onAllow,
+                        ),
+                    )
+                }
+                false
+            }
+        }
+    }
+
+    /**
+     * Records an operation in the resume ledger before it runs.
+     *
+     * The returned call id is used to mark the operation completed, failed or
+     * uncertain once the outcome is known.
+     */
+    private fun beginOperation(
+        operation: com.orqen.harness.data.CheckpointOperation,
+        summary: String,
+    ): String {
+        val current = _state.value
+        val chatKey = chatKeyFor(current.activeProject?.id, current.activeChatId)
+        if (chatKey.isBlank()) return ""
+        val entry = com.orqen.harness.data.ResumeCheckpoint(
+            operation = operation,
+            status = com.orqen.harness.data.CheckpointStatus.RUNNING,
+            summary = summary.take(200),
+        )
+        resumeCheckpoints.record(chatKey, entry)
+        return entry.callId
+    }
+
+    private fun finishOperation(
+        callId: String,
+        status: com.orqen.harness.data.CheckpointStatus,
+        resultDigest: String = "",
+    ) {
+        if (callId.isBlank()) return
+        val current = _state.value
+        val chatKey = chatKeyFor(current.activeProject?.id, current.activeChatId)
+        if (chatKey.isBlank()) return
+        resumeCheckpoints.complete(chatKey, callId, status, resultDigest)
+    }
+
+    /**
+     * Prompt suffix for resumed work: the configured resume prompt plus the
+     * operation ledger, so a resumed agent does not repeat completed work.
+     */
+    private fun resumePromptSuffix(): String {
+        val current = _state.value
+        val chatKey = chatKeyFor(current.activeProject?.id, current.activeChatId)
+        if (chatKey.isBlank()) return ""
+        val ledger = resumeCheckpoints.resumeContext(chatKey)
+        val hasInterrupted = resumeCheckpoints.load(chatKey).any {
+            it.status == com.orqen.harness.data.CheckpointStatus.UNCERTAIN ||
+                it.status == com.orqen.harness.data.CheckpointStatus.FAILED ||
+                it.status == com.orqen.harness.data.CheckpointStatus.RUNNING
+        }
+        if (ledger.isBlank() || !hasInterrupted) return ""
+        val prompt = agentSettings.resumePromptFor(chatKey)
+        return "\n\n## Resume instructions\n$prompt\n\n$ledger"
+    }
+
     /**
      * Leaves the workspace and opens the Settings tab.
      *
@@ -2951,6 +3331,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Installs the other agent on demand (Settings) with live progress, then switches to it. */
     fun installAgent(kind: AgentKind) {
+        val allowed = permissionAllows(
+            category = com.orqen.harness.runtime.PermissionCategory.PACKAGE_INSTALL,
+            detail = kind.title,
+            scopeKey = kind.stableId,
+        ) { installAgent(kind) }
+        if (!allowed) return
         if (_state.value.agentInstalling != null || _state.value.agentUpdating != null) return
         if (_state.value.isRunning) {
             _state.update { it.copy(toastMessage = str(R.string.vm_stop_agent_before_switching)) }
@@ -3274,6 +3660,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Installs one development stack on demand (Settings) with live progress. */
     fun installDevStack(stack: DevStack, refreshAndroidHealthAfter: Boolean = false) {
+        // Installing software changes the device, so it is approved in every mode.
+        val allowed = permissionAllows(
+            category = com.orqen.harness.runtime.PermissionCategory.PACKAGE_INSTALL,
+            detail = stack.localizedLabel(application),
+            scopeKey = stack.name,
+        ) { installDevStack(stack, refreshAndroidHealthAfter) }
+        if (!allowed) return
         if (_state.value.devStackInstalling != null) return
         _state.update {
             it.copy(
@@ -3638,6 +4031,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Each chat keeps its own swarm team, loaded before the composer renders.
         loadSwarmForChat(activeChat.id)
         refreshSwarmChoices()
+        // Context limits, permission mode and resume prompt are per chat as well.
+        refreshAgentSettings()
         refreshProjectFiles()
         // Opening a project re-checks which GitHub repository it belongs to, so the
         // user always sees the real remote before pushing or building.
@@ -7338,7 +7733,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeRuntimeRequest = RuntimeRetryRequest(
             runtime = activeRuntime(),
             project = project,
-            prompt = runtimePrompt,
+            // Resumed work carries the configured resume prompt and the operation ledger,
+            // so the agent inspects uncertain outcomes instead of repeating them.
+            prompt = runtimePrompt + resumePromptSuffix(),
             history = history,
             provider = state.value.provider,
             selectedSkill = selectedSkill,
@@ -8265,6 +8662,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        private const val KEEP_RECENT_MESSAGES_AFTER_COMPACTION = 6
+        private const val MAX_PERMISSION_DETAIL_CHARS = 160
+        private const val MAX_PERMISSION_SCOPE_CHARS = 120
+        private const val MAX_COMPACT_SUMMARY_CHARS = 6_000
+
         /** A long-running agent can poll a managed command hundreds of times. Keep the chat
          * responsive by retaining the latest useful steps instead of composing an unbounded list. */
         private const val MAX_VISIBLE_WORK_ITEMS = 32

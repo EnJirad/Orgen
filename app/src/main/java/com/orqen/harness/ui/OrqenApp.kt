@@ -527,6 +527,8 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onSetTelemetryDisplayConfig = viewModel::setTelemetryDisplayConfig,
                 onToggleSwarms = viewModel::toggleSwarm,
                 onSaveSwarmConfig = viewModel::saveSwarmConfig,
+                onApprovePermission = viewModel::approvePendingPermission,
+                onDenyPermission = viewModel::denyPendingPermission,
             )
         }
         else -> navigationState.SaveableStateProvider("root") {
@@ -2740,6 +2742,17 @@ private fun RootScreenHost(
                     onPushCloudRepository = viewModel::pushProjectToRepository,
                     onOpenCloudRepository = viewModel::openCloudRepository,
                     onSetAiReplyLanguage = viewModel::setAiReplyLanguage,
+                    onSaveContextSettings = viewModel::saveContextSettings,
+                    onResetContextSettings = viewModel::resetContextSettings,
+                    onCompactContext = { viewModel.compactActiveContext() },
+                    contextScopeKey = viewModel::contextScopeKey,
+                    onSetPermissionMode = viewModel::setPermissionMode,
+                    onSetSessionPermissionMode = viewModel::setSessionPermissionMode,
+                    onRevokeApproval = viewModel::revokeRememberedApproval,
+                    onClearProjectApprovals = viewModel::clearProjectApprovals,
+                    onSaveResumePrompt = viewModel::setResumePrompt,
+                    onSaveChatResumePrompt = viewModel::setSessionResumePrompt,
+                    onResetResumePrompt = { chatOnly -> viewModel.resetResumePrompt(chatOnly) },
                 )
             }
         }
@@ -4729,6 +4742,8 @@ private fun WorkspaceScreen(
     onSetTelemetryDisplayConfig: (com.orqen.harness.intelligence.TelemetryDisplayConfig) -> Unit = {},
     onToggleSwarms: () -> Unit = {},
     onSaveSwarmConfig: (com.orqen.harness.swarm.SwarmConfig) -> Unit = {},
+    onApprovePermission: (Boolean) -> Unit = {},
+    onDenyPermission: () -> Unit = {},
 ) {
     // Leaving while a terminal command runs asks whether to stop it or keep it running.
     var confirmLeaveTerminal by rememberSaveable { mutableStateOf(false) }
@@ -4872,6 +4887,50 @@ private fun WorkspaceScreen(
             onSave = { updated ->
                 onSaveSwarmConfig(updated)
                 showSwarmSettings = false
+            },
+        )
+    }
+    // Permission approval: nothing runs until the user decides.
+    state.pendingPermission?.let { pending ->
+        var remember by remember(pending) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = onDenyPermission,
+            title = { Text(stringResource(R.string.perm_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.perm_dialog_message, pending.request.detail),
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        stringResource(
+                            when (pending.reason) {
+                                com.orqen.harness.runtime.PermissionReason.MODE_CONFIRM_ALL -> R.string.perm_reason_confirm_all
+                                com.orqen.harness.runtime.PermissionReason.MODE_CONFIRM_RISKY -> R.string.perm_reason_confirm_risky
+                                com.orqen.harness.runtime.PermissionReason.MODE_DANGEROUS_COMMAND -> R.string.perm_reason_dangerous
+                                com.orqen.harness.runtime.PermissionReason.MODE_FILE_DELETE -> R.string.perm_reason_delete
+                                com.orqen.harness.runtime.PermissionReason.PACKAGE_INSTALL_ALWAYS_ASKS -> R.string.perm_reason_install
+                                else -> R.string.perm_reason_confirm_risky
+                            },
+                        ),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (pending.canRemember) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = remember, onCheckedChange = { remember = it })
+                            Text(stringResource(R.string.perm_remember), fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onApprovePermission(remember) }) {
+                    Text(stringResource(R.string.perm_allow))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDenyPermission) { Text(stringResource(R.string.perm_deny)) }
             },
         )
     }

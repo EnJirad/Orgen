@@ -67,9 +67,9 @@ class SessionTelemetryStore {
                 sessionKey = sessionKey,
                 provider = effectiveProvider,
                 model = effectiveModel,
-                contextWindowTokens = TelemetryModelCatalog.contextWindowForModel(effectiveModel),
+                contextWindowTokens = EffectiveContextLimitsRegistry.windowTokensFor(effectiveModel, sessionKey),
                 usedContextTokens = usedContext,
-                reservedOutputTokens = TelemetryModelCatalog.reservedOutputForModel(effectiveModel),
+                reservedOutputTokens = EffectiveContextLimitsRegistry.reservedOutputTokensFor(effectiveModel, sessionKey),
                 sessionInputTokens = input,
                 sessionOutputTokens = output,
                 sessionReasoningTokens = reasoning,
@@ -107,14 +107,14 @@ class SessionTelemetryStore {
                 sessionKey = sessionKey,
                 provider = provider,
                 model = model,
-                contextWindowTokens = TelemetryModelCatalog.contextWindowForModel(model),
-                reservedOutputTokens = TelemetryModelCatalog.reservedOutputForModel(model),
+                contextWindowTokens = EffectiveContextLimitsRegistry.windowTokensFor(model, sessionKey),
+                reservedOutputTokens = EffectiveContextLimitsRegistry.reservedOutputTokensFor(model, sessionKey),
             )
             sessions[sessionKey] = current.copy(
                 provider = provider.ifBlank { current.provider },
                 model = model.ifBlank { current.model },
-                contextWindowTokens = TelemetryModelCatalog.contextWindowForModel(model.ifBlank { current.model }),
-                reservedOutputTokens = TelemetryModelCatalog.reservedOutputForModel(model.ifBlank { current.model }),
+                contextWindowTokens = EffectiveContextLimitsRegistry.windowTokensFor(model.ifBlank { current.model }, sessionKey),
+                reservedOutputTokens = EffectiveContextLimitsRegistry.reservedOutputTokensFor(model.ifBlank { current.model }, sessionKey),
             )
             publishLocked()
             return turnId
@@ -309,8 +309,8 @@ class SessionTelemetryStore {
             sessionKey = sessionKey,
             provider = entry.provider,
             model = entry.model,
-            contextWindowTokens = TelemetryModelCatalog.contextWindowForModel(entry.model),
-            reservedOutputTokens = TelemetryModelCatalog.reservedOutputForModel(entry.model),
+            contextWindowTokens = EffectiveContextLimitsRegistry.windowTokensFor(entry.model, sessionKey),
+            reservedOutputTokens = EffectiveContextLimitsRegistry.reservedOutputTokensFor(entry.model, sessionKey),
         )
         val model = entry.model.ifBlank { current.model }
         val provider = entry.provider.ifBlank { current.provider }
@@ -324,9 +324,9 @@ class SessionTelemetryStore {
         sessions[sessionKey] = current.copy(
             provider = provider,
             model = model,
-            contextWindowTokens = TelemetryModelCatalog.contextWindowForModel(model),
+            contextWindowTokens = EffectiveContextLimitsRegistry.windowTokensFor(model, sessionKey),
             usedContextTokens = usedContext,
-            reservedOutputTokens = TelemetryModelCatalog.reservedOutputForModel(model),
+            reservedOutputTokens = EffectiveContextLimitsRegistry.reservedOutputTokensFor(model, sessionKey),
             sessionInputTokens = current.sessionInputTokens + entry.inputTokens,
             sessionOutputTokens = current.sessionOutputTokens + entry.outputTokens,
             sessionReasoningTokens = current.sessionReasoningTokens + entry.reasoningTokens,

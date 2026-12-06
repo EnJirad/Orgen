@@ -25,4 +25,11 @@
     <string name="mcp_headers">ส่วนหัว HTTP (JSON)</string>
     <string name="mcp_environment">ตัวแปรสภาพแวดล้อม (JSON)</string>
     <string name="mcp_json_label">JSON การกำหนดค่า MCP</string>
+    <string name="mcp_github_preset">ใช้ค่าสำเร็จรูป GitHub</string>
+    <string name="mcp_auth_hint">วางโทเคน หรือค่าทั้งหมด เช่น Bearer xxx ระบบจะเติม Bearer ให้ครั้งเดียว</string>
+    <string name="mcp_auth_status">การยืนยันตัวตน: %1$s</string>
+    <string name="mcp_auth_none">ไม่ได้ส่งข้อมูลรับรอง</string>
+    <string name="mcp_auth_bearer">โทเคนแบบ Bearer</string>
+    <string name="mcp_auth_custom">Scheme ที่กำหนดเอง</string>
+    <string name="mcp_error_auth">เซิร์ฟเวอร์ปฏิเสธข้อมูลรับรอง ตรวจสอบโทเคนแล้วลองใหม่</string>
 </resources>
