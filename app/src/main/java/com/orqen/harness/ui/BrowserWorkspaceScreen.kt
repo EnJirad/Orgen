@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -632,12 +633,21 @@ fun BrowserWorkspaceScreen(
                                     Text("No browser activity recorded for this project yet.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 } else {
                                     projActivity.take(40).forEach { ev ->
-                                        Text(
-                                            text = "${if (ev.ok) "✓" else "✗"} ${ev.action}: ${ev.detail}",
-                                            fontSize = 10.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = if (ev.ok) MaterialTheme.colorScheme.onSurface else OrqenBuildRed,
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                if (ev.ok) Icons.Filled.Check else Icons.Filled.Close,
+                                                contentDescription = null,
+                                                tint = if (ev.ok) OrqenEmerald else OrqenBuildRed,
+                                                modifier = Modifier.size(11.dp),
+                                            )
+                                            Spacer(Modifier.size(4.dp))
+                                            Text(
+                                                text = "${ev.action}: ${ev.detail}",
+                                                fontSize = 10.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (ev.ok) MaterialTheme.colorScheme.onSurface else OrqenBuildRed,
+                                            )
+                                        }
                                     }
                                 }
                             }
