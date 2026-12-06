@@ -325,3 +325,28 @@ object RunRetryPolicy {
         )
     }
 }
+
+/**
+ * Suppresses repeated, identical run-status lines.
+ *
+ * A reconnect that fails and retries produces the same "Connection lost … reconnecting" status
+ * several times. Showing each one turns the single status surface into a wall of noise, so only a
+ * change of state is reported; [reset] is called when a new run starts or the run ends.
+ */
+class RunStatusGate {
+    private var lastKey: String? = null
+
+    fun shouldEmit(title: String, detail: String): Boolean {
+        val key = "$title\u0000$detail"
+        if (key == lastKey) return false
+        lastKey = key
+        return true
+    }
+
+    /** True when nothing has been reported yet for the current run. */
+    fun isEmpty(): Boolean = lastKey == null
+
+    fun reset() {
+        lastKey = null
+    }
+}

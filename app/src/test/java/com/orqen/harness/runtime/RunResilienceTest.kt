@@ -179,6 +179,38 @@ class RunResilienceTest {
         }
     }
 
+    // ------------------------------------------------------- status card
+
+    @Test
+    fun `a repeated reconnect status is not reported twice`() {
+        val gate = RunStatusGate()
+        assertTrue(gate.isEmpty())
+        assertTrue(gate.shouldEmit("Connection lost", "connection reset"))
+        // The same retry failing the same way must not add another line to the card.
+        assertFalse(gate.shouldEmit("Connection lost", "connection reset"))
+        assertFalse(gate.shouldEmit("Connection lost", "connection reset"))
+        // A different cause is real news.
+        assertTrue(gate.shouldEmit("Connection lost", "timeout"))
+        assertFalse(gate.isEmpty())
+    }
+
+    @Test
+    fun `a new run reports the same status again`() {
+        val gate = RunStatusGate()
+        assertTrue(gate.shouldEmit("Connection lost", "connection reset"))
+        gate.reset()
+        assertTrue(gate.isEmpty())
+        assertTrue(gate.shouldEmit("Connection lost", "connection reset"))
+    }
+
+    @Test
+    fun `title and detail pair decides uniqueness`() {
+        val gate = RunStatusGate()
+        assertTrue(gate.shouldEmit("Reconnecting", "attempt 1"))
+        assertTrue(gate.shouldEmit("Reconnected", "attempt 1"))
+        assertFalse(gate.shouldEmit("Reconnected", "attempt 1"))
+    }
+
     @Test
     fun `the default policy continues a dropped run`() {
         val defaults = AutoResumePolicy()

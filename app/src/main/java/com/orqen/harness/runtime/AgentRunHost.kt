@@ -148,6 +148,9 @@ object AgentRunHost {
      */
     @Volatile private var generation: Int = 0
 
+    /** Keeps the reconnect/recovery status to one line per state change. */
+    private val statusGate = RunStatusGate()
+
     /** When this run last produced any event, on the monotonic clock. */
     @Volatile private var lastEventAt: Long = 0L
 
@@ -772,8 +775,16 @@ object AgentRunHost {
         }
     }
 
+    /**
+     * Reports a state change once.
+     *
+     * Reconnects repeat: the same "connection lost" line would otherwise be appended for every
+     * attempt and bury the run's real progress. [statusGate] drops an identical consecutive line
+     * so the status surface stays a single, readable card.
+     */
     private suspend fun emitStatus(resId: Int, detail: String, vararg args: String) {
         val title = AppStrings.get(appContext, resId, *args)
+        if (!statusGate.shouldEmit(title, detail)) return
         eventBus.emit(RuntimeEvent.RuntimeLog(lastSessionId, title, detail))
     }
 
@@ -838,6 +849,8 @@ object AgentRunHost {
         // Anything still in flight belongs to the previous task; a later stop must not be
         // confused with it, and a stale continuation must never start under this one.
         generation += 1
+        // A new task reuses the same words ("connection lost"); start a fresh status surface.
+        statusGate.reset()
         lastRequest = RunRequest(
             kind = kind,
             chatId = chatId,
@@ -916,6 +929,7 @@ object AgentRunHost {
         // An explicit stop must never be turned into an automatic continuation.
         userStopped = true
         generation += 1
+        statusGate.reset()
         clearSteering()
         retryJob?.cancel()
         retryJob = null
