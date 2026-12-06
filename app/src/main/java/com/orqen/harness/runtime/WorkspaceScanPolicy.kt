@@ -174,33 +174,68 @@ object WorkspaceScanPolicy {
  *
  * Hashing a 4 000-file workspace on every turn is the difference between a session that starts in
  * a second and one that starts in a minute. The cache is keyed by absolute path and validated by
- * `length` + `lastModified`, so a rewritten file is always re-hashed; a stale entry can only make
- * us re-read a file whose metadata did not change, never skip a real change.
+ * `length` + `lastModified`, plus the time at which the digest was observed, so a rewritten file
+ * is always re-hashed; a stale entry can only make us re-read a file, never skip a real change.
+ *
+ * [resolve] reports whether the digest was reused, which is what the scanner needs to tell
+ * "read a file" from "no I/O". Comparing the map's size cannot answer that: a cache entry is
+ * keyed by path, so re-hashing a changed file replaces the value without changing the count.
  */
 class WorkspaceSnapshotCache(private val maxEntries: Int = 40_000) {
 
-    private class Entry(val size: Long, val modifiedMillis: Long, val digest: String)
+    /**
+     * [hashedAtMillis] is the wall clock time at which the scan that produced this digest started.
+     *
+     * A digest may only be reused when the file was last modified *before* the scan that hashed
+     * it. Filesystems with coarse timestamps (one second is common) can otherwise hand back the
+     * old mtime for a file rewritten in the same tick, and a same-size edit would silently keep a
+     * stale digest. Recording the observation time closes that window without ever re-reading an
+     * unchanged file.
+     */
+    private class Entry(
+        val size: Long,
+        val modifiedMillis: Long,
+        val digest: String,
+        val hashedAtMillis: Long,
+    )
 
     private val entries = ConcurrentHashMap<String, Entry>()
 
     val size: Int get() = entries.size
 
-    /** Digest for [file], reusing the cached value when size and mtime still match. */
-    fun digestFor(file: File): String {
-        val path = runCatching { file.absolutePath }.getOrElse { return WorkspaceScan.digest(file) }
+    /** A digest together with whether it was reused from the cache or recomputed. */
+    class Resolution(val digest: String, val reused: Boolean)
+
+    /**
+     * Resolves the digest for [file], reusing the cached value when the size and mtime still match
+     * and the file provably has not changed since it was hashed.
+     *
+     * Callers pass the same [scanStartedAtMillis] for a whole traversal, so a file touched
+     * mid-scan is re-read instead of being assumed stable.
+     */
+    fun resolve(file: File, scanStartedAtMillis: Long = System.currentTimeMillis()): Resolution {
+        val path = runCatching { file.absolutePath }.getOrElse {
+            return Resolution(WorkspaceScan.digest(file), reused = false)
+        }
         val size = file.length()
         val modified = file.lastModified()
         entries[path]?.let { cached ->
-            if (cached.size == size && cached.modifiedMillis == modified) return cached.digest
+            val metadataMatches = cached.size == size && cached.modifiedMillis == modified
+            // Racy-timestamp guard: only trust a digest taken after the last observed write.
+            val provablyStable = modified < cached.hashedAtMillis
+            if (metadataMatches && provablyStable) return Resolution(cached.digest, reused = true)
         }
         val digest = WorkspaceScan.digest(file)
         if (entries.size >= maxEntries) {
             // Bounded: a long-lived process must not grow this for ever.
             entries.clear()
         }
-        entries[path] = Entry(size, modified, digest)
-        return digest
+        entries[path] = Entry(size, modified, digest, scanStartedAtMillis)
+        return Resolution(digest, reused = false)
     }
+
+    /** Digest for [file], reusing the cached value when it is provably unchanged. */
+    fun digestFor(file: File): String = resolve(file).digest
 
     fun forget(file: File) {
         runCatching { entries.remove(file.absolutePath) }
@@ -267,6 +302,9 @@ object WorkspaceScan {
         onProgress: (Int) -> Unit = {},
     ): WorkspaceScanResult {
         val startedAt = System.nanoTime()
+        // Wall clock at scan start: a digest is only reusable for files written before this
+        // instant, which is what makes the incremental path safe under coarse timestamps.
+        val scanStartedAtMillis = System.currentTimeMillis()
         val canonicalRoot = runCatching { root.canonicalFile }.getOrElse { root }
         val rootPath = canonicalRoot.toPath()
         val digests = LinkedHashMap<String, String>()
@@ -311,11 +349,11 @@ object WorkspaceScan {
                     continue
                 }
                 if (snapshotCache != null) {
-                    val before = snapshotCache.size
-                    val value = snapshotCache.digestFor(child)
-                    // A cache hit does no I/O; a miss reads the file exactly once.
-                    if (snapshotCache.size == before) reused += 1 else hashed += 1
-                    digests[relative] = value
+                    // The resolution reports a hit directly; the map's size cannot, because a
+                    // changed file replaces its entry in place.
+                    val resolved = snapshotCache.resolve(child, scanStartedAtMillis)
+                    if (resolved.reused) reused += 1 else hashed += 1
+                    digests[relative] = resolved.digest
                 } else {
                     digests[relative] = digest(child)
                     hashed += 1

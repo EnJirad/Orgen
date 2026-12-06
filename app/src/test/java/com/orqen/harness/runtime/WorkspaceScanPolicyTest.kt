@@ -41,6 +41,13 @@ class WorkspaceScanPolicyTest {
         return file
     }
 
+    /**
+     * Filesystems timestamp with finite granularity, and the cache only reuses a digest when the
+     * file was written strictly before the scan that produced it. Sleeping past one tick makes the
+     * ordering explicit so the reuse test measures the cache rather than the clock.
+     */
+    private fun settleTimestamps() = Thread.sleep(5)
+
     @Test
     fun generatedArtifactsAreExcludedFromScanning() {
         write("src/main/java/Main.kt", "fun main() = Unit")
@@ -114,6 +121,7 @@ class WorkspaceScanPolicyTest {
     fun unchangedFilesAreNotRehashedTwice() {
         write("src/a.kt", "a")
         write("src/b.kt", "b")
+        settleTimestamps()
         val cache = WorkspaceSnapshotCache()
 
         val first = WorkspaceScan.scanBlocking(root, cache)

@@ -42,6 +42,13 @@ class WorkspaceCheckpointPolicyTest {
         file.writeText(text)
     }
 
+    /**
+     * Filesystems timestamp with finite granularity, and the cache only reuses a digest when the
+     * file was written strictly before the scan that produced it. Sleeping past one tick makes the
+     * ordering explicit so the reuse test measures the cache rather than the clock.
+     */
+    private fun settleTimestamps() = Thread.sleep(5)
+
     @Test
     fun prepareForRunScansOnlySourceAndRecordsTheNumbers() = runBlocking {
         write("src/main/java/Main.kt", "fun main() = Unit")
@@ -94,6 +101,7 @@ class WorkspaceCheckpointPolicyTest {
     @Test
     fun secondPreparationReusesUnchangedDigests() = runBlocking {
         repeat(20) { index -> write("src/File$index.kt", "fun value$index() = $index") }
+        settleTimestamps()
 
         val first = checkpoints.prepareForRun("project", workspace)
         val second = checkpoints.prepareForRun("project", workspace)
