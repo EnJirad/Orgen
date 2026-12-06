@@ -44,6 +44,7 @@ object AiPassSecretFilter {
 object PlannerContextManager {
     private const val MAX_FILE_EXCERPT_CHARS = 3_000
     private const val MAX_TREE_ENTRIES = 60
+    private const val MAX_CONVERSATION_CHARS = 4_000
 
     fun buildInitialPlanningPrompt(
         userRequest: String,
@@ -51,6 +52,7 @@ object PlannerContextManager {
         contextPolicy: AiPassContextPolicy,
         requestedFiles: List<String> = emptyList(),
         priorDecisions: List<String> = emptyList(),
+        conversationContext: String = "",
     ): String = buildString {
         appendLine("You are AiPASS, the Primary Brain (Architect & Planner) inside Orqen.")
         appendLine("You own architecture, planning, task decomposition, review, and the final user answer.")
@@ -61,6 +63,12 @@ object PlannerContextManager {
         appendLine()
         appendLine("## User Requirement")
         appendLine(AiPassSecretFilter.sanitize(userRequest))
+
+        if (conversationContext.isNotBlank()) {
+            appendLine()
+            appendLine("## Recent Conversation Context")
+            appendLine(AiPassSecretFilter.sanitize(conversationContext.take(MAX_CONVERSATION_CHARS)))
+        }
 
         if (projectRoot != null && projectRoot.isDirectory) {
             val tree = shallowProjectOutline(projectRoot)
@@ -96,6 +104,7 @@ object PlannerContextManager {
         evidence: ExecutionEvidence,
         iteration: Int,
         maxIterations: Int,
+        conversationContext: String = "",
     ): String = buildString {
         appendLine("You are AiPASS reviewing execution evidence from the Executor (iteration $iteration/$maxIterations).")
         appendLine("Do NOT trust the executor's summary alone — verify concrete modified files, git diff, command exit codes, and build/test results.")
@@ -103,6 +112,11 @@ object PlannerContextManager {
         appendLine()
         appendLine("## Original User Requirement")
         appendLine(AiPassSecretFilter.sanitize(userRequest))
+        if (conversationContext.isNotBlank()) {
+            appendLine()
+            appendLine("## Recent Conversation Context")
+            appendLine(AiPassSecretFilter.sanitize(conversationContext.take(MAX_CONVERSATION_CHARS)))
+        }
         appendLine()
         appendLine("## Dispatched Work Order (${workOrder.taskId})")
         appendLine("Objective: ${workOrder.objective}")

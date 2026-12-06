@@ -579,6 +579,15 @@
     <string name="aipass_sign_in_cta">Sign in to AiPASS</string>
     <string name="aipass_mode_session_bridge">Session Bridge</string>
     <string name="aipass_mode_manual_exchange">Manual Work Order</string>
+    <string name="aipass_exec_mode_title">Execution mode</string>
+    <string name="aipass_exec_mode_normal">Normal</string>
+    <string name="aipass_exec_mode_planner">AiPASS + Executor</string>
+    <string name="aipass_exec_mode_direct">AiPASS Direct</string>
+    <string name="aipass_exec_mode_normal_notice">Normal Mode: AiPASS orchestration is off. Orqen runs the selected Execution Provider exactly like a standard single-agent provider.</string>
+    <string name="aipass_exec_mode_planner_notice">Planner + Executor: AiPASS analyses, plans, reviews and answers, while the Execution Provider reads files, edits code, runs tools and tests.</string>
+    <string name="aipass_exec_mode_direct_notice">AiPASS Direct: AiPASS answers by itself with no file edits. The Execution Provider is not used in this mode.</string>
+    <string name="aipass_discover_models">Discover models</string>
+    <string name="aipass_discovered_models">%1$d models found</string>
     <string name="aipass_session_bridge_notice">Sign in directly with your AiPASS account. Note: AiPASS web (de.aipass.net) uses browser-only cookies without a public mobile API and Chrome Extensions do not run on Android WebView. Use Manual Work Order Exchange or connect an authorized session bridge below.</string>
     <string name="aipass_manual_exchange_notice">Manual Work Order Exchange is active. Orqen formats structured Work Orders for AiPASS so you can exchange plans without requiring API keys, ports, or bypassing login/OTP.</string>
     <string name="aipass_advanced_bridge_toggle">Advanced Session Bridge (Optional)</string>

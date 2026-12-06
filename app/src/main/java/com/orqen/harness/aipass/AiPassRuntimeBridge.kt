@@ -74,6 +74,26 @@ class AiPassRuntimeBridge(
         val projectRoot = resolveProjectRoot(projectSlug)
         val aiPassSecret = vault.get(AiPassProviderConfig.VAULT_KEY).orEmpty()
 
+        // Normal Mode: AiPASS orchestration is off. The selected Executor runs exactly like any
+        // ordinary single-agent provider, so choosing AiPASS never changes the normal path.
+        if (safeConfig.executionMode == AiPassExecutionMode.NORMAL) {
+            activeJob?.cancel()
+            activeJob = null
+            return executorBridge.startSession(
+                projectId = projectId,
+                projectSlug = projectSlug,
+                projectKind = projectKind,
+                prompt = prompt,
+                conversationHistory = conversationHistory,
+                provider = executorProfileFor(safeConfig),
+                selectedSkill = selectedSkill,
+            )
+        }
+
+        val rateLimiter = AiPassRateLimiter.fromConfig(safeConfig)
+        val conversationContext = buildConversationContext(conversationHistory)
+        var streamedChars = 0
+
         activeJob?.cancel()
         activeJob = scope.launch {
             eventBus.emit(RuntimeEvent.SessionStarted(sessionId))
@@ -106,6 +126,14 @@ class AiPassRuntimeBridge(
                     config = safeConfig,
                     aiPassSecret = aiPassSecret,
                     executor = adapter,
+                    conversationContext = conversationContext,
+                    rateLimiter = rateLimiter,
+                    onDelta = { delta ->
+                        if (delta.isNotEmpty()) {
+                            streamedChars += delta.length
+                            eventBus.tryEmit(RuntimeEvent.AssistantDelta(sessionId, delta))
+                        }
+                    },
                     onStage = { stage, detail ->
                         val title = when (stage) {
                             AiPassStage.ANALYZING -> "Analyzing"
@@ -127,7 +155,8 @@ class AiPassRuntimeBridge(
                     },
                 )
                 if (result.succeeded) {
-                    if (result.finalResponse.isNotBlank()) {
+                    // Direct mode already streamed the answer, so it is never repeated in full.
+                    if (result.finalResponse.isNotBlank() && streamedChars == 0) {
                         eventBus.emit(RuntimeEvent.AssistantDelta(sessionId, result.finalResponse))
                     }
                     eventBus.emit(RuntimeEvent.SessionCompleted(sessionId))
@@ -159,18 +188,7 @@ class AiPassRuntimeBridge(
         workOrder: StructuredWorkOrder,
         executorPrompt: String,
     ): ExecutionEvidence {
-        val executorKind = config.executorProviderKind
-        val savedProfile = preferences.loadProvider(vault, config.safeExecutorAgent)
-        val executorProfile = if (savedProfile.kind == executorKind) {
-            savedProfile.copy(model = config.executorModel.ifBlank { savedProfile.model })
-        } else {
-            ProviderProfile(
-                kind = executorKind,
-                baseUrl = executorKind.defaultBaseUrl,
-                model = config.executorModel.ifBlank { executorKind.defaultModel },
-                hasSecret = vault.contains(executorKind.name),
-            )
-        }
+        val executorProfile = executorProfileFor(config)
 
         val modifiedFiles = mutableListOf<String>()
         val commandResults = mutableListOf<CommandEvidence>()
@@ -281,8 +299,43 @@ class AiPassRuntimeBridge(
     private fun currentExecutorBridge(): RuntimeBridge =
         activeExecutorBridge ?: bridgeForExecutor(preferences.loadAiPassConfig().safeExecutorAgent)
 
+    /** Resolves the Executor's provider profile without touching that provider's own settings. */
+    private fun executorProfileFor(config: AiPassProviderConfig): ProviderProfile {
+        val executorKind = config.executorProviderKind
+        val savedProfile = preferences.loadProvider(vault, config.safeExecutorAgent)
+        return if (savedProfile.kind == executorKind) {
+            savedProfile.copy(model = config.executorModel.ifBlank { savedProfile.model })
+        } else {
+            ProviderProfile(
+                kind = executorKind,
+                baseUrl = executorKind.defaultBaseUrl,
+                model = config.executorModel.ifBlank { executorKind.defaultModel },
+                hasSecret = vault.contains(executorKind.name),
+            )
+        }
+    }
+
+    /**
+     * Compacts the visible conversation into planner context. Only recent turns are sent, each
+     * truncated, so the Brain sees continuity without the whole transcript.
+     */
+    private fun buildConversationContext(history: List<ChatMessage>): String {
+        if (history.isEmpty()) return ""
+        return history.takeLast(MAX_CONTEXT_TURNS)
+            .joinToString(separator = "\n\n") { message ->
+                val speaker = if (message.fromUser) "User" else "Assistant"
+                "$speaker: ${message.text.trim().take(MAX_CONTEXT_CHARS_PER_TURN)}"
+            }
+            .trim()
+    }
+
     private fun resolveProjectRoot(projectSlug: String): File? {
         val dir = File(context.filesDir, "workspaces/$projectSlug")
         return if (dir.isDirectory) dir else null
+    }
+
+    private companion object {
+        const val MAX_CONTEXT_TURNS = 8
+        const val MAX_CONTEXT_CHARS_PER_TURN = 700
     }
 }

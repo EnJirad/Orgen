@@ -2363,6 +2363,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.orqen.harness.aipass.AiPassBridgeAdapter().testConnection(config.sanitized(), effectiveSecret)
     }
 
+    /**
+     * Asks the connected AiPASS surface for its real model catalog. Returns the honest failure
+     * reason when the provider does not expose one, instead of inventing model ids.
+     */
+    suspend fun discoverAiPassModels(
+        config: com.orqen.harness.aipass.AiPassProviderConfig,
+        secret: String,
+    ): com.orqen.harness.aipass.AiPassModelCatalog = withContext(Dispatchers.IO) {
+        val effectiveSecret = secret.trim().ifBlank {
+            vault.get(com.orqen.harness.aipass.AiPassProviderConfig.VAULT_KEY).orEmpty()
+        }
+        com.orqen.harness.aipass.AiPassBridgeAdapter()
+            .discoverModelsDetailed(config.sanitized(), effectiveSecret)
+    }
+
     /** Live per-session context telemetry map; observed only by the compact context indicator. */
     val telemetrySessions: kotlinx.coroutines.flow.StateFlow<Map<String, com.orqen.harness.intelligence.SessionContextTelemetry>>
         get() = com.orqen.harness.intelligence.OrqenIntelligence.telemetry.sessionUpdates

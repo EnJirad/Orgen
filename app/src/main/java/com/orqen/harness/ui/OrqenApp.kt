@@ -2671,6 +2671,7 @@ private fun RootScreenHost(
                     onSaveAiPassConfig = viewModel::saveAiPassConfig,
                     onActivateAiPass = viewModel::activateAiPass,
                     onTestAiPassConnection = viewModel::testAiPassConnection,
+                    onDiscoverAiPassModels = viewModel::discoverAiPassModels,
                     onOpenAiPassWeb = onOpenAiPassWeb,
                 )
                 RootScreen.SETTINGS -> SettingsScreen(

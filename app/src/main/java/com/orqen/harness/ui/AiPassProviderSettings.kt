@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +75,7 @@ import com.orqen.harness.R
 import com.orqen.harness.aipass.AiPassBridgeAdapter
 import com.orqen.harness.aipass.AiPassConnectionState
 import com.orqen.harness.aipass.AiPassContextPolicy
+import com.orqen.harness.aipass.AiPassExecutionMode
 import com.orqen.harness.aipass.AiPassPermissionPolicy
 import com.orqen.harness.aipass.AiPassProviderConfig
 import com.orqen.harness.aipass.AiPassSessionBridgeDefaults
@@ -103,6 +105,9 @@ fun AiPassProviderSettingsCard(
     onSaveConfig: (AiPassProviderConfig, String) -> Unit,
     onActivateAiPass: (AiPassProviderConfig, String) -> Unit,
     onTestConnection: suspend (AiPassProviderConfig, String) -> AiPassTransportResult,
+    onDiscoverModels: suspend (AiPassProviderConfig, String) -> com.orqen.harness.aipass.AiPassModelCatalog = { _, _ ->
+        com.orqen.harness.aipass.AiPassModelCatalog(errorMessage = "Model discovery is not available.")
+    },
     onOpenAiPassWeb: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -129,6 +134,10 @@ fun AiPassProviderSettingsCard(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var sessionMode by rememberSaveable(initialConfig.sessionMode) { mutableStateOf(initialConfig.sessionMode) }
+    var executionMode by rememberSaveable(initialConfig.executionMode) { mutableStateOf(initialConfig.executionMode) }
+    var isDiscoveringModels by remember { mutableStateOf(false) }
+    var discoveredModels by remember { mutableStateOf<List<com.orqen.harness.aipass.AiPassDiscoveredModel>>(emptyList()) }
+    var discoveryMessage by remember { mutableStateOf<String?>(null) }
     var endpointUrl by rememberSaveable(initialConfig.endpointUrl) { mutableStateOf(initialConfig.endpointUrl) }
     var wireProtocol by rememberSaveable(initialConfig.wireProtocol) { mutableStateOf(initialConfig.wireProtocol) }
     var plannerModel by rememberSaveable(initialConfig.plannerModel) { mutableStateOf(initialConfig.plannerModel) }
@@ -160,6 +169,7 @@ fun AiPassProviderSettingsCard(
 
     fun currentConfig(): AiPassProviderConfig = AiPassProviderConfig(
         sessionMode = sessionMode,
+        executionMode = executionMode,
         endpointUrl = endpointUrl.trim(),
         wireProtocol = wireProtocol,
         plannerModel = plannerModel.trim(),
@@ -370,6 +380,58 @@ fun AiPassProviderSettingsCard(
                     }
                 }
 
+                // Execution mode: Normal / Planner + Executor / Direct
+                Text(
+                    stringResource(R.string.aipass_exec_mode_title),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        AiPassExecutionMode.NORMAL to R.string.aipass_exec_mode_normal,
+                        AiPassExecutionMode.PLANNER_EXECUTOR to R.string.aipass_exec_mode_planner,
+                        AiPassExecutionMode.DIRECT to R.string.aipass_exec_mode_direct,
+                    ).forEach { (mode, labelRes) ->
+                        val selected = executionMode == mode
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) OrqenEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, if (selected) OrqenEmerald.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    executionMode = mode
+                                    discoveryMessage = null
+                                },
+                        ) {
+                            Box(Modifier.padding(vertical = 9.dp, horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    stringResource(labelRes),
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(
+                        when (executionMode) {
+                            AiPassExecutionMode.NORMAL -> R.string.aipass_exec_mode_normal_notice
+                            AiPassExecutionMode.PLANNER_EXECUTOR -> R.string.aipass_exec_mode_planner_notice
+                            AiPassExecutionMode.DIRECT -> R.string.aipass_exec_mode_direct_notice
+                        },
+                    ),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
                 // Mode toggle: Authorized Session Bridge vs Manual Work Order Exchange
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
@@ -519,6 +581,70 @@ fun AiPassProviderSettingsCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                         )
+
+                        // Real model discovery: asks the gateway catalog or the signed-in page.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        isDiscoveringModels = true
+                                        discoveryMessage = null
+                                        val catalog = onDiscoverModels(currentConfig(), secretInput.trim())
+                                        discoveredModels = catalog.models
+                                        discoveryMessage = catalog.errorMessage
+                                        isDiscoveringModels = false
+                                    }
+                                },
+                                enabled = !isDiscoveringModels,
+                                modifier = Modifier.height(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Icon(Icons.Default.Refresh, null, Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.aipass_discover_models), fontSize = 11.sp)
+                            }
+                            if (discoveredModels.isNotEmpty()) {
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    stringResource(R.string.aipass_discovered_models, discoveredModels.size),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (discoveredModels.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                discoveredModels.take(24).forEach { model ->
+                                    val selected = plannerModel == model.id
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selected) OrqenEmerald.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        border = BorderStroke(1.dp, if (selected) OrqenEmerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                        modifier = Modifier.clickable { plannerModel = model.id },
+                                    ) {
+                                        Text(
+                                            model.displayName,
+                                            fontSize = 10.sp,
+                                            color = if (selected) OrqenEmerald else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        discoveryMessage?.let { message ->
+                            Text(
+                                message,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
 

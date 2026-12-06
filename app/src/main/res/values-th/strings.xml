@@ -579,6 +579,15 @@
     <string name="aipass_sign_in_cta">เข้าสู่ระบบ AiPASS</string>
     <string name="aipass_mode_session_bridge">Session Bridge</string>
     <string name="aipass_mode_manual_exchange">แลกเปลี่ยน Work Order เอง</string>
+    <string name="aipass_exec_mode_title">โหมดการทำงาน</string>
+    <string name="aipass_exec_mode_normal">โหมดปกติ</string>
+    <string name="aipass_exec_mode_planner">AiPASS + Executor</string>
+    <string name="aipass_exec_mode_direct">AiPASS โดยตรง</string>
+    <string name="aipass_exec_mode_normal_notice">โหมดปกติ: ปิดการทำงานของ AiPASS ระบบจะใช้ Execution Provider ที่เลือกเหมือนผู้ให้บริการแบบ Agent เดียวทั่วไปทุกประการ</string>
+    <string name="aipass_exec_mode_planner_notice">Planner + Executor: AiPASS วิเคราะห์ วางแผน ตรวจสอบ และสรุปคำตอบ ส่วน Execution Provider เป็นผู้อ่านไฟล์ แก้โค้ด เรียกเครื่องมือ และทดสอบ</string>
+    <string name="aipass_exec_mode_direct_notice">AiPASS โดยตรง: AiPASS ตอบคำถามเองโดยไม่แก้ไฟล์ และจะไม่ใช้ Execution Provider ในโหมดนี้</string>
+    <string name="aipass_discover_models">ค้นหาโมเดล</string>
+    <string name="aipass_discovered_models">พบ %1$d โมเดล</string>
     <string name="aipass_session_bridge_notice">เข้าสู่ระบบด้วยบัญชี AiPASS ของคุณโดยตรง หมายเหตุ: หน้าเว็บ AiPASS (de.aipass.net) ใช้คุกกี้ฝั่งเบราว์เซอร์และยังไม่มี Public API สำหรับมือถือ อีกทั้ง Chrome Extension ไม่สามารถรันบน Android WebView ได้ จึงรองรับโหมดแลกเปลี่ยน Work Order เอง หรือเชื่อมต่อผ่าน Session Bridge ที่ได้รับอนุญาตด้านล่าง</string>
     <string name="aipass_manual_exchange_notice">กำลังใช้โหมดแลกเปลี่ยน Work Order แบบแมนนวล Orqen จะจัดรูปแบบ Work Order สำหรับ AiPASS ให้โดยไม่ต้องใช้ API Key, Port หรือข้ามระบบล็อกอิน/OTP</string>
     <string name="aipass_advanced_bridge_toggle">ตั้งค่า Session Bridge ขั้นสูง (ไม่บังคับ)</string>

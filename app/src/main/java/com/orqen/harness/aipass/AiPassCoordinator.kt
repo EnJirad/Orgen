@@ -68,7 +68,7 @@ object TaskDispatcher {
 
 /** Parses AiPASS Brain responses into typed [AiPassPlanDecision]s. */
 class AiPassPlanner(
-    private val transport: AiPassTransport,
+    val transport: AiPassTransport,
 ) {
     suspend fun plan(
         config: AiPassProviderConfig,
@@ -169,6 +169,9 @@ class AiPassCoordinator(
         config: AiPassProviderConfig,
         aiPassSecret: String,
         executor: ExecutorProviderAdapter,
+        conversationContext: String = "",
+        rateLimiter: AiPassRateLimiter? = null,
+        onDelta: ((String) -> Unit)? = null,
         onStage: suspend (AiPassStage, String) -> Unit = { _, _ -> },
     ): AiPassRunResult {
         val safeConfig = config.sanitized()
@@ -177,6 +180,17 @@ class AiPassCoordinator(
                 succeeded = false,
                 finalResponse = "",
                 errorMessage = "Recursive AiPASS execution blocked: Executor cannot be AiPASS.",
+            )
+        }
+        if (safeConfig.executionMode == AiPassExecutionMode.DIRECT) {
+            return runDirect(
+                config = safeConfig,
+                aiPassSecret = aiPassSecret,
+                userRequest = userRequest,
+                conversationContext = conversationContext,
+                rateLimiter = rateLimiter,
+                onDelta = onDelta,
+                onStage = onStage,
             )
         }
 
@@ -202,6 +216,27 @@ class AiPassCoordinator(
                 else "Creating structured plan ($iteration/${safeConfig.maxIterations})",
             )
 
+            val limiter = rateLimiter
+            if (limiter != null) {
+                when (val outcome = limiter.acquire()) {
+                    is AiPassRateLimitOutcome.Granted -> Unit
+                    is AiPassRateLimitOutcome.TooSlow -> {
+                        val waitSeconds = (outcome.requiredWaitMs / 1_000L).coerceAtLeast(1L)
+                        val reason = "AiPASS rate limit reached: ${outcome.reason.message}. " +
+                            "Try again in about ${waitSeconds}s."
+                        onStage(AiPassStage.FAILED, reason)
+                        return AiPassRunResult(
+                            succeeded = false,
+                            finalResponse = "",
+                            tasksDispatched = dispatched,
+                            evidences = evidences,
+                            roleUsage = usage,
+                            errorMessage = reason,
+                        )
+                    }
+                }
+            }
+
             val brainPrompt = if (isReview) {
                 PlannerContextManager.buildReviewPrompt(
                     userRequest = userRequest,
@@ -209,6 +244,7 @@ class AiPassCoordinator(
                     evidence = lastEvidence!!,
                     iteration = iteration,
                     maxIterations = safeConfig.maxIterations,
+                    conversationContext = conversationContext,
                 )
             } else {
                 PlannerContextManager.buildInitialPlanningPrompt(
@@ -217,6 +253,7 @@ class AiPassCoordinator(
                     contextPolicy = safeConfig.contextPolicy,
                     requestedFiles = requestedFiles,
                     priorDecisions = planningHistory,
+                    conversationContext = conversationContext,
                 )
             }
 
@@ -383,5 +420,110 @@ class AiPassCoordinator(
             evidences = evidences,
             roleUsage = usage,
         )
+    }
+
+    /**
+     * AI Pass Direct: the Brain answers the request itself. No work order is created and no
+     * Executor is contacted, but the same timeout, cancellation and rate-limit rules apply.
+     */
+    private suspend fun runDirect(
+        config: AiPassProviderConfig,
+        aiPassSecret: String,
+        userRequest: String,
+        conversationContext: String,
+        rateLimiter: AiPassRateLimiter?,
+        onDelta: ((String) -> Unit)?,
+        onStage: suspend (AiPassStage, String) -> Unit,
+    ): AiPassRunResult {
+        onStage(AiPassStage.ANALYZING, "Asking AiPASS directly")
+        if (rateLimiter != null) {
+            when (val outcome = rateLimiter.acquire()) {
+                is AiPassRateLimitOutcome.Granted -> Unit
+                is AiPassRateLimitOutcome.TooSlow -> {
+                    val waitSeconds = (outcome.requiredWaitMs / 1_000L).coerceAtLeast(1L)
+                    val reason = "AiPASS rate limit reached: ${outcome.reason.message}. " +
+                        "Try again in about ${waitSeconds}s."
+                    onStage(AiPassStage.FAILED, reason)
+                    return AiPassRunResult(succeeded = false, finalResponse = "", errorMessage = reason)
+                }
+            }
+        }
+        val prompt = buildString {
+            if (conversationContext.isNotBlank()) {
+                appendLine("## Recent Conversation (oldest first)")
+                appendLine(AiPassSecretFilter.sanitize(conversationContext))
+                appendLine()
+            }
+            appendLine("## Current Request")
+            append(AiPassSecretFilter.sanitize(userRequest))
+        }
+        onStage(AiPassStage.PLANNING, "Sending request to AiPASS")
+        val result = try {
+            planner.transport.sendStreaming(
+                config = config,
+                secret = aiPassSecret,
+                systemPrompt = "You are AiPASS. Answer the user's request completely and concisely. " +
+                    "You cannot edit files yourself; file changes are handled by the Executor in Planner+Executor mode.",
+                userPrompt = prompt,
+                onDelta = { delta -> onDelta?.invoke(delta) },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Exception) {
+            AiPassTransportResult.Failure(
+                "AiPASS direct request failed: ${err.message ?: err.javaClass.simpleName}",
+            )
+        }
+        return when (result) {
+            is AiPassTransportResult.Success -> {
+                if (recordTelemetry && telemetrySessionKey.isNotBlank()) {
+                    OrqenIntelligence.telemetry.recordApiRequest(
+                        sessionKey = telemetrySessionKey,
+                        provider = "AiPASS Direct",
+                        model = result.model.ifBlank { config.plannerModel.ifBlank { "AiPASS" } },
+                        httpStatus = result.httpStatus,
+                        inputTokens = result.inputTokens,
+                        outputTokens = result.outputTokens,
+                        reasoningTokens = result.reasoningTokens,
+                        cacheReadTokens = result.cacheReadTokens,
+                        cacheWriteTokens = result.cacheWriteTokens,
+                        durationMs = result.durationMs,
+                        dataSource = result.dataSource,
+                    )
+                }
+                val roleUsage = AiPassRoleUsage(
+                    plannerInputTokens = result.inputTokens,
+                    plannerOutputTokens = result.outputTokens,
+                    plannerCacheReadTokens = result.cacheReadTokens,
+                    plannerCacheWriteTokens = result.cacheWriteTokens,
+                    plannerRequests = 1,
+                )
+                if (result.content.isBlank()) {
+                    onStage(AiPassStage.FAILED, "AiPASS returned an empty answer")
+                    return AiPassRunResult(
+                        succeeded = false,
+                        finalResponse = "",
+                        roleUsage = roleUsage,
+                        errorMessage = "AiPASS returned an empty answer. Nothing was displayed so a " +
+                            "fake success is never shown.",
+                    )
+                }
+                onStage(AiPassStage.COMPLETED, "Completed")
+                AiPassRunResult(
+                    succeeded = true,
+                    finalResponse = result.content,
+                    roleUsage = roleUsage,
+                )
+            }
+            is AiPassTransportResult.Failure -> {
+                onStage(AiPassStage.FAILED, result.message)
+                AiPassRunResult(
+                    succeeded = false,
+                    finalResponse = "",
+                    errorMessage = result.message,
+                    requiresHumanAuth = result.requiresHumanAuth,
+                )
+            }
+        }
     }
 }

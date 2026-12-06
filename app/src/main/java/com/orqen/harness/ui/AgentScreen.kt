@@ -239,6 +239,9 @@ fun AgentScreen(
     onTestAiPassConnection: suspend (com.orqen.harness.aipass.AiPassProviderConfig, String) -> com.orqen.harness.aipass.AiPassTransportResult = { _, _ ->
         com.orqen.harness.aipass.AiPassTransportResult.Failure("Not configured")
     },
+    onDiscoverAiPassModels: suspend (com.orqen.harness.aipass.AiPassProviderConfig, String) -> com.orqen.harness.aipass.AiPassModelCatalog = { _, _ ->
+        com.orqen.harness.aipass.AiPassModelCatalog(errorMessage = "Not configured")
+    },
     onOpenAiPassWeb: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -1351,6 +1354,7 @@ fun AgentScreen(
                         onSaveConfig = onSaveAiPassConfig,
                         onActivateAiPass = onActivateAiPass,
                         onTestConnection = onTestAiPassConnection,
+                        onDiscoverModels = onDiscoverAiPassModels,
                         onOpenAiPassWeb = onOpenAiPassWeb,
                     )
                 }

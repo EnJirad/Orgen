@@ -215,6 +215,7 @@ class AiPassBridgeAdapter(
     private val underlyingTransport: AiPassTransport = HttpAiPassTransport(),
     private val sessionManager: AiPassSessionManager = AiPassSessionManager(),
     private val manualTransport: ManualWebAiPassTransport = AiPassManualTransportHub.transport,
+    private val modelDiscovery: NativeAiPassModelDiscovery = NativeAiPassModelDiscovery(),
 ) : AiPassInternalGateway, AiPassTransport {
 
     private val activeJob = AtomicReference<Job?>(null)
@@ -241,23 +242,27 @@ class AiPassBridgeAdapter(
         secret: String,
     ): AiPassConnectionSnapshot = verifySession(config, secret)
 
+    /**
+     * Asks the actually-connected surface (gateway `/models`, then the signed-in AiPASS page)
+     * for its catalog. Never returns the configured model dressed up as a discovered one.
+     */
     override suspend fun discoverModels(
         config: AiPassProviderConfig,
         secret: String,
     ): List<AiPassModelDescriptor> {
-        val current = sessionManager.modelRegistry.discoveredModels.value
-        if (current.isNotEmpty()) return current
-        if (config.plannerModel.isNotBlank()) {
-            return listOf(
-                AiPassModelDescriptor(
-                    id = config.plannerModel.trim(),
-                    displayName = config.plannerModel.trim(),
-                    verified = sessionManager.connectionSnapshot.value.isVerifiedConnected,
-                ),
-            )
+        val catalog = discoverModelsDetailed(config, secret)
+        if (catalog.isEmpty) return emptyList()
+        return catalog.models.map { model ->
+            sessionManager.modelRegistry.recordVerifiedModel(model.id)
+            AiPassModelDescriptor(id = model.id, displayName = model.displayName, verified = true)
         }
-        return emptyList()
     }
+
+    /** Same discovery call, keeping the honest failure reason for the settings UI. */
+    suspend fun discoverModelsDetailed(
+        config: AiPassProviderConfig,
+        secret: String,
+    ): AiPassModelCatalog = modelDiscovery.discover(config, secret)
 
     /**
      * Registers the running job so [cancelRequest] can really stop an exchange.
@@ -323,6 +328,44 @@ class AiPassBridgeAdapter(
         systemPrompt: String,
         userPrompt: String,
     ): AiPassTransportResult = sendMessage(config, secret, systemPrompt, userPrompt)
+
+    /**
+     * Streaming pass-through. The in-page WebView bridge reports its answer as one completed
+     * block (the page itself streams), so only the gateway HTTP path emits [onDelta] callbacks.
+     */
+    override suspend fun sendStreaming(
+        config: AiPassProviderConfig,
+        secret: String,
+        systemPrompt: String,
+        userPrompt: String,
+        onDelta: (String) -> Unit,
+    ): AiPassTransportResult {
+        val self = currentCoroutineContext()[Job]
+        val previous = activeJob.getAndSet(self)
+        if (previous != null && previous !== self && previous.isActive) previous.cancel()
+        return try {
+            val useManualWebExchange =
+                config.sessionMode == AiPassSessionMode.MANUAL_WORK_ORDER_EXCHANGE ||
+                    (config.endpointUrl.isBlank() && secret.isBlank())
+            if (useManualWebExchange || isUnsupportedWebPortalEndpoint(config.endpointUrl)) {
+                sendMessage(config, secret, systemPrompt, userPrompt)
+            } else {
+                val result = try {
+                    underlyingTransport.sendStreaming(config, secret, systemPrompt, userPrompt, onDelta)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (err: Exception) {
+                    AiPassTransportResult.Failure(
+                        "AiPASS transport error: ${err.message ?: err.javaClass.simpleName}",
+                    )
+                }
+                recordTransportOutcome(config, result)
+                result
+            }
+        } finally {
+            activeJob.compareAndSet(self, null)
+        }
+    }
 
     override suspend fun testConnection(
         config: AiPassProviderConfig,

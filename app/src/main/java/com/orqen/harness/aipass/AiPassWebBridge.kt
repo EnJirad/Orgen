@@ -11,6 +11,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
@@ -222,6 +223,27 @@ object AiPassWebBridge {
         }
     }
 
+    /**
+     * Reads the model names the signed-in AiPASS page itself shows (model picker / select).
+     *
+     * Best-effort by nature: the SPA markup can change, so an empty list means "nothing was
+     * found" and callers must say so instead of defaulting to invented model ids.
+     */
+    suspend fun discoverModels(): List<String> {
+        val webView = webViewRef?.get() ?: return emptyList()
+        val raw = evaluate(webView, MODEL_DISCOVERY_SCRIPT) ?: return emptyList()
+        val jsonText = decodeJsonWrapped(raw)
+        val array = runCatching { JSONArray(jsonText) }.getOrNull() ?: return emptyList()
+        val collected = LinkedHashSet<String>()
+        for (index in 0 until array.length()) {
+            val label = array.optString(index).trim()
+            if (label.isBlank() || label.length > 80 || '\n' in label) continue
+            collected += label
+            if (collected.size >= MAX_DISCOVERED_MODELS) break
+        }
+        return collected.toList()
+    }
+
     /** Reads the visible page state so the settings screen can show a real URL/title. */
     suspend fun refreshPageInfo(): AiPassWebBridgeSnapshot {
         val webView = webViewRef?.get() ?: return _snapshot.value.copy(attached = false)
@@ -358,7 +380,47 @@ object AiPassWebBridge {
     const val DEFAULT_QUIET_POLLS: Int = 2
     private const val POLL_INTERVAL_MS: Long = 900L
     private const val EVAL_TIMEOUT_MS: Long = 10_000L
+    private const val MAX_DISCOVERED_MODELS: Int = 40
     private val WHITESPACE_RUN = Regex("\\s+")
+
+    /**
+     * Reads the page's own model picker. Only short, single-line labels from elements that are
+     * clearly model selectors are returned, so an unrelated page label is never reported as a
+     * model. Empty output stays empty.
+     */
+    private val MODEL_DISCOVERY_SCRIPT = """
+        (function(){
+          function visible(n){ return n && n.offsetParent !== null; }
+          function clean(t){ return (t || '').replace(/\s+/g, ' ').trim(); }
+          function push(out, t){
+            var v = clean(t);
+            if (!v || v.length > 80 || v.indexOf('\n') >= 0) return;
+            var lower = v.toLowerCase();
+            if (lower.indexOf('model') === 0 && v.length > 60) return;
+            if (out.indexOf(v) < 0) out.push(v);
+          }
+          var out = [];
+          var selectors = [
+            'select option',
+            '[data-testid*="model" i]',
+            '[aria-label*="model" i]',
+            '[data-testid*="model-selector" i]',
+            '[class*="model-select" i]',
+            '[class*="modelSelector" i]',
+            '[role="menuitemradio"]',
+            '[role="option"]'
+          ];
+          for (var s = 0; s < selectors.length; s++) {
+            var nodes = document.querySelectorAll(selectors[s]);
+            for (var i = 0; i < nodes.length; i++) {
+              var n = nodes[i];
+              if (!visible(n)) continue;
+              push(out, n.innerText || n.textContent || n.value);
+            }
+          }
+          return JSON.stringify(out);
+        })();
+    """.trimIndent()
 
     /**
      * Submits the composer the same way the page's own send button does, falling back to a real

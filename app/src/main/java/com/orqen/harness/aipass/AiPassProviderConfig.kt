@@ -39,6 +39,27 @@ enum class AiPassPermissionPolicy(val storageId: String) {
     }
 }
 
+/**
+ * How the AiPASS provider participates in a conversation.
+ *
+ * - [NORMAL]: AiPASS orchestration is off. Orqen runs the selected Executor exactly like any
+ *   ordinary single-agent provider, so choosing AiPASS never changes behavior unless asked.
+ * - [PLANNER_EXECUTOR]: AiPASS plans/reviews and the Executor edits files, runs tools and tests.
+ * - [DIRECT]: AiPASS answers the request itself; no work order is dispatched to an Executor.
+ */
+enum class AiPassExecutionMode(val storageId: String) {
+    NORMAL("normal"),
+    PLANNER_EXECUTOR("planner_executor"),
+    DIRECT("direct"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String?): AiPassExecutionMode =
+            entries.firstOrNull { it.storageId == value?.trim()?.lowercase(Locale.ROOT) }
+                ?: PLANNER_EXECUTOR
+    }
+}
+
 enum class AiPassContextPolicy(val storageId: String) {
     MINIMAL_DIFF("minimal_diff"),
     RELEVANT_FILES("relevant_files"),
@@ -61,6 +82,7 @@ enum class AiPassContextPolicy(val storageId: String) {
 data class AiPassProviderConfig(
     // Brain configuration (AiPASS is always the fixed Primary Brain)
     val sessionMode: AiPassSessionMode = AiPassSessionMode.AUTHORIZED_SESSION_BRIDGE,
+    val executionMode: AiPassExecutionMode = AiPassExecutionMode.PLANNER_EXECUTOR,
     val endpointUrl: String = "",
     val authType: AiPassAuthType = AiPassAuthType.SESSION_TOKEN,
     val wireProtocol: AiPassWireProtocol = AiPassWireProtocol.OPENAI_CHAT,
@@ -80,6 +102,9 @@ data class AiPassProviderConfig(
     val taskTimeoutSeconds: Int = 300,
     val maxBudgetUsd: Double? = null,
     val contextPolicy: AiPassContextPolicy = AiPassContextPolicy.RELEVANT_FILES,
+    // Local pacing that keeps AiPASS traffic at a human-like rate (never a burst/attack).
+    val minRequestIntervalSeconds: Int = 3,
+    val maxRequestsPerMinute: Int = 12,
 ) {
     /** Guarantees AiPASS can never select itself as its own Executor (no recursive loop). */
     val safeExecutorAgent: AgentKind
@@ -101,10 +126,13 @@ data class AiPassProviderConfig(
         maxIterations = maxIterations.coerceIn(1, 20),
         maxRetriesPerTask = maxRetriesPerTask.coerceIn(0, 5),
         taskTimeoutSeconds = taskTimeoutSeconds.coerceIn(30, 1800),
+        minRequestIntervalSeconds = minRequestIntervalSeconds.coerceIn(1, 60),
+        maxRequestsPerMinute = maxRequestsPerMinute.coerceIn(1, 60),
     )
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("sessionMode", sessionMode.storageId)
+        put("executionMode", executionMode.storageId)
         put("endpointUrl", endpointUrl)
         put("authType", authType.storageId)
         put("wireProtocol", wireProtocol.storageId)
@@ -122,6 +150,8 @@ data class AiPassProviderConfig(
         put("taskTimeoutSeconds", taskTimeoutSeconds)
         maxBudgetUsd?.let { put("maxBudgetUsd", it) }
         put("contextPolicy", contextPolicy.storageId)
+        put("minRequestIntervalSeconds", minRequestIntervalSeconds)
+        put("maxRequestsPerMinute", maxRequestsPerMinute)
     }
 
     companion object {
@@ -143,6 +173,7 @@ data class AiPassProviderConfig(
             }.getOrDefault(ProviderKind.DEEPSEEK)
             return AiPassProviderConfig(
                 sessionMode = AiPassSessionMode.fromStorage(json.optString("sessionMode")),
+                executionMode = AiPassExecutionMode.fromStorage(json.optString("executionMode")),
                 endpointUrl = json.optString("endpointUrl", ""),
                 authType = AiPassAuthType.fromStorage(json.optString("authType")),
                 wireProtocol = AiPassWireProtocol.fromStorage(json.optString("wireProtocol")),
@@ -160,6 +191,8 @@ data class AiPassProviderConfig(
                 taskTimeoutSeconds = json.optInt("taskTimeoutSeconds", 300).coerceIn(30, 1800),
                 maxBudgetUsd = if (json.has("maxBudgetUsd")) json.optDouble("maxBudgetUsd") else null,
                 contextPolicy = AiPassContextPolicy.fromStorage(json.optString("contextPolicy")),
+                minRequestIntervalSeconds = json.optInt("minRequestIntervalSeconds", 3).coerceIn(1, 60),
+                maxRequestsPerMinute = json.optInt("maxRequestsPerMinute", 12).coerceIn(1, 60),
             ).sanitized()
         }
     }
