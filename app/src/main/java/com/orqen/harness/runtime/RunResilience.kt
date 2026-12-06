@@ -34,7 +34,18 @@ enum class RunFailureKind {
  */
 data class AutoResumePolicy(
     val enabled: Boolean = true,
-    val maxAttempts: Int = 6,
+    /**
+     * How many times in a row a task may stop **without making progress**.
+     *
+     * The counter is reset every time a continuation produces new output or changes a
+     * file, so this bounds a task that is stuck, not a task that is simply long.
+     */
+    val maxAttempts: Int = 8,
+    /**
+     * Absolute ceiling for one task, so a run that always makes a little progress can
+     * never continue for ever. Reaching it is reported to the user, never silent.
+     */
+    val totalAttemptLimit: Int = 40,
     val baseDelayMillis: Long = 2_000L,
     val capDelayMillis: Long = 60_000L,
     val waitForNetwork: Boolean = true,
@@ -165,6 +176,20 @@ object RunFailureClassifier {
         "try again",
     )
 
+    /**
+     * True when stopping for [kind] is worth continuing.
+     *
+     * Everything except a rejected credential, a broken runtime and an explicit user stop
+     * is continued. An unrecognised message used to end the task outright, which is what
+     * produced "Orqen could not finish the task" for reasons nobody could act on; an
+     * unknown cause is exactly the case where one more attempt, with the work already done
+     * handed back to the agent, usually finishes the job.
+     */
+    fun isContinuable(kind: RunFailureKind): Boolean = when (kind) {
+        RunFailureKind.TRANSIENT, RunFailureKind.UNKNOWN -> true
+        RunFailureKind.AUTHENTICATION, RunFailureKind.CONFIGURATION, RunFailureKind.USER_CANCELLED -> false
+    }
+
     fun classify(reason: String): RunFailureKind {
         val text = reason.lowercase()
         if (text.isBlank()) return RunFailureKind.UNKNOWN
@@ -195,15 +220,26 @@ object RunRetryPolicy {
         return (capped + jitter).coerceAtMost(policy.capDelayMillis)
     }
 
+    /**
+     * Decides whether a stopped run continues.
+     *
+     * [attempt] counts consecutive stops **without progress**; the caller resets it as soon
+     * as a continuation produces new output. [totalAttempts] is the absolute count for the
+     * whole task and is what stops a run that keeps limping along for ever.
+     */
     fun decide(
         attempt: Int,
         reason: String,
         policy: AutoResumePolicy,
+        totalAttempts: Int = attempt,
         random: Random = Random.Default,
     ): ResumeDecision {
         val kind = RunFailureClassifier.classify(reason)
         if (!policy.enabled) return ResumeDecision.Stop(kind, reason)
-        if (kind != RunFailureKind.TRANSIENT) return ResumeDecision.Stop(kind, reason)
+        if (!RunFailureClassifier.isContinuable(kind)) return ResumeDecision.Stop(kind, reason)
+        if (totalAttempts >= policy.totalAttemptLimit.coerceAtLeast(1)) {
+            return ResumeDecision.Stop(kind, reason)
+        }
         if (attempt >= policy.maxAttempts.coerceAtLeast(0)) return ResumeDecision.Stop(kind, reason)
         return ResumeDecision.Retry(
             attempt = attempt,

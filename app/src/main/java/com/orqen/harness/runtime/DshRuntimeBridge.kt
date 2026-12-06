@@ -784,16 +784,23 @@ internal data class DshSdkRunResult(
     val diagnostic: String = "",
 )
 
-internal const val MAX_DSH_AUTO_CONTINUES = 3
+internal const val MAX_DSH_AUTO_CONTINUES = 8
 private const val DSH_AUTO_CONTINUE_DELAY_MS = 2_000L
 
 /** dsh's own per-read idle limit is five minutes; long reasoning on slow links outlived it (#89). */
 internal const val DSH_STREAM_IDLE_TIMEOUT_MS = 30 * 60_000L
 
-/** A new process cannot know which tool actions a previous process already performed. */
+/**
+ * Whether a run that stopped by itself should continue in the same session.
+ *
+ * This used to require `!sawToolActivity`, so a real coding task - every one of which runs
+ * tools - was never continued, and its exit became a hard failure the user saw as "could not
+ * finish the task". Replaying tools is safe because [dshContinuationPrompt] tells the agent to
+ * inspect the workspace first, and the file checkpoint diff after the run shows what changed.
+ */
 internal fun shouldAutoContinueDsh(result: DshSdkRunResult, userStopped: Boolean, continuesSoFar: Int): Boolean =
     !userStopped && !result.completed && result.failure.isBlank() && result.sawActivity &&
-        !result.sawToolActivity && continuesSoFar < MAX_DSH_AUTO_CONTINUES
+        continuesSoFar < MAX_DSH_AUTO_CONTINUES
 
 internal fun dshContinuationPrompt(originalPrompt: String): String = buildString {
     appendLine("Your previous run on this task stopped unexpectedly before you finished.")

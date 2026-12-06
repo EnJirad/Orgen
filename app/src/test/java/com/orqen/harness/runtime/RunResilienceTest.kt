@@ -72,10 +72,32 @@ class RunResilienceTest {
     }
 
     @Test
-    fun `an unknown reason is reported instead of looping`() {
+    fun `an unknown reason still continues, because most stops are recoverable`() {
         assertEquals(RunFailureKind.UNKNOWN, RunFailureClassifier.classify("something odd happened"))
         assertEquals(RunFailureKind.UNKNOWN, RunFailureClassifier.classify(""))
-        assertTrue(RunRetryPolicy.decide(0, "something odd happened", policy) is ResumeDecision.Stop)
+        // An unrecognised message used to end the task outright. Continuing, with the work
+        // already done handed back to the agent, is what actually finishes the job.
+        assertTrue(RunRetryPolicy.decide(0, "something odd happened", policy) is ResumeDecision.Retry)
+    }
+
+    @Test
+    fun `the absolute ceiling still ends a run that keeps limping`() {
+        val decision = RunRetryPolicy.decide(
+            attempt = 0,
+            reason = "something odd happened",
+            policy = policy.copy(totalAttemptLimit = 40),
+            totalAttempts = 40,
+        )
+        assertTrue(decision is ResumeDecision.Stop)
+    }
+
+    @Test
+    fun `progress buys a fresh consecutive budget`() {
+        // A long but moving task is never cut off: stall eight times in a row and the task is
+        // reported, but one more continuation resets the counter and it carries on.
+        val long = policy.copy(maxAttempts = 8)
+        assertTrue(RunRetryPolicy.decide(7, "timeout", long) is ResumeDecision.Retry)
+        assertTrue(RunRetryPolicy.decide(8, "timeout", long) is ResumeDecision.Stop)
     }
 
     // ---------------------------------------------------------------- deciding

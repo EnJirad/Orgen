@@ -26,8 +26,16 @@ class DshRecoveryTest {
     }
 
     @Test
-    fun `interrupted runs that started a tool require explicit continuation`() {
-        assertFalse(shouldAutoContinueDsh(interrupted.copy(sawToolActivity = true), userStopped = false, continuesSoFar = 0))
+    fun `a run that already used tools is continued, not left unfinished`() {
+        // Every real coding task runs tools, so requiring "no tool activity" meant those runs
+        // were never continued and surfaced as "could not finish the task".
+        assertTrue(
+            shouldAutoContinueDsh(
+                interrupted.copy(sawToolActivity = true),
+                userStopped = false,
+                continuesSoFar = 0,
+            ),
+        )
     }
 
     @Test

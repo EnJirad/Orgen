@@ -127,6 +127,13 @@ object AgentRunHost {
     @Volatile private var lastSessionId: String = ""
 
     @Volatile private var autoResumeAttempt: Int = 0
+
+    /** Attempts spent on this task in total, across every progress reset. */
+    @Volatile private var totalResumeAttempts: Int = 0
+
+    /** How much answer text existed when the last continuation was launched. */
+    @Volatile private var progressMark: Int = 0
+
     @Volatile private var userStopped: Boolean = false
     @Volatile private var retryJob: Job? = null
 
@@ -300,6 +307,8 @@ object AgentRunHost {
     private fun resetRunState() {
         lastRequest = null
         autoResumeAttempt = 0
+        totalResumeAttempts = 0
+        progressMark = 0
         userStopped = false
         retryJob?.cancel()
         retryJob = null
@@ -318,7 +327,12 @@ object AgentRunHost {
         if (runningKind == null) return false
         // Nothing to replay means the task cannot continue, so the failure must be reported.
         if (lastRequest == null) return false
-        val decision = RunRetryPolicy.decide(autoResumeAttempt, reason, policyProvider())
+        val decision = RunRetryPolicy.decide(
+            attempt = autoResumeAttempt,
+            reason = reason,
+            policy = policyProvider(),
+            totalAttempts = totalResumeAttempts,
+        )
         return decision is ResumeDecision.Retry
     }
 
@@ -338,13 +352,25 @@ object AgentRunHost {
 
         lastSessionId = event.sessionId
         val policy = policyProvider()
-        val decision = RunRetryPolicy.decide(autoResumeAttempt, event.reason, policy)
+        // Progress resets the consecutive counter. A task that keeps producing output is long,
+        // not stuck, so it must never hit the "tried too often" wall while it is still moving.
+        if (autoResumeAttempt > 0 && hasProgressSinceResume()) autoResumeAttempt = 0
+        val decision = RunRetryPolicy.decide(
+            attempt = autoResumeAttempt,
+            reason = event.reason,
+            policy = policy,
+            totalAttempts = totalResumeAttempts,
+        )
         Log.d(TAG, "Run stopped (${RunFailureClassifier.classify(event.reason)}), decision=$decision")
         if (decision !is ResumeDecision.Retry) return false
 
         scheduleResume(kind, request, decision, policy)
         return true
     }
+
+    /** True when the run produced output since the last continuation was launched. */
+    private fun hasProgressSinceResume(): Boolean =
+        synchronized(textLock) { liveText.length } > progressMark
 
     /** Waits out the backoff, waits for the network if needed, then continues the session. */
     private fun scheduleResume(
@@ -375,6 +401,10 @@ object AgentRunHost {
             if (userStopped) return@launch
 
             autoResumeAttempt = decision.attempt + 1
+            totalResumeAttempts += 1
+            // Snapshot the answer length before the continuation starts: anything the next
+            // attempt streams counts as progress and buys the task a fresh attempt budget.
+            progressMark = synchronized(textLock) { liveText.length }
             keepProcessAlive(request.projectSlug)
             emitStatus(
                 R.string.run_resume_continuing,
@@ -475,6 +505,8 @@ object AgentRunHost {
         eventBus.emit(RuntimeEvent.SessionFailed(lastSessionId, reason))
         lastRequest = null
         autoResumeAttempt = 0
+        totalResumeAttempts = 0
+        progressMark = 0
         userStopped = false
         retryJob = null
     }
@@ -502,6 +534,8 @@ object AgentRunHost {
         retryJob?.cancel()
         retryJob = null
         autoResumeAttempt = 0
+        totalResumeAttempts = 0
+        progressMark = 0
         userStopped = false
         lastSessionId = ""
         activeChatId = chatId
@@ -560,6 +594,8 @@ object AgentRunHost {
         retryJob?.cancel()
         retryJob = null
         lastRequest = null
+        totalResumeAttempts = 0
+        progressMark = 0
         val kind = runningKind ?: return
         stop(kind)
     }
@@ -571,6 +607,8 @@ object AgentRunHost {
         retryJob?.cancel()
         retryJob = null
         lastRequest = null
+        totalResumeAttempts = 0
+        progressMark = 0
         scope.launch {
             runCatching { registry.require(kind).runtime.stopActiveSession() }
             markStopped()
