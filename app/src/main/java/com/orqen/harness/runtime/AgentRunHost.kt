@@ -223,6 +223,25 @@ object AgentRunHost {
     /** Interjections currently waiting, oldest first. */
     fun pendingSteeringItems(): List<String> = synchronized(textLock) { pendingSteering.toList() }
 
+    /**
+     * Hands the waiting interjections to whoever is about to start the next session.
+     *
+     * Not every run is a bridge session: a swarm keeps the chat in the running state while no
+     * bridge is alive, so nothing would ever drain the queue and the instruction would vanish on
+     * the hand-off to the single agent. The caller folds these into the prompt it is about to
+     * send instead of dropping them.
+     */
+    fun drainSteeringForHandoff(): List<String> = drainSteering()
+
+    /**
+     * Told when queued interjections were really folded into a continuation.
+     *
+     * The UI keeps its own list to render the pending cards; without this the cards would stay on
+     * screen after the instruction had already been applied.
+     */
+    @Volatile
+    var onSteeringApplied: ((List<String>) -> Unit)? = null
+
     private fun drainSteering(): List<String> = synchronized(textLock) {
         if (pendingSteering.isEmpty()) {
             emptyList()
@@ -444,13 +463,18 @@ object AgentRunHost {
         // A bound keeps a chatty user from looping the task forever; past it the answer is
         // reported normally and any further instruction starts a new turn.
         if (steeringRounds >= MAX_STEERING_ROUNDS) {
-            clearSteering()
+            // The bound was reached, so these will not be applied by this run. Drop the cards
+            // instead of leaving them on screen as if they were still waiting.
+            val dropped = drainSteering()
+            if (dropped.isNotEmpty()) onSteeringApplied?.invoke(dropped)
             return false
         }
 
         val instructions = drainSteering()
         if (instructions.isEmpty()) return false
         steeringRounds += 1
+        // The instruction is really on its way now, so the pending card can leave the composer.
+        onSteeringApplied?.invoke(instructions)
         continueWithInterjection(kind, request, instructions)
         return true
     }

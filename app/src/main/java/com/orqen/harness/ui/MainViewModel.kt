@@ -912,6 +912,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Context limits, permission mode and resume prompt exist before the first screen,
         // so the top-bar ring never starts from a wrong default.
         refreshAgentSettings()
+        // The run host applies interjections at a session boundary; the transcript cards have to
+        // leave the composer at that moment, not when the whole task ends.
+        AgentRunHost.onSteeringApplied = { applied -> onInterjectionsApplied(applied) }
     }
 
     private val _terminalLines = MutableStateFlow<List<TerminalOutputLine>>(emptyList())
@@ -7574,6 +7577,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(interjections = emptyList()) }
     }
 
+    /**
+     * Drops the cards for interjections the run host has just applied.
+     *
+     * Matching is by text and in order, because the host stores plain strings: the same wording
+     * typed twice has to remove two cards, not both at once.
+     */
+    private fun onInterjectionsApplied(applied: List<String>) {
+        if (applied.isEmpty()) return
+        val before = currentInterjections()
+        val remaining = synchronized(pendingInterjections) {
+            applied.forEach { text ->
+                pendingInterjections.firstOrNull { it.text == text }?.let { pendingInterjections.remove(it) }
+            }
+            pendingInterjections.toList()
+        }
+        if (remaining.size == before.size) return
+        _state.update { it.copy(interjections = remaining) }
+    }
+
+    /**
+     * Wraps instructions typed mid-run so the agent folds them into the work in progress.
+     *
+     * Used on the hand-off paths (a swarm finishing, or a recovered run) where the host could not
+     * apply the interjection itself.
+     */
+    private fun interjectionBlock(instructions: List<String>): String =
+        com.orqen.harness.runtime.InterjectionPrompt.block(instructions)
+
     private fun queueFollowUp(project: Project, prompt: String, attachments: List<ChatAttachment>, selectedSkill: String?) {
         val requestText = prompt.trim().ifBlank { "Please review the attached files." }
         pendingFollowUps.addLast(QueuedFollowUp(projectId = project.id, prompt = requestText, attachments = attachments, selectedSkill = selectedSkill))
@@ -7890,7 +7921,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startAgentRunForegroundService(project)
         saveAgentRunMarker(project, _state.value.activeChatId, requestText, attempt = 0)
         val history = state.value.messages // includes all messages up to now
-        val runtimePrompt = agentPrompt ?: if (attachments.isEmpty()) requestText else buildString {
+        // A swarm run keeps the chat "running" while no bridge session exists, so an interjection
+        // typed during the team could not be applied by the host. It is carried into the prompt
+        // the follow-up runtime is about to send, so the hand-off can never swallow it.
+        val carriedInterjections = AgentRunHost.drainSteeringForHandoff()
+        if (carriedInterjections.isNotEmpty()) clearInterjections()
+        val basePrompt = agentPrompt ?: if (attachments.isEmpty()) requestText else buildString {
             appendLine(requestText)
             appendLine()
             appendLine("<attached_files>")
@@ -7900,6 +7936,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appendLine("These files were explicitly attached by the user. Inspect them only as needed for the request.")
             appendLine("</attached_files>")
         }
+        val runtimePrompt = basePrompt + interjectionBlock(carriedInterjections)
         failedApiKeyIds.clear()
         activeRuntimeRequest = RuntimeRetryRequest(
             runtime = activeRuntime(),
