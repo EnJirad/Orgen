@@ -3,6 +3,8 @@ package com.orqen.harness.swarm
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -64,7 +66,7 @@ class SwarmCoordinator(
         if (!config.isRunnable) {
             throw SwarmNotRunnableException("swarm needs a lead and at least one worker")
         }
-        val lead = config.lead ?: throw SwarmNotRunnableException("swarm has no lead")
+        config.lead ?: throw SwarmNotRunnableException("swarm has no lead")
         _state.value = _state.value.copy(
             status = SwarmRunStatus.PLANNING,
             phaseLabel = "planning",
@@ -99,40 +101,11 @@ class SwarmCoordinator(
         )
 
         // 3. Run the graph; the scheduler admits ready tasks concurrently.
-        val outputs = mutableMapOf<String, String>()
+        // Tasks genuinely run in parallel, so the shared output map and the published state must be
+        // updated atomically instead of through read-modify-write on a plain collection.
+        val outputs = ConcurrentHashMap<String, String>()
         val schedule = try {
-            scheduler.run(assigned) { task ->
-                if (cancelled.get()) {
-                    return@run SwarmTaskOutcome(taskId = task.id, status = SwarmTaskStatus.CANCELLED)
-                }
-                val member = config.members.firstOrNull { it.id == task.assignedMemberId }
-                    ?: return@run SwarmTaskOutcome(
-                        taskId = task.id,
-                        status = SwarmTaskStatus.FAILED,
-                        error = "task has no member",
-                    )
-                markWorker(member.id, SwarmWorkerStatus.RUNNING)
-                val outcome = try {
-                    executor.runTask(member, task, outputs.toMap())
-                } catch (error: kotlinx.coroutines.CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    SwarmTaskOutcome(
-                        taskId = task.id,
-                        status = SwarmTaskStatus.FAILED,
-                        error = error.message,
-                    )
-                }
-                if (outcome.succeeded) {
-                    outputs[task.id] = outcome.output
-                }
-                markWorker(
-                    memberId = member.id,
-                    status = if (outcome.succeeded) SwarmWorkerStatus.COMPLETED else SwarmWorkerStatus.FAILED,
-                    outcome = outcome,
-                )
-                outcome
-            }
+            scheduler.run(assigned) { task -> executeTask(task, outputs) }
         } catch (error: kotlinx.coroutines.CancellationException) {
             return finishCancelled()
         }
@@ -170,6 +143,45 @@ class SwarmCoordinator(
         return completed
     }
 
+    /**
+     * Runs one task on its assigned member.
+     *
+     * Kept as a real function (rather than a lambda with labelled returns) because several workers
+     * call this at the same time from different coroutines.
+     */
+    private suspend fun executeTask(task: SwarmTask, outputs: ConcurrentHashMap<String, String>): SwarmTaskOutcome {
+        if (cancelled.get()) {
+            return SwarmTaskOutcome(taskId = task.id, status = SwarmTaskStatus.CANCELLED)
+        }
+        val member = config.members.firstOrNull { it.id == task.assignedMemberId }
+            ?: return SwarmTaskOutcome(
+                taskId = task.id,
+                status = SwarmTaskStatus.FAILED,
+                error = "task has no member",
+            )
+        markWorker(member.id, SwarmWorkerStatus.RUNNING)
+        val outcome = try {
+            executor.runTask(member, task, outputs.toMap())
+        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            SwarmTaskOutcome(
+                taskId = task.id,
+                status = SwarmTaskStatus.FAILED,
+                error = error.message,
+            )
+        }
+        if (outcome.succeeded) {
+            outputs[task.id] = outcome.output
+        }
+        markWorker(
+            memberId = member.id,
+            status = if (outcome.succeeded) SwarmWorkerStatus.COMPLETED else SwarmWorkerStatus.FAILED,
+            outcome = outcome,
+        )
+        return outcome
+    }
+
     private fun validateGraph(graph: SwarmTaskGraph): String? = when {
         graph.tasks.isEmpty() -> "the lead produced no tasks"
         graph.hasDanglingDependency() -> "the task graph references tasks that do not exist"
@@ -195,7 +207,7 @@ class SwarmCoordinator(
     }
 
     private fun markWorker(memberId: String, status: SwarmWorkerStatus, outcome: SwarmWorkerResult? = null) {
-        _state.value = _state.value.let { current ->
+        _state.update { current ->
             val previous = current.workers[memberId] ?: SwarmWorkerResult(memberId = memberId, status = status)
             val merged = outcome ?: previous.copy(status = status)
             current.copy(workers = current.workers + (memberId to merged.copy(memberId = memberId, status = status)))

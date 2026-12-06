@@ -591,6 +591,19 @@ LOCALES = {
 }
 
 
+def android_escape(value: str) -> str:
+    """Escape a value for an Android <string> resource.
+
+    aapt2 treats both the apostrophe and the double quote as string delimiters and
+    reports the misleading "Invalid unicode escape sequence in string" error when it
+    meets an unescaped one, so they must be escaped before the XML pass.
+    """
+    out = value.replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"')
+    if out[:1] in ("@", "?"):
+        out = "\\" + out
+    return escape(out)
+
+
 def render(locale: str, table: dict) -> str:
     missing = [key for key in KEYS if key not in table]
     extra = [key for key in table if key not in KEYS]
@@ -606,7 +619,7 @@ def render(locale: str, table: dict) -> str:
         "<resources>",
     ]
     for key in KEYS:
-        value = escape(table[key])
+        value = android_escape(table[key])
         lines.append(f'    <string name="{key}">{value}</string>')
     lines.append("</resources>")
     return "\n".join(lines) + "\n"

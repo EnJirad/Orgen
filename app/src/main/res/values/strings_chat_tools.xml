@@ -7,7 +7,7 @@
 <resources>
     <string name="activity_collapse">Collapse activity</string>
     <string name="activity_expand">Expand activity</string>
-    <string name="activity_no_cot_note">Shows execution steps and tool status only, never the model's private reasoning.</string>
+    <string name="activity_no_cot_note">Shows execution steps and tool status only, never the model\'s private reasoning.</string>
     <string name="activity_phase_analyzing">Analyzing</string>
     <string name="activity_phase_checking">Checking for errors</string>
     <string name="activity_phase_command">Running a command</string>
@@ -46,7 +46,7 @@
     <string name="overflow_work_history">Work history</string>
     <string name="swarm_assignment">Task assignment</string>
     <string name="swarm_assignment_lead">Let the Lead agent split the work</string>
-    <string name="swarm_assignment_user">I define each worker's job</string>
+    <string name="swarm_assignment_user">I define each worker\'s job</string>
     <string name="swarm_budget_note">Limits are enforced while the team runs. Reaching one pauses the team and keeps a cancel button available.</string>
     <string name="swarm_chip_idle">Swarms · %1$d workers</string>
     <string name="swarm_chip_running">Swarms running · %1$d workers</string>
