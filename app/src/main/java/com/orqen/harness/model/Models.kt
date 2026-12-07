@@ -277,6 +277,12 @@ data class WorkspaceEntry(
     val sizeBytes: Long = 0,
     /** Null until the directory's direct children have been counted off the UI thread. */
     val childCount: Int? = null,
+    /**
+     * Last modification time in epoch millis. For a file this is its own mtime; for a directory
+     * it is the newest mtime found anywhere below it, so a folder can show that something
+     * inside it changed. Zero means "not known yet".
+     */
+    val modifiedAtMillis: Long = 0L,
 )
 
 enum class RiskLevel { SAFE, REVIEW, HIGH }

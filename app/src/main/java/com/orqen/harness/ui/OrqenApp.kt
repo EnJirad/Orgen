@@ -197,6 +197,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextRange
@@ -476,6 +477,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onKeepFileChange = viewModel::keepFileChange,
                 onCreateChat = viewModel::createChat,
                 onSwitchChat = viewModel::switchChat,
+                onDeleteChat = viewModel::deleteChat,
                 onTerminalRun = viewModel::requestProjectTerminalCommand,
                 onTerminalInput = viewModel::sendProjectTerminalInput,
                 onTerminalInterrupt = viewModel::interruptProjectTerminalCommand,
@@ -4557,6 +4559,7 @@ private fun ReadOnlyProjectScreen(
             activeChatId = state.readOnlyChatId,
             switchingEnabled = true,
             allowCreate = false,
+            allowDelete = false,
             onDismiss = { showChats = false },
             onCreate = {},
             onSwitch = { chatId ->
@@ -4669,6 +4672,7 @@ private fun WorkspaceScreen(
     onKeepFileChange: (String) -> Unit,
     onCreateChat: () -> Unit,
     onSwitchChat: (String) -> Unit,
+    onDeleteChat: (String) -> Unit,
     onTerminalRun: (String) -> Unit,
     onTerminalInput: (String) -> Unit,
     onTerminalInterrupt: () -> Unit,
@@ -5041,6 +5045,7 @@ private fun WorkspaceScreen(
                 showChats = false
                 selectedTab = WorkspaceTab.CHAT
             },
+            onDelete = onDeleteChat,
         )
     }
     state.pendingTerminalCommand?.let { command ->
@@ -6399,6 +6404,7 @@ private fun FilesTab(
     onCommitAndPush: (message: String) -> Unit = {},
     onReaTarget: (String) -> ReaTarget?,
 ) {
+    val context = LocalContext.current
     var expandedDirectories by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var showRea by remember { mutableStateOf(false) }
     var reaTarget by remember { mutableStateOf<ReaTarget?>(null) }
@@ -6447,6 +6453,12 @@ private fun FilesTab(
             segments.take(depth).joinToString("/") in expandedSet
         }
     }
+    // One shared minute clock keeps every "5 นาทีที่แล้ว" label honest.
+    val freshnessClock = rememberFreshnessClock()
+    val newestActivityAtMillis = files.maxOfOrNull { it.modifiedAtMillis } ?: 0L
+    val newestEntry = remember(files, newestActivityAtMillis) {
+        files.filter { it.modifiedAtMillis > 0L }.maxByOrNull { it.modifiedAtMillis }
+    }
     fun selectionState(entry: WorkspaceEntry): ToggleableState {
         if (!entry.isDirectory) return if (exportSelection.includes(entry.path)) ToggleableState.On else ToggleableState.Off
         val descendants = files.filter { it.path == entry.path || it.path.startsWith("${entry.path}/") }
@@ -6471,54 +6483,86 @@ private fun FilesTab(
                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                 ),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        stringResource(if (selectionMode) R.string.select_files else R.string.workspace_files),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (selectionMode) {
-                        TextButton(onClick = onSelectAll) { Text(stringResource(R.string.select_all), fontSize = 11.sp) }
-                        TextButton(onClick = onCancelSelection, enabled = !exportRunning) { Text(stringResource(R.string.cancel), fontSize = 11.sp) }
-                    } else if (expandedDirectories.isNotEmpty()) {
-                        TextButton(onClick = { expandedDirectories = emptyList() }) {
-                            Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(17.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text(stringResource(R.string.collapse_all), fontSize = 11.sp)
-                        }
-                    }
-                    if (!selectionMode && gitRepository) {
-                        IconButton(onClick = { showCommitDialog = true }, enabled = gitEnabled) {
-                            Icon(Icons.Default.CloudUpload, stringResource(R.string.git_commit_push_title))
-                        }
-                    }
-                    if (!selectionMode) {
-                        Box {
-                            IconButton(onClick = { rootMenuOpen = true }, enabled = fileOpsEnabled) {
-                                Icon(Icons.Default.Add, stringResource(R.string.fm_new))
-                            }
-                            DropdownMenu(expanded = rootMenuOpen, onDismissRequest = { rootMenuOpen = false }) {
-                                FolderActionItems(
-                                    onNewFile = { rootMenuOpen = false; nameDialog = FileNameDialog.Create("", isDirectory = false) },
-                                    onNewFolder = { rootMenuOpen = false; nameDialog = FileNameDialog.Create("", isDirectory = true) },
-                                    onUpload = { rootMenuOpen = false; onUploadInto("") },
-                                )
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(if (selectionMode) R.string.select_files else R.string.workspace_files),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (selectionMode) {
+                            TextButton(onClick = onSelectAll) { Text(stringResource(R.string.select_all), fontSize = 11.sp) }
+                            TextButton(onClick = onCancelSelection, enabled = !exportRunning) { Text(stringResource(R.string.cancel), fontSize = 11.sp) }
+                        } else if (expandedDirectories.isNotEmpty()) {
+                            TextButton(onClick = { expandedDirectories = emptyList() }) {
+                                Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(stringResource(R.string.collapse_all), fontSize = 11.sp)
                             }
                         }
-                    }
-                    if (!selectionMode && !loading && files.any { !it.isDirectory }) {
-                        IconButton(onClick = onEnterSelection, enabled = exportEnabled) {
-                            Icon(Icons.Default.Download, stringResource(R.string.export_project_zip))
+                        if (!selectionMode && gitRepository) {
+                            IconButton(onClick = { showCommitDialog = true }, enabled = gitEnabled) {
+                                Icon(Icons.Default.CloudUpload, stringResource(R.string.git_commit_push_title))
+                            }
+                        }
+                        if (!selectionMode) {
+                            Box {
+                                IconButton(onClick = { rootMenuOpen = true }, enabled = fileOpsEnabled) {
+                                    Icon(Icons.Default.Add, stringResource(R.string.fm_new))
+                                }
+                                DropdownMenu(expanded = rootMenuOpen, onDismissRequest = { rootMenuOpen = false }) {
+                                    FolderActionItems(
+                                        onNewFile = { rootMenuOpen = false; nameDialog = FileNameDialog.Create("", isDirectory = false) },
+                                        onNewFolder = { rootMenuOpen = false; nameDialog = FileNameDialog.Create("", isDirectory = true) },
+                                        onUpload = { rootMenuOpen = false; onUploadInto("") },
+                                    )
+                                }
+                            }
+                        }
+                        if (!selectionMode && !loading && files.any { !it.isDirectory }) {
+                            IconButton(onClick = onEnterSelection, enabled = exportEnabled) {
+                                Icon(Icons.Default.Download, stringResource(R.string.export_project_zip))
+                            }
+                        }
+                        if (loading) {
+                            CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, stringResource(R.string.ws_refresh_files)) }
                         }
                     }
-                    if (loading) {
-                        CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, stringResource(R.string.ws_refresh_files)) }
+                    if (!selectionMode && files.isNotEmpty()) {
+                        val activityTier = freshnessTier(newestActivityAtMillis, freshnessClock)
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            FreshnessDot(activityTier)
+                            Text(
+                                stringResource(
+                                    R.string.fm_last_change_entry,
+                                    newestEntry?.path ?: "",
+                                    relativeTimeLabel(context, newestActivityAtMillis, freshnessClock),
+                                ),
+                                modifier = Modifier.weight(1f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = freshnessColor(activityTier),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                freshnessTierLabel(activityTier),
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -6614,10 +6658,25 @@ private fun FilesTab(
                     Modifier.weight(1f),
                     color = if (!entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )
-                if (!entry.isDirectory) {
+                if (entry.isDirectory) {
+                    if (!selectionMode) {
+                        DirectoryFreshnessStamp(entry.modifiedAtMillis, freshnessClock)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                } else {
                     gitStatus[entry.path]?.let { WorkspaceGitBadge(it) }
                     Spacer(Modifier.width(8.dp))
-                    Text(formatFileSize(entry.sizeBytes), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        FileFreshnessStamp(entry.modifiedAtMillis, freshnessClock)
+                        Text(
+                            formatFileSize(entry.sizeBytes),
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (!selectionMode) {
                     Box {
@@ -6778,6 +6837,52 @@ private fun FilesTab(
 private sealed interface FileNameDialog {
     data class Create(val parentPath: String, val isDirectory: Boolean) : FileNameDialog
     data class Rename(val path: String, val currentName: String) : FileNameDialog
+}
+
+/** The coloured status light that makes a stale file obvious without reading any text. */
+@Composable
+private fun FreshnessDot(tier: FreshnessTier, size: androidx.compose.ui.unit.Dp = 8.dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(freshnessColor(tier)))
+}
+
+/** "อัปเดต 5 นาทีที่แล้ว" for a folder: the newest change found anywhere inside it. */
+@Composable
+private fun DirectoryFreshnessStamp(modifiedAtMillis: Long, nowMillis: Long) {
+    val tier = freshnessTier(modifiedAtMillis, nowMillis)
+    val context = LocalContext.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        FreshnessDot(tier, 7.dp)
+        Text(
+            stringResource(R.string.fm_updated_ago, relativeTimeLabel(context, modifiedAtMillis, nowMillis)),
+            fontSize = 10.sp,
+            color = freshnessColor(tier),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** "5 นาทีที่แล้ว" for a file, tinted by the same green → red ramp. */
+@Composable
+private fun FileFreshnessStamp(modifiedAtMillis: Long, nowMillis: Long) {
+    val tier = freshnessTier(modifiedAtMillis, nowMillis)
+    val context = LocalContext.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        FreshnessDot(tier, 6.dp)
+        Text(
+            relativeTimeLabel(context, modifiedAtMillis, nowMillis),
+            fontSize = 10.sp,
+            color = freshnessColor(tier),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

@@ -593,4 +593,24 @@
     <string name="projects_quick_project_desc">เริ่มแชทและเขียนโค้ดทันทีโดยไม่ต้องตั้งค่า</string>
     <string name="projects_new_project_desc">ตั้งชื่อโปรเจกต์และเลือกเทมเพลต (เช่น Android หรือโปรเจกต์เปล่า)</string>
     <string name="projects_import_short">นำเข้า</string>
+
+    <!-- สถานะความสดใหม่ของไฟล์: ไล่สีเขียว-เหลือง-แดงตามเวลาแก้ไขล่าสุด -->
+    <string name="fm_last_change_entry">อัปเดตล่าสุด %1$s · %2$s</string>
+    <string name="fm_updated_ago">อัปเดต %1$s</string>
+    <string name="fm_never_modified">ไม่ทราบเวลาแก้ไข</string>
+    <string name="fm_just_now">เมื่อสักครู่</string>
+    <string name="fm_freshness_live">เพิ่งแก้ไข</string>
+    <string name="fm_freshness_recent">แก้ไขล่าสุด</string>
+    <string name="fm_freshness_today">แก้ไขวันนี้</string>
+    <string name="fm_freshness_old">แก้ไขสัปดาห์นี้</string>
+    <string name="fm_freshness_stale">ไม่ได้แก้นานแล้ว</string>
+    <string name="fm_freshness_unknown">ไม่ทราบสถานะ</string>
+
+    <!-- ลบแชทเก่าของโปรเจกต์ -->
+    <string name="ws_delete_chat">ลบแชท</string>
+    <string name="ws_delete_chat_title">ลบ “%1$s” ไหม?</string>
+    <string name="ws_delete_chat_desc">แชทนี้และข้อความทั้งหมดจะถูกลบอย่างถาวร แชทอื่นและไฟล์ในโปรเจกต์จะไม่ได้รับผลกระทบ</string>
+    <string name="ws_delete_chat_confirm">ลบ</string>
+    <string name="ws_chat_deleted">ลบแชทแล้ว</string>
+    <string name="ws_chat_delete_blocked">หยุดงานที่กำลังทำงานอยู่ก่อนลบแชท</string>
 </resources>

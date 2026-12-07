@@ -593,4 +593,24 @@
     <string name="projects_quick_project_desc">Start chatting and coding immediately without setup</string>
     <string name="projects_new_project_desc">Name your project and choose a template (Android or blank)</string>
     <string name="projects_import_short">Import</string>
+
+    <!-- File panel freshness: coloured edit-recency status -->
+    <string name="fm_last_change_entry">Last change: %1$s · %2$s</string>
+    <string name="fm_updated_ago">Updated %1$s</string>
+    <string name="fm_never_modified">no change recorded</string>
+    <string name="fm_just_now">just now</string>
+    <string name="fm_freshness_live">Active now</string>
+    <string name="fm_freshness_recent">Recent</string>
+    <string name="fm_freshness_today">Today</string>
+    <string name="fm_freshness_old">This week</string>
+    <string name="fm_freshness_stale">Stale</string>
+    <string name="fm_freshness_unknown">Unknown</string>
+
+    <!-- Deleting an old project chat -->
+    <string name="ws_delete_chat">Delete chat</string>
+    <string name="ws_delete_chat_title">Delete “%1$s”?</string>
+    <string name="ws_delete_chat_desc">This permanently removes this chat and its messages. Your other chats and project files stay untouched.</string>
+    <string name="ws_delete_chat_confirm">Delete</string>
+    <string name="ws_chat_deleted">Chat deleted</string>
+    <string name="ws_chat_delete_blocked">Stop the running task before deleting a chat.</string>
 </resources>

@@ -617,7 +617,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun plural(@PluralsRes id: Int, count: Int, vararg args: Any): String =
         AppStrings.context(getApplication()).resources.getQuantityString(id, count, *args)
-    private data class FolderMetadata(val modifiedAtMillis: Long, val childCount: Int)
+    /**
+     * [modifiedAtMillis] is the directory's own mtime (it only moves when entries are added or
+     * removed); [newestModifiedAtMillis] is the newest mtime of anything inside it, which is what
+     * the file panel shows for a folder.
+     */
+    private data class FolderMetadata(
+        val modifiedAtMillis: Long,
+        val childCount: Int,
+        val newestModifiedAtMillis: Long = modifiedAtMillis,
+    )
 
     private val vault = ApiKeyVault(application)
     private val preferences = AppPreferences(application)
@@ -6812,6 +6821,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadSwarmForChat(chat.id)
     }
 
+    /**
+     * Deletes one chat transcript and drops it from the list. When the open chat is the one being
+     * removed the newest remaining chat takes over, and a single empty chat is kept if nothing is
+     * left so the workspace never ends up without a conversation to type into.
+     */
+    fun deleteChat(chatId: String) {
+        val current = _state.value
+        val project = current.activeProject ?: return
+        if (current.isRunning) {
+            _state.update { it.copy(toastMessage = str(R.string.ws_chat_delete_blocked)) }
+            return
+        }
+        val target = current.projectChats.firstOrNull { it.id == chatId } ?: return
+        val remaining = current.projectChats
+            .filterNot { it.id == chatId }
+            .sortedByDescending { it.updatedAtMillis }
+        val deletingActive = current.activeChatId == chatId
+        val replacement = if (remaining.isEmpty()) ProjectChat(title = str(R.string.vm_new_chat)) else null
+        val chats = if (replacement != null) remaining + replacement else remaining
+        val nextChat = replacement ?: remaining.first()
+
+        // Save the chat that stays open, but never write the chat that is about to be deleted.
+        if (!deletingActive) persistMessages()
+        if (deletingActive) {
+            draftWriteJob?.cancel()
+            draftWriteJob = null
+        }
+        val welcome = listOf(ChatMessage(fromUser = false, text = "Hi! Tell me what you want to build or change."))
+        val nextMessages = if (deletingActive) {
+            if (replacement != null) welcome else preferences.loadMessages(project.id, nextChat.id).ifEmpty { welcome }
+        } else {
+            current.messages
+        }
+        val nextDraft = if (deletingActive) preferences.loadChatDraft(project.id, nextChat.id) else current.chatDraft
+
+        _state.update {
+            it.copy(
+                projectChats = chats,
+                activeChatId = if (deletingActive) nextChat.id else it.activeChatId,
+                messages = nextMessages,
+                chatDraft = nextDraft,
+                pendingCloudCompletion = if (deletingActive) {
+                    cloudStore.loadPendingCompletion(project.id, nextChat.id)
+                } else {
+                    it.pendingCloudCompletion
+                },
+                liveProcess = if (deletingActive) emptyList() else it.liveProcess,
+                liveThinking = if (deletingActive) false else it.liveThinking,
+                taskStartedAtMillis = if (deletingActive) null else it.taskStartedAtMillis,
+                taskFinishedAtMillis = if (deletingActive) null else it.taskFinishedAtMillis,
+                pendingApproval = if (deletingActive) null else it.pendingApproval,
+                pendingAttachments = if (deletingActive) emptyList() else it.pendingAttachments,
+                toastMessage = str(R.string.ws_chat_deleted),
+            )
+        }
+        preferences.saveProjectChats(project.id, _state.value.projectChats)
+        preferences.deleteProjectChat(project.id, target.id)
+        preferences.clearSwarmConfig(target.id)
+        if (deletingActive) loadSwarmForChat(nextChat.id)
+    }
+
     /** Stores the unsent composer text and writes it to disk so it outlives the process. */
     fun updateChatDraft(text: String) {
         val project = _state.value.activeProject ?: return
@@ -6907,20 +6977,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val project = _state.value.activeProject ?: return
         val existingEntries = _state.value.workspaceFiles
         viewModelScope.launch {
-            val (children, updatedEntries) = withContext(Dispatchers.IO) {
+            val (children, updatedEntries, parentNewestModifiedAt) = withContext(Dispatchers.IO) {
                 val loadedChildren = readWorkspaceDirectory(project, relativePath)
                 val prefix = relativePath.trim('/').let { if (it.isBlank()) "" else "$it/" }
                 val retained = existingEntries.filterNot { entry ->
                     entry.path.startsWith(prefix) && entry.path.removePrefix(prefix).let { !it.contains('/') }
                 }
+                val parentNewest = safeWorkspaceDirectory(project, relativePath)?.let(::newestModifiedAt)
                 val sorted = sortWorkspaceEntries((retained + loadedChildren).distinctBy { it.path }).map { entry ->
-                    if (entry.path == relativePath) entry.copy(childCount = loadedChildren.size) else entry
+                    if (entry.path == relativePath) {
+                        entry.copy(
+                            childCount = loadedChildren.size,
+                            modifiedAtMillis = parentNewest ?: entry.modifiedAtMillis,
+                        )
+                    } else {
+                        entry
+                    }
                 }
-                loadedChildren to sorted
+                Triple(loadedChildren, sorted, parentNewest)
             }
             if (_state.value.activeProject?.id != project.id) return@launch
             _state.update { current -> current.copy(workspaceFiles = updatedEntries) }
-            updateFolderMetadata(project, relativePath, children.size)
+            updateFolderMetadata(project, relativePath, children.size, parentNewestModifiedAt)
             loadMissingFolderCounts(project, children)
         }
     }
@@ -7085,19 +7163,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .filter(::isVisibleSafeEntry)
             .map { file ->
                 val relative = file.relativeTo(root).invariantSeparatorsPath
+                val cached = if (file.isDirectory) {
+                    folderMetadataCache[folderMetadataKey(project.id, relative)]
+                        ?.takeIf { it.modifiedAtMillis == file.lastModified() }
+                } else {
+                    null
+                }
                 WorkspaceEntry(
                     path = relative,
                     name = file.name,
                     isDirectory = file.isDirectory,
                     depth = relative.count { it == '/' },
                     sizeBytes = if (file.isFile) file.length() else 0,
-                    childCount = if (file.isDirectory) {
-                        folderMetadataCache[folderMetadataKey(project.id, relative)]
-                            ?.takeIf { it.modifiedAtMillis == file.lastModified() }
-                            ?.childCount
-                    } else {
-                        null
-                    },
+                    childCount = cached?.childCount,
+                    // A folder's own mtime only moves when entries are added or removed, so fall
+                    // back to the deepest change the cached scan already found.
+                    modifiedAtMillis = cached?.newestModifiedAtMillis ?: file.lastModified(),
                 )
             }
             .sortedWith(compareByDescending<WorkspaceEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
@@ -7117,6 +7198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             FolderMetadata(
                                 modifiedAtMillis = it.lastModified(),
                                 childCount = countVisibleChildren(project, it),
+                                newestModifiedAtMillis = newestModifiedAt(it),
                             )
                         }
                     }
@@ -7126,7 +7208,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update { current ->
                         current.copy(
                             workspaceFiles = current.workspaceFiles.map { item ->
-                                if (item.path == entry.path) item.copy(childCount = metadata.childCount) else item
+                                if (item.path == entry.path) {
+                                    item.copy(
+                                        childCount = metadata.childCount,
+                                        modifiedAtMillis = metadata.newestModifiedAtMillis,
+                                    )
+                                } else {
+                                    item
+                                }
                             },
                         )
                     }
@@ -7134,13 +7223,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
     }
 
-    private fun updateFolderMetadata(project: Project, relativePath: String, count: Int) {
-        val directory = safeWorkspaceDirectory(project, relativePath) ?: return
+    private fun updateFolderMetadata(
+        project: Project,
+        relativePath: String,
+        count: Int,
+        newestModifiedAtMillis: Long? = null,
+    ): Long? {
+        val directory = safeWorkspaceDirectory(project, relativePath) ?: return null
+        val newest = newestModifiedAtMillis ?: newestModifiedAt(directory)
         folderMetadataCache[folderMetadataKey(project.id, relativePath)] = FolderMetadata(
             modifiedAtMillis = directory.lastModified(),
             childCount = count,
+            newestModifiedAtMillis = newest,
         )
+        return newest
     }
+
+    /**
+     * Newest mtime anywhere below [directory]. Bounded so a huge tree (a browser bundle, a Rust
+     * target folder) cannot stall the refresh: the scan stops after [FOLDER_SCAN_BUDGET] entries
+     * and [FOLDER_SCAN_MAX_DEPTH] levels, which is enough to answer "was this touched recently?".
+     */
+    private fun newestModifiedAt(directory: File): Long {
+        val remaining = intArrayOf(FOLDER_SCAN_BUDGET)
+        fun scan(current: File, depth: Int): Long {
+            var newest = current.lastModified()
+            if (depth >= FOLDER_SCAN_MAX_DEPTH) return newest
+            current.listFiles().orEmpty().forEach { child ->
+                if (remaining[0] <= 0) return newest
+                remaining[0]--
+                if (child.name in DEFERRED_FOLDER_METADATA_NAMES) return@forEach
+                if (Files.isSymbolicLink(child.toPath())) return@forEach
+                newest = maxOf(newest, child.lastModified())
+                if (child.isDirectory) newest = maxOf(newest, scan(child, depth + 1))
+            }
+            return newest
+        }
+        return runCatching { scan(directory, 0) }.getOrDefault(directory.lastModified())
+    }
+
 
     private fun countVisibleChildren(project: Project, directory: File): Int {
         val root = projectWorkspaceRoot(project).canonicalFile.toPath()
@@ -7163,10 +7284,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun invalidateFolderMetadata(projectId: String, paths: List<String>) {
         paths.forEach { changedPath ->
-            val normalized = changedPath.trim('/')
-            val parent = normalized.substringBeforeLast('/', "")
-            folderMetadataCache.remove(folderMetadataKey(projectId, parent))
+            var normalized = changedPath.trim('/')
+            // Every ancestor folder aggregates the newest change below it, so all of them (not
+            // just the direct parent) have to be rescanned after an edit.
             folderMetadataCache.remove(folderMetadataKey(projectId, normalized))
+            while (true) {
+                val parent = normalized.substringBeforeLast('/', "")
+                folderMetadataCache.remove(folderMetadataKey(projectId, parent))
+                if (parent.isEmpty()) break
+                normalized = parent
+            }
         }
     }
 
@@ -9107,6 +9234,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
          * responsive by retaining the latest useful steps instead of composing an unbounded list. */
         private const val MAX_VISIBLE_WORK_ITEMS = 32
         private val DEFERRED_FOLDER_METADATA_NAMES = setOf(".git", ".gradle", "build", "node_modules")
+        /** Upper bound on entries visited while looking for a folder's newest change. */
+        private const val FOLDER_SCAN_BUDGET = 2_000
+        private const val FOLDER_SCAN_MAX_DEPTH = 6
         private const val MAX_ACTIVITY_DETAIL_CHARS = 8_000
         private const val NOISY_ITEM_SCAN_CHARS = 320
         private const val TRANSCRIPT_WRITE_DEBOUNCE_MS = 500L

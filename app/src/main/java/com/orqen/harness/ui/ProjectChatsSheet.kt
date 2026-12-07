@@ -1,8 +1,8 @@
 package com.orqen.harness.ui
 
-import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,12 +16,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,7 +36,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +81,8 @@ internal fun ProjectChatsSheet(
     onCreate: () -> Unit,
     onSwitch: (String) -> Unit,
     allowCreate: Boolean = true,
+    onDelete: (String) -> Unit = {},
+    allowDelete: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -84,6 +92,8 @@ internal fun ProjectChatsSheet(
     val orderedChats = remember(chats, activeChatId) {
         chats.sortedBy { it.id != activeChatId }
     }
+    val freshnessClock = rememberFreshnessClock()
+    var pendingDelete by remember { mutableStateOf<ProjectChat?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -134,16 +144,12 @@ internal fun ProjectChatsSheet(
             ) {
                 items(orderedChats, key = { it.id }) { chat ->
                     val selected = chat.id == activeChatId
+                    val tier = freshnessTier(chat.updatedAtMillis, freshnessClock)
+                    val relative = relativeTimeLabel(context, chat.updatedAtMillis, freshnessClock)
                     val subtitle = if (selected) {
-                        stringResource(R.string.ws_current_chat)
+                        stringResource(R.string.ws_current_chat) + " · " + relative
                     } else {
-                        remember(context, configuration, chat.updatedAtMillis) {
-                            DateUtils.formatDateTime(
-                                context,
-                                chat.updatedAtMillis,
-                                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
-                            )
-                        }
+                        relative
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth()
@@ -151,8 +157,8 @@ internal fun ProjectChatsSheet(
                             .background(if (selected) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
                             .selectable(selected = selected, enabled = switchingEnabled, onClick = { onSwitch(chat.id) })
                             .heightIn(min = 56.dp)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -164,19 +170,64 @@ internal fun ProjectChatsSheet(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                subtitle,
-                                style = typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(freshnessColor(tier)))
+                                Text(
+                                    subtitle,
+                                    style = typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         if (selected) {
                             Icon(Icons.Default.Check, contentDescription = null, tint = colors.primary)
+                        }
+                        if (allowDelete) {
+                            IconButton(
+                                onClick = { pendingDelete = chat },
+                                enabled = switchingEnabled,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = stringResource(R.string.ws_delete_chat),
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (switchingEnabled) colors.error else colors.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingDelete?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.ws_delete_chat_title, chat.localizedTitle())) },
+            text = { Text(stringResource(R.string.ws_delete_chat_desc)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        onDelete(chat.id)
+                    },
+                ) {
+                    Text(stringResource(R.string.ws_delete_chat_confirm), color = colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 

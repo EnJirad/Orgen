@@ -807,6 +807,16 @@ class AppPreferences(private val context: Context) {
     /** Drops every draft of a deleted chat; callers remove the chat file separately. */
     fun deleteChatDraft(projectId: String, chatId: String) = saveChatDraft(projectId, chatId, "")
 
+    /**
+     * Removes one chat transcript and its unsent draft. The caller saves the chat index
+     * separately so the remaining chats keep their order and titles.
+     */
+    fun deleteProjectChat(projectId: String, chatId: String) {
+        if (projectId.isBlank() || chatId.isBlank()) return
+        runCatching { File(File(chatsDir, projectId), "$chatId.json").delete() }
+        runCatching { deleteChatDraft(projectId, chatId) }
+    }
+
     fun deleteProjectChats(projectId: String) {
         File(chatsDir, projectId).deleteRecursively()
         File(chatsDir, "$projectId.json").delete()
