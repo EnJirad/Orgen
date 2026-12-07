@@ -114,6 +114,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -433,6 +434,8 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
             onBack = viewModel::closeReadOnlyProject,
             onSwitchChat = viewModel::switchReadOnlyChat,
             onContinueHere = viewModel::activateReadOnlyProject,
+            onDeleteChat = viewModel::deleteReadOnlyChat,
+            onDeleteChats = viewModel::deleteReadOnlyChats,
         )
         activeProjectId != null && state.workspaceVisible -> navigationState.SaveableStateProvider("workspace:$activeProjectId") {
             WorkspaceScreen(
@@ -478,6 +481,7 @@ fun OrqenApp(viewModel: MainViewModel = viewModel()) {
                 onCreateChat = viewModel::createChat,
                 onSwitchChat = viewModel::switchChat,
                 onDeleteChat = viewModel::deleteChat,
+                onDeleteChats = viewModel::deleteChats,
                 onTerminalRun = viewModel::requestProjectTerminalCommand,
                 onTerminalInput = viewModel::sendProjectTerminalInput,
                 onTerminalInterrupt = viewModel::interruptProjectTerminalCommand,
@@ -4542,6 +4546,8 @@ private fun ReadOnlyProjectScreen(
     onBack: () -> Unit,
     onSwitchChat: (String) -> Unit,
     onContinueHere: () -> Unit,
+    onDeleteChat: (String) -> Unit,
+    onDeleteChats: (Set<String>) -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val project = state.readOnlyProject ?: return
@@ -4559,13 +4565,15 @@ private fun ReadOnlyProjectScreen(
             activeChatId = state.readOnlyChatId,
             switchingEnabled = true,
             allowCreate = false,
-            allowDelete = false,
+            allowDelete = true,
             onDismiss = { showChats = false },
             onCreate = {},
             onSwitch = { chatId ->
                 onSwitchChat(chatId)
                 showChats = false
             },
+            onDelete = onDeleteChat,
+            onDeleteMany = onDeleteChats,
         )
     }
 
@@ -4673,6 +4681,7 @@ private fun WorkspaceScreen(
     onCreateChat: () -> Unit,
     onSwitchChat: (String) -> Unit,
     onDeleteChat: (String) -> Unit,
+    onDeleteChats: (Set<String>) -> Unit,
     onTerminalRun: (String) -> Unit,
     onTerminalInput: (String) -> Unit,
     onTerminalInterrupt: () -> Unit,
@@ -5046,6 +5055,7 @@ private fun WorkspaceScreen(
                 selectedTab = WorkspaceTab.CHAT
             },
             onDelete = onDeleteChat,
+            onDeleteMany = onDeleteChats,
         )
     }
     state.pendingTerminalCommand?.let { command ->
@@ -6442,6 +6452,9 @@ private fun FilesTab(
     var nameDialog by remember { mutableStateOf<FileNameDialog?>(null) }
     var deleteTarget by remember { mutableStateOf<WorkspaceEntry?>(null) }
     var rootMenuOpen by remember { mutableStateOf(false) }
+    // Default to "recently edited" so the folder that changed last sits at the top of the panel;
+    // the toolbar toggle switches back to the familiar alphabetical tree.
+    var sortByRecency by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(files.map { it.path }) {
         val directories = files.asSequence().filter { it.isDirectory }.map { it.path }.toSet()
         expandedDirectories = expandedDirectories.filter { it in directories }
@@ -6458,6 +6471,9 @@ private fun FilesTab(
     val newestActivityAtMillis = files.maxOfOrNull { it.modifiedAtMillis } ?: 0L
     val newestEntry = remember(files, newestActivityAtMillis) {
         files.filter { it.modifiedAtMillis > 0L }.maxByOrNull { it.modifiedAtMillis }
+    }
+    val displayFiles = remember(visibleFiles, sortByRecency) {
+        if (sortByRecency) orderEntriesByRecency(visibleFiles) else visibleFiles
     }
     fun selectionState(entry: WorkspaceEntry): ToggleableState {
         if (!entry.isDirectory) return if (exportSelection.includes(entry.path)) ToggleableState.On else ToggleableState.Off
@@ -6528,6 +6544,18 @@ private fun FilesTab(
                                 Icon(Icons.Default.Download, stringResource(R.string.export_project_zip))
                             }
                         }
+                        if (!selectionMode) {
+                            IconButton(onClick = { sortByRecency = !sortByRecency }) {
+                                Icon(
+                                    if (sortByRecency) Icons.Default.History else Icons.Default.List,
+                                    stringResource(
+                                        if (sortByRecency) R.string.fm_sort_by_name else R.string.fm_sort_by_recency,
+                                    ),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (sortByRecency) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         if (loading) {
                             CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
                         } else {
@@ -6536,32 +6564,48 @@ private fun FilesTab(
                     }
                     if (!selectionMode && files.isNotEmpty()) {
                         val activityTier = freshnessTier(newestActivityAtMillis, freshnessClock)
-                        Row(
+                        val activityColor = freshnessHeatColor(newestActivityAtMillis, freshnessClock)
+                        Column(
                             modifier = Modifier.fillMaxWidth()
                                 .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            FreshnessDot(activityTier)
-                            Text(
-                                stringResource(
-                                    R.string.fm_last_change_entry,
-                                    newestEntry?.path ?: "",
-                                    relativeTimeLabel(context, newestActivityAtMillis, freshnessClock),
-                                ),
-                                modifier = Modifier.weight(1f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = freshnessColor(activityTier),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                freshnessTierLabel(activityTier),
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                FreshnessDot(activityColor)
+                                Text(
+                                    if (newestActivityAtMillis <= 0L) {
+                                        stringResource(R.string.fm_never_modified)
+                                    } else {
+                                        stringResource(
+                                            R.string.fm_last_change_relative,
+                                            relativeTimeLabel(context, newestActivityAtMillis, freshnessClock),
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = activityColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                FreshnessChip(activityTier, activityColor)
+                            }
+                            if (newestEntry != null) {
+                                Text(
+                                    stringResource(R.string.fm_newest_entry, newestEntry.path),
+                                    modifier = Modifier.padding(start = 15.dp),
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FreshnessLegend(Modifier.padding(start = 15.dp))
                         }
                     }
                 }
@@ -6594,7 +6638,7 @@ private fun FilesTab(
         if (!loading && files.isEmpty()) {
             item { EmptyState(Icons.Default.Folder, stringResource(R.string.workspace_no_files), stringResource(R.string.workspace_no_files_description)) }
         }
-        items(visibleFiles, key = { it.path }) { entry ->
+        items(displayFiles, key = { it.path }) { entry ->
             var entryMenuOpen by remember { mutableStateOf(false) }
             Row(
                 Modifier
@@ -6841,24 +6885,79 @@ private sealed interface FileNameDialog {
 
 /** The coloured status light that makes a stale file obvious without reading any text. */
 @Composable
-private fun FreshnessDot(tier: FreshnessTier, size: androidx.compose.ui.unit.Dp = 8.dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(freshnessColor(tier)))
+private fun FreshnessDot(color: Color, size: androidx.compose.ui.unit.Dp = 8.dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(color))
 }
 
-/** "อัปเดต 5 นาทีที่แล้ว" for a folder: the newest change found anywhere inside it. */
+/** Small tinted pill naming the freshness bucket, e.g. "เพิ่งแก้ไข" or "นานแล้ว". */
+@Composable
+private fun FreshnessChip(tier: FreshnessTier, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(50),
+    ) {
+        Text(
+            freshnessTierLabel(tier),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            color = color,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Three-stop key for the green → red ramp, so the colours on every row need no guessing. The dots
+ * come from the same [freshnessHeatArgb] the rows use, so they can never drift apart.
+ */
+@Composable
+private fun FreshnessLegend(modifier: Modifier = Modifier) {
+    val stops = listOf(
+        freshnessHeatArgb(0L) to stringResource(R.string.fm_legend_fresh),
+        freshnessHeatArgb(FRESHNESS_RECENT_MS) to stringResource(R.string.fm_legend_today),
+        freshnessHeatArgb(FRESHNESS_OLD_MS) to stringResource(R.string.fm_legend_stale),
+    )
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        stops.forEach { (argb, label) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(argb)))
+                Text(
+                    label,
+                    fontSize = 9.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** "แก้ไขล่าสุด 5 นาทีที่แล้ว" for a folder: the newest change found anywhere inside it. */
 @Composable
 private fun DirectoryFreshnessStamp(modifiedAtMillis: Long, nowMillis: Long) {
-    val tier = freshnessTier(modifiedAtMillis, nowMillis)
+    val color = freshnessHeatColor(modifiedAtMillis, nowMillis)
     val context = LocalContext.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        FreshnessDot(tier, 7.dp)
+        FreshnessDot(color, 7.dp)
         Text(
-            stringResource(R.string.fm_updated_ago, relativeTimeLabel(context, modifiedAtMillis, nowMillis)),
+            if (modifiedAtMillis <= 0L) {
+                stringResource(R.string.fm_never_modified)
+            } else {
+                stringResource(R.string.fm_updated_ago, relativeTimeLabel(context, modifiedAtMillis, nowMillis))
+            },
             fontSize = 10.sp,
-            color = freshnessColor(tier),
+            color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -6868,17 +6967,17 @@ private fun DirectoryFreshnessStamp(modifiedAtMillis: Long, nowMillis: Long) {
 /** "5 นาทีที่แล้ว" for a file, tinted by the same green → red ramp. */
 @Composable
 private fun FileFreshnessStamp(modifiedAtMillis: Long, nowMillis: Long) {
-    val tier = freshnessTier(modifiedAtMillis, nowMillis)
+    val color = freshnessHeatColor(modifiedAtMillis, nowMillis)
     val context = LocalContext.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        FreshnessDot(tier, 6.dp)
+        FreshnessDot(color, 6.dp)
         Text(
             relativeTimeLabel(context, modifiedAtMillis, nowMillis),
             fontSize = 10.sp,
-            color = freshnessColor(tier),
+            color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

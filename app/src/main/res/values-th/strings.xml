@@ -596,7 +596,14 @@
 
     <!-- สถานะความสดใหม่ของไฟล์: ไล่สีเขียว-เหลือง-แดงตามเวลาแก้ไขล่าสุด -->
     <string name="fm_last_change_entry">อัปเดตล่าสุด %1$s · %2$s</string>
-    <string name="fm_updated_ago">อัปเดต %1$s</string>
+    <string name="fm_last_change_relative">อัปเดตล่าสุด · %1$s</string>
+    <string name="fm_newest_entry">ไฟล์ที่แก้ล่าสุด: %1$s</string>
+    <string name="fm_sort_by_recency">เรียงตามที่แก้ไขล่าสุด</string>
+    <string name="fm_sort_by_name">เรียงตามชื่อ</string>
+    <string name="fm_legend_fresh">เพิ่งแก้</string>
+    <string name="fm_legend_today">วันนี้</string>
+    <string name="fm_legend_stale">นานแล้ว</string>
+    <string name="fm_updated_ago">แก้ไขล่าสุด %1$s</string>
     <string name="fm_never_modified">ไม่ทราบเวลาแก้ไข</string>
     <string name="fm_just_now">เมื่อสักครู่</string>
     <string name="fm_freshness_live">เพิ่งแก้ไข</string>
@@ -613,4 +620,16 @@
     <string name="ws_delete_chat_confirm">ลบ</string>
     <string name="ws_chat_deleted">ลบแชทแล้ว</string>
     <string name="ws_chat_delete_blocked">หยุดงานที่กำลังทำงานอยู่ก่อนลบแชท</string>
+
+    <!-- จัดการประวัติแชท: เลือกหลายแชท ลบทีละหลายรายการ และลบแชทเก่า -->
+    <string name="ws_chat_actions">ตัวเลือกแชท</string>
+    <string name="ws_chats_selected_count">เลือกแล้ว %1$d แชท</string>
+    <string name="ws_select_chats">เลือกแชท</string>
+    <string name="ws_delete_selected">ลบที่เลือก (%1$d)</string>
+    <string name="ws_delete_selected_title">ลบ %1$d แชทที่เลือก?</string>
+    <string name="ws_delete_selected_desc">แชทที่เลือกและข้อความทั้งหมดจะถูกลบอย่างถาวร ไฟล์ในโปรเจกต์และแชทอื่นจะไม่ได้รับผลกระทบ</string>
+    <string name="ws_delete_old_chats">ลบแชทเก่า (%1$d)</string>
+    <string name="ws_delete_old_chats_title">ลบแชทเก่า %1$d รายการ?</string>
+    <string name="ws_delete_old_chats_desc">แชทที่ไม่ได้เปิดนานเกิน %1$d วันจะถูกลบ ยกเว้นแชทที่เปิดอยู่ตอนนี้ ไฟล์ในโปรเจกต์จะไม่ได้รับผลกระทบ</string>
+    <string name="ws_chats_deleted">ลบแล้ว %1$d แชท</string>
 </resources>

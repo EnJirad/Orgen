@@ -596,7 +596,14 @@
 
     <!-- File panel freshness: coloured edit-recency status -->
     <string name="fm_last_change_entry">Last change: %1$s · %2$s</string>
-    <string name="fm_updated_ago">Updated %1$s</string>
+    <string name="fm_last_change_relative">Updated · %1$s</string>
+    <string name="fm_newest_entry">Newest edit: %1$s</string>
+    <string name="fm_sort_by_recency">Sort by most recently edited</string>
+    <string name="fm_sort_by_name">Sort by name</string>
+    <string name="fm_legend_fresh">Fresh</string>
+    <string name="fm_legend_today">Today</string>
+    <string name="fm_legend_stale">Old</string>
+    <string name="fm_updated_ago">Last edited %1$s</string>
     <string name="fm_never_modified">no change recorded</string>
     <string name="fm_just_now">just now</string>
     <string name="fm_freshness_live">Active now</string>
@@ -613,4 +620,16 @@
     <string name="ws_delete_chat_confirm">Delete</string>
     <string name="ws_chat_deleted">Chat deleted</string>
     <string name="ws_chat_delete_blocked">Stop the running task before deleting a chat.</string>
+
+    <!-- Chat history management: multi-select, bulk delete and old-chat cleanup -->
+    <string name="ws_chat_actions">Chat actions</string>
+    <string name="ws_chats_selected_count">%1$d selected</string>
+    <string name="ws_select_chats">Select chats</string>
+    <string name="ws_delete_selected">Delete selected (%1$d)</string>
+    <string name="ws_delete_selected_title">Delete %1$d chats?</string>
+    <string name="ws_delete_selected_desc">The selected chats and their messages are removed permanently. Project files and the other chats stay untouched.</string>
+    <string name="ws_delete_old_chats">Delete old chats (%1$d)</string>
+    <string name="ws_delete_old_chats_title">Delete %1$d old chat(s)?</string>
+    <string name="ws_delete_old_chats_desc">Every chat that has not been opened for %1$d days is removed, except the chat that is open now. Project files stay untouched.</string>
+    <string name="ws_chats_deleted">%1$d chats deleted</string>
 </resources>

@@ -6828,18 +6828,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * removed the newest remaining chat takes over, and a single empty chat is kept if nothing is
      * left so the workspace never ends up without a conversation to type into.
      */
-    fun deleteChat(chatId: String) {
+    fun deleteChat(chatId: String) = deleteChats(setOf(chatId))
+
+    /**
+     * Bulk variant used by the chat sheet's multi-select and "delete old chats" actions. One
+     * replacement chat is created when every chat would otherwise disappear.
+     */
+    fun deleteChats(chatIds: Set<String>) {
         val current = _state.value
         val project = current.activeProject ?: return
+        if (chatIds.isEmpty()) return
         if (current.isRunning) {
             _state.update { it.copy(toastMessage = str(R.string.ws_chat_delete_blocked)) }
             return
         }
-        val target = current.projectChats.firstOrNull { it.id == chatId } ?: return
+        val targets = current.projectChats.filter { it.id in chatIds }
+        if (targets.isEmpty()) return
         val remaining = current.projectChats
-            .filterNot { it.id == chatId }
+            .filterNot { it.id in chatIds }
             .sortedByDescending { it.updatedAtMillis }
-        val deletingActive = current.activeChatId == chatId
+        val deletingActive = current.activeChatId in chatIds
         val replacement = if (remaining.isEmpty()) ProjectChat(title = str(R.string.vm_new_chat)) else null
         val chats = if (replacement != null) remaining + replacement else remaining
         val nextChat = replacement ?: remaining.first()
@@ -6875,13 +6883,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 taskFinishedAtMillis = if (deletingActive) null else it.taskFinishedAtMillis,
                 pendingApproval = if (deletingActive) null else it.pendingApproval,
                 pendingAttachments = if (deletingActive) emptyList() else it.pendingAttachments,
-                toastMessage = str(R.string.ws_chat_deleted),
+                toastMessage = if (targets.size == 1) {
+                    str(R.string.ws_chat_deleted)
+                } else {
+                    str(R.string.ws_chats_deleted, targets.size)
+                },
             )
         }
         preferences.saveProjectChats(project.id, _state.value.projectChats)
-        preferences.deleteProjectChat(project.id, target.id)
-        preferences.clearSwarmConfig(target.id)
+        targets.forEach { target ->
+            preferences.deleteProjectChat(project.id, target.id)
+            preferences.clearSwarmConfig(target.id)
+            cloudStore.clearPendingCompletion(project.id, target.id)
+        }
         if (deletingActive) loadSwarmForChat(nextChat.id)
+    }
+
+    /**
+     * Deletes chats from a project that is only being browsed (the read-only history screen), where
+     * no run is active. Files are never touched, only the transcripts and their index entries.
+     */
+    fun deleteReadOnlyChat(chatId: String) = deleteReadOnlyChats(setOf(chatId))
+
+    fun deleteReadOnlyChats(chatIds: Set<String>) {
+        val current = _state.value
+        val project = current.readOnlyProject ?: return
+        if (chatIds.isEmpty()) return
+        val targets = current.readOnlyProjectChats.filter { it.id in chatIds }
+        if (targets.isEmpty()) return
+        val remaining = current.readOnlyProjectChats
+            .filterNot { it.id in chatIds }
+            .sortedByDescending { it.updatedAtMillis }
+        val replacement = if (remaining.isEmpty()) ProjectChat(title = str(R.string.vm_new_chat)) else null
+        val chats = if (replacement != null) remaining + replacement else remaining
+        val activeDeleted = current.readOnlyChatId in chatIds || replacement != null
+        val nextChat = if (activeDeleted) chats.first() else chats.firstOrNull { it.id == current.readOnlyChatId } ?: chats.first()
+        val nextMessages = if (activeDeleted) {
+            if (replacement != null) {
+                listOf(ChatMessage(fromUser = false, text = "Hi! Tell me what you want to build or change."))
+            } else {
+                preferences.loadMessages(project.id, nextChat.id)
+            }
+        } else {
+            current.readOnlyMessages
+        }
+
+        preferences.saveProjectChats(project.id, chats)
+        targets.forEach { target ->
+            preferences.deleteProjectChat(project.id, target.id)
+            preferences.clearSwarmConfig(target.id)
+            cloudStore.clearPendingCompletion(project.id, target.id)
+        }
+        _state.update {
+            it.copy(
+                readOnlyProjectChats = chats,
+                readOnlyChatId = if (activeDeleted) nextChat.id else it.readOnlyChatId,
+                readOnlyMessages = nextMessages,
+                toastMessage = if (targets.size == 1) {
+                    str(R.string.ws_chat_deleted)
+                } else {
+                    str(R.string.ws_chats_deleted, targets.size)
+                },
+            )
+        }
     }
 
     /** Stores the unsent composer text and writes it to disk so it outlives the process. */
@@ -7130,6 +7194,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(openedFile = it.openedFile?.copy(saving = false, conflict = true))
                 }
                 result.isSuccess -> {
+                    // Mark the file and every folder above it as changed right now, so the panel
+                    // turns green in the same frame the save lands instead of waiting for the
+                    // rescan below.
+                    markWorkspaceChanged(project.id, listOf(opened.path), System.currentTimeMillis())
                     _state.update { it.copy(toastMessage = str(R.string.file_saved)) }
                     invalidateFolderMetadata(project.id, listOf(opened.path))
                     refreshProjectFiles()
@@ -7160,6 +7228,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 !Files.isSymbolicLink(file.toPath()) &&
                 runCatching { file.canonicalFile.toPath().startsWith(rootPath) }.getOrDefault(false)
         }
+        // Folders aggregate the newest change below them, but that aggregate only lives in the
+        // cache. When the cache entry was just invalidated by a save, re-reading the folder's own
+        // mtime would briefly show the folder as stale (red) until the rescan lands. Keeping the
+        // last value the list already displayed avoids that flash; the rescan still overwrites it
+        // with the real newest timestamp a moment later.
+        val previousTimes = if (_state.value.activeProject?.id == project.id) {
+            _state.value.workspaceFiles.associate { it.path to it.modifiedAtMillis }
+        } else {
+            emptyMap()
+        }
         return directory.listFiles().orEmpty()
             .asSequence()
             .filter(::isVisibleSafeEntry)
@@ -7180,7 +7258,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     childCount = cached?.childCount,
                     // A folder's own mtime only moves when entries are added or removed, so fall
                     // back to the deepest change the cached scan already found.
-                    modifiedAtMillis = cached?.newestModifiedAtMillis ?: file.lastModified(),
+                    modifiedAtMillis = cached?.newestModifiedAtMillis
+                        ?: if (file.isDirectory) {
+                            maxOf(file.lastModified(), previousTimes[relative] ?: 0L)
+                        } else {
+                            file.lastModified()
+                        },
                 )
             }
             .sortedWith(compareByDescending<WorkspaceEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
@@ -7283,6 +7366,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun folderMetadataKey(projectId: String, path: String): String = "$projectId:${path.trim('/')}"
+
+    /**
+     * Stamps [paths] — and every folder above them — with a fresh change time, so the file panel
+     * shows "อัปเดตล่าสุด เมื่อสักครู่" the moment a save lands. The rescan that follows replaces the
+     * optimistic value with the real newest mtime found on disk.
+     */
+    private fun markWorkspaceChanged(projectId: String, paths: List<String>, changedAtMillis: Long) {
+        if (paths.isEmpty()) return
+        val changed = paths.map { it.replace('\\', '/').trim('/') }.toSet()
+        val ancestors = HashSet<String>()
+        changed.forEach { path ->
+            var current = path
+            while (true) {
+                val parent = current.substringBeforeLast('/', "")
+                ancestors += parent
+                if (parent.isEmpty()) break
+                current = parent
+            }
+        }
+        _state.update { current ->
+            if (current.activeProject?.id != projectId) return@update current
+            current.copy(
+                workspaceFiles = current.workspaceFiles.map { entry ->
+                    val touched = entry.path in changed || (entry.isDirectory && entry.path in ancestors)
+                    if (touched) entry.copy(modifiedAtMillis = maxOf(entry.modifiedAtMillis, changedAtMillis)) else entry
+                },
+            )
+        }
+    }
 
     private fun invalidateFolderMetadata(projectId: String, paths: List<String>) {
         paths.forEach { changedPath ->
