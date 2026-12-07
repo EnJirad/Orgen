@@ -183,27 +183,4 @@ internal fun relativeTimeLabel(context: Context, modifiedAtMillis: Long, nowMill
     ).toString()
 }
 
-/**
- * Re-orders a flattened tree so the most recently changed sibling comes first, while every parent
- * still appears above its own children. Used by the "recently edited" sort, which is what makes the
- * folder at the top of the panel the one that changed last.
- */
-internal fun orderEntriesByRecency(entries: List<WorkspaceEntry>): List<WorkspaceEntry> {
-    if (entries.size < 2) return entries
-    val childrenByParent = entries.groupBy { entry -> entry.path.substringBeforeLast('/', "") }
-    val siblingOrder = compareByDescending<WorkspaceEntry> { it.modifiedAtMillis }
-        .thenByDescending { it.isDirectory }
-        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-        .thenBy { it.name }
-    val ordered = ArrayList<WorkspaceEntry>(entries.size)
-    fun appendChildren(parentPath: String, depth: Int) {
-        // Pathological input (a cycle or a duplicate path) must not spin forever.
-        if (depth > entries.size) return
-        childrenByParent[parentPath].orEmpty().sortedWith(siblingOrder).forEach { entry ->
-            ordered += entry
-            appendChildren(entry.path, depth + 1)
-        }
-    }
-    appendChildren("", 0)
-    return ordered
-}
+

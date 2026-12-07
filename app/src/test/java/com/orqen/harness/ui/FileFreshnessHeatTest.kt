@@ -1,12 +1,11 @@
 package com.orqen.harness.ui
 
 import androidx.compose.ui.graphics.Color
-import com.orqen.harness.model.WorkspaceEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The green → yellow → red status ramp and the "recently edited" ordering it feeds. */
+/** The green → yellow → red status ramp painted behind every file row. */
 class FileFreshnessHeatTest {
     private val now = 1_700_000_000_000L
 
@@ -65,47 +64,5 @@ class FileFreshnessHeatTest {
         assertEquals(Color(freshnessHeatArgb(0L)), freshnessHeatColor(now + 90_000L, now))
     }
 
-    @Test fun recencyOrderPutsTheNewestSiblingFirstAndKeepsParentsAboveChildren() {
-        val entries = listOf(
-            entry("a", isDirectory = true, modified = 100L),
-            entry("a/x.txt", modified = 200L),
-            entry("b", isDirectory = true, modified = 300L),
-            entry("b/y.txt", modified = 50L),
-            entry("z.txt", modified = 400L),
-        )
 
-        val ordered = orderEntriesByRecency(entries).map { it.path }
-
-        // Files and folders at the root: newest first.
-        assertEquals(listOf("z.txt", "b", "b/y.txt", "a", "a/x.txt"), ordered)
-        // Every folder still appears above the children it contains.
-        ordered.forEachIndexed { index, path ->
-            if (path.contains('/')) {
-                val parent = path.substringBeforeLast('/')
-                assertTrue(
-                    "parent $parent must come before $path",
-                    ordered.indexOf(parent) < index,
-                )
-            }
-        }
-    }
-
-    @Test fun orderingNeverLosesOrDuplicatesAnEntry() {
-        val entries = listOf(
-            entry("root.txt", modified = 1L),
-            entry("folder", isDirectory = true, modified = 2L),
-            entry("folder/child.txt", modified = 3L),
-        )
-        val ordered = orderEntriesByRecency(entries)
-        assertEquals(entries.size, ordered.size)
-        assertEquals(entries.map { it.path }.toSet(), ordered.map { it.path }.toSet())
-    }
-
-    private fun entry(path: String, isDirectory: Boolean = false, modified: Long) = WorkspaceEntry(
-        path = path,
-        name = path.substringAfterLast('/'),
-        isDirectory = isDirectory,
-        depth = path.count { it == '/' },
-        modifiedAtMillis = modified,
-    )
 }
