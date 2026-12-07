@@ -68,11 +68,21 @@ class SwarmMessageBusTest {
     fun `the total character budget stops the conversation`() = runBlocking {
         val bus = SwarmMessageBus(runId = "run-1", maxTotalChars = 40, maxBodyChars = 40)
 
-        bus.publish(SwarmMessageType.FINDING, "w1", "y".repeat(30))
-        val rejected = bus.publish(SwarmMessageType.FINDING, "w1", "y".repeat(30))
+        // The first message fits, so it is stored whole.
+        val first = bus.publish(SwarmMessageType.FINDING, "w1", "y".repeat(30))
+        assertEquals(30, (first as SwarmPublishResult.Accepted).message.body.length)
 
+        // The second only gets the room that is left, and says so.
+        val second = bus.publish(SwarmMessageType.FINDING, "w1", "y".repeat(30))
+        val trimmed = (second as SwarmPublishResult.Accepted).message
+        assertEquals("only the remaining room is used", 10, trimmed.body.length)
+        assertTrue(trimmed.truncated)
+
+        // With no room left the bus refuses instead of growing without bound.
+        val rejected = bus.publish(SwarmMessageType.FINDING, "w1", "y".repeat(30))
         assertTrue(rejected is SwarmPublishResult.Rejected)
         assertEquals(SwarmBusStopReason.TOKEN_BUDGET, (rejected as SwarmPublishResult.Rejected).reason)
+        assertEquals(40, bus.history().sumOf { it.body.length })
     }
 
     @Test

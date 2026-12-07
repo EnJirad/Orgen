@@ -24,6 +24,7 @@ class SwarmTeamConfigTest {
         id = id,
         name = id,
         role = role,
+        providerLabel = id,
         providerKind = providerKind,
         model = "m",
         workRole = workRole,
