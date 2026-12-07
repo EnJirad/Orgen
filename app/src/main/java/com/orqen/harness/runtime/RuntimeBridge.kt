@@ -16,6 +16,19 @@ data class RuntimeLaunchConfig(
 
 interface RuntimeBridge {
     val events: Flow<RuntimeEvent>
+
+    /**
+     * True while the runtime child process that owns the live session still exists.
+     *
+     * The supervisor uses this to tell "the model is thinking" from "the session is wedged".
+     * Silence on the wire is produced by both, so it cannot be used on its own: a reasoning model
+     * emits nothing for minutes, and killing it for that threw away the work it was doing.
+     *
+     * The default is `true` so a bridge that cannot observe its process is never broken early;
+     * every bridge in this app overrides it with the real process state.
+     */
+    val runtimeAlive: Boolean get() = true
+
     suspend fun startSession(projectId: String, projectSlug: String, projectKind: ProjectKind, prompt: String, conversationHistory: List<ChatMessage>, provider: ProviderProfile, selectedSkill: String? = null): String
     suspend fun respondToApproval(request: ToolRequest, approved: Boolean)
     suspend fun stopSession(sessionId: String)

@@ -121,6 +121,13 @@ class ClaudeRuntimeBridge(
     @Volatile private var activeProcess: Process? = null
     @Volatile private var activeSessionId: String? = null
     /**
+     * Real process liveness, so the watchdog can tell "thinking" from "wedged".
+     *
+     * A reasoning model emits nothing while it thinks; the child process staying alive is the only
+     * evidence that the session is still working.
+     */
+    override val runtimeAlive: Boolean get() = activeProcess?.isAlive == true
+    /**
      * Bumped by every stop request.
      *
      * `startSession` now runs cancellably, but preparation still includes steps that must finish

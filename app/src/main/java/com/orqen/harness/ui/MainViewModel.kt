@@ -65,6 +65,8 @@ import com.orqen.harness.runtime.AntigravityAuthController
 import com.orqen.harness.runtime.AntigravityAuthState
 import com.orqen.harness.runtime.AntigravityAuthStatus
 import com.orqen.harness.runtime.AntigravityRuntimeBridge
+import com.orqen.harness.runtime.RunFailureClassifier
+import com.orqen.harness.runtime.RunFailureKind
 import com.orqen.harness.runtime.NativeSpawnProcess
 import com.orqen.harness.runtime.WorkspaceGit
 import com.orqen.harness.runtime.WorkspaceGitDiff
@@ -9135,8 +9137,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "DeepSeek Harness is not installed. Open Settings → Coding agent to install it." -> str(R.string.md_reason_dsh_not_installed)
             "Antigravity CLI is not installed. Open Settings → Coding agent to install it." -> str(R.string.md_reason_antigravity_not_installed)
             "Antigravity did not answer. Try again." -> str(R.string.vm_antigravity_no_answer)
-            else -> reason
+            else -> describedFailure(trimmed)
         }
+    }
+
+    /**
+     * Turns a raw runtime message into a stated cause the user can act on.
+     *
+     * Anything the exact matches above did not recognise used to be shown verbatim, which meant an
+     * English sentence like "read ECONNRESET" or "429 Too Many Requests" appeared untranslated and
+     * with no explanation. A cause is attached instead — authentication, network, rate limit,
+     * provider error or runtime error — and the original text is kept after it, so the screen
+     * always names the failure class without hiding the detail that makes it diagnosable.
+     */
+    private fun describedFailure(reason: String): String {
+        if (reason.isBlank()) return str(R.string.run_failure_unknown)
+        if (reason == com.orqen.harness.runtime.EMPTY_ANSWER_REASON) {
+            return str(R.string.run_failure_empty_answer)
+        }
+        val category = when (RunFailureClassifier.classify(reason)) {
+            RunFailureKind.AUTHENTICATION -> R.string.run_failure_authentication
+            RunFailureKind.CONFIGURATION -> R.string.run_failure_runtime
+            RunFailureKind.USER_CANCELLED -> R.string.run_failure_cancelled
+            RunFailureKind.TRANSIENT -> if (looksLikeRateLimit(reason)) {
+                R.string.run_failure_rate_limit
+            } else {
+                R.string.run_failure_network
+            }
+            RunFailureKind.UNKNOWN -> R.string.run_failure_unknown
+        }
+        return str(R.string.run_failure_with_detail, str(category), reason.take(400))
+    }
+
+    private fun looksLikeRateLimit(reason: String): Boolean {
+        val text = reason.lowercase()
+        return "429" in text || "rate limit" in text || "rate_limit" in text ||
+            "too many requests" in text || "overloaded" in text
     }
 
     private fun touchProject(projectId: String) {

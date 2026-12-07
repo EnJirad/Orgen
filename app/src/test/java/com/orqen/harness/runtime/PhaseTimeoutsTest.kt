@@ -22,7 +22,7 @@ class PhaseTimeoutsTest {
     fun connectTimeoutIsFarShorterThanTheIdleWindow() {
         val connect = policy.phaseSilenceLimitMillis(RunPhase.CONNECTING_PROVIDER)
 
-        assertEquals(15_000L, connect)
+        assertEquals(30_000L, connect)
         // The regression: a connection that never establishes must not look busy for 12 minutes.
         assertTrue(connect < policy.silenceLimitMillis(sessionAnnounced = true))
     }
@@ -45,9 +45,51 @@ class PhaseTimeoutsTest {
         // which a request that never reached the provider looked like normal work.
         val firstResponse = policy.phaseSilenceLimitMillis(RunPhase.WAITING_FIRST_RESPONSE)
 
-        assertEquals(60_000L, firstResponse)
+        // Five minutes, not sixty seconds: a reasoning model is silent while it thinks, and
+        // killing it at one minute restarted the same thought over and over.
+        assertEquals(300_000L, firstResponse)
         assertTrue(firstResponse < policy.silenceLimitMillis(sessionAnnounced = true))
-        assertTrue(firstResponse < policy.silenceLimitMillis(sessionAnnounced = false))
+    }
+
+    @Test
+    fun aReasoningModelIsNotKilledWhileItThinks() {
+        // The reported regression: a session that had produced nothing for 77 s was torn down,
+        // although the model was simply thinking. Every such run had to be restarted, so the
+        // answer never arrived.
+        val timeouts = PhaseTimeouts()
+
+        assertTrue(timeouts.firstResponseMillis >= 5 * 60_000L)
+        assertTrue(timeouts.streamInactivityMillis >= 5 * 60_000L)
+    }
+
+    @Test
+    fun providerBudgetsAreTunableAndNeverNarrowTheBaseline() {
+        val baseline = PhaseTimeouts()
+
+        com.orqen.harness.model.AgentKind.entries.forEach { kind ->
+            val tuned = baseline.forProvider(kind)
+            // A provider may widen the wait, never silently shorten it below the baseline.
+            assertTrue(kind.name, tuned.firstResponseMillis >= baseline.firstResponseMillis)
+            assertTrue(kind.name, tuned.streamInactivityMillis >= baseline.streamInactivityMillis)
+            // Everything that is not a provider pause stays exactly as configured.
+            assertEquals(kind.name, baseline.connectTimeoutMillis, tuned.connectTimeoutMillis)
+            assertEquals(kind.name, baseline.runtimeStartupMillis, tuned.runtimeStartupMillis)
+        }
+        // DeepSeek's reasoner streams a long reasoning block before its first visible token.
+        assertTrue(
+            baseline.forProvider(com.orqen.harness.model.AgentKind.DEEPSEEK_HARNESS).firstResponseMillis >
+                baseline.firstResponseMillis,
+        )
+    }
+
+    @Test
+    fun thePolicyApplyTheProviderBudgetWhenTheKindIsKnown() {
+        val deepSeek = policy.phaseSilenceLimitMillis(
+            RunPhase.WAITING_FIRST_RESPONSE,
+            kind = com.orqen.harness.model.AgentKind.DEEPSEEK_HARNESS,
+        )
+
+        assertTrue(deepSeek > policy.phaseSilenceLimitMillis(RunPhase.WAITING_FIRST_RESPONSE))
     }
 
     @Test
@@ -61,7 +103,7 @@ class PhaseTimeoutsTest {
 
     @Test
     fun streamingPhaseUsesTheStreamBudgetEvenWhenAToolIsReportedActive() {
-        assertEquals(90_000L, policy.phaseSilenceLimitMillis(RunPhase.STREAMING, toolActive = false))
+        assertEquals(300_000L, policy.phaseSilenceLimitMillis(RunPhase.STREAMING, toolActive = false))
         // A tool that is still running keeps the long budget.
         assertEquals(900_000L, policy.phaseSilenceLimitMillis(RunPhase.STREAMING, toolActive = true))
     }
@@ -79,7 +121,7 @@ class PhaseTimeoutsTest {
         val deadline = policy.recoveryCycleDeadlineMillis()
 
         assertTrue(deadline in 1..policy.idleTimeoutMillis)
-        assertEquals(600_000L, PhaseTimeouts().recoveryCycleDeadlineMillis)
+        assertEquals(900_000L, PhaseTimeouts().recoveryCycleDeadlineMillis)
     }
 
     @Test

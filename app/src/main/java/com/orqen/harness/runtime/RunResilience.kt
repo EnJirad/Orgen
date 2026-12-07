@@ -1,5 +1,6 @@
 package com.orqen.harness.runtime
 
+import com.orqen.harness.model.AgentKind
 import com.orqen.harness.model.RunPhase
 import kotlin.random.Random
 
@@ -80,13 +81,25 @@ data class AutoResumePolicy(
      * it can never exceed [idleTimeoutMillis]: startup is bounded by the same ceiling as any
      * other silence, so a policy that lowers the idle window also lowers this one.
      */
-    val startupTimeoutMillis: Long = 180_000L,
+    val startupTimeoutMillis: Long = 120_000L,
+    /**
+     * How long a session may stay silent **while its child process is still alive**.
+     *
+     * This is the difference between "wedged" and "thinking". A model that is reasoning, a CLI
+     * that is waiting on its own HTTP request, and a provider that buffers a long completion all
+     * look exactly like a dead session on the wire: nothing arrives. The only trustworthy signal
+     * that separates them is whether the child process still exists. While it does, silence is
+     * *expected*, so the run is reported as thinking and is given this much longer ceiling before
+     * the supervisor intervenes. Without this, every reasoning model was killed mid-thought and
+     * restarted, which is what produced the endless "no response for N s" loop.
+     */
+    val liveProcessCeilingMillis: Long = 900_000L,
     /**
      * Per-phase budgets.
      *
      * Silence means different things in different phases, so the single window above is only the
      * fallback for [silenceLimitMillis]. The supervisor asks [phaseSilenceLimitMillis] whenever it
-     * knows the run's phase, which is what lets a 15-second connect timeout coexist with a
+     * knows the run's phase, which is what lets a 30-second connect timeout coexist with a
      * 15-minute Gradle build.
      */
     val phaseTimeouts: PhaseTimeouts = PhaseTimeouts(),
@@ -111,9 +124,16 @@ data class AutoResumePolicy(
      * tool is active, because a tool is the one case where provider silence carries no
      * information: Gradle, `npm install` and a long Bash command can run for many minutes without
      * the model saying anything, and killing them would destroy real work.
+     *
+     * [kind] narrows the answer to the provider that is running; see [PhaseTimeouts.forProvider].
      */
-    fun phaseSilenceLimitMillis(phase: RunPhase, toolActive: Boolean = phase.isToolActive): Long {
-        val phaseLimit = phaseTimeouts.limitMillis(phase, toolActive)
+    fun phaseSilenceLimitMillis(
+        phase: RunPhase,
+        toolActive: Boolean = phase.isToolActive,
+        kind: AgentKind? = null,
+    ): Long {
+        val timeouts = if (kind != null) phaseTimeouts.forProvider(kind) else phaseTimeouts
+        val phaseLimit = timeouts.limitMillis(phase, toolActive)
         val idleCeiling = idleTimeoutMillis.coerceAtLeast(1L)
         val cap = if (toolActive) phaseLimit else maxOf(idleCeiling, phaseLimit)
         return phaseLimit.coerceIn(1L, cap.coerceAtLeast(1L))
@@ -165,6 +185,15 @@ const val STALLED_RUN_REASON = "runtime stopped responding: the session produced
  * as though the provider had failed.
  */
 const val STOPPED_BY_USER = "Stopped by user"
+
+/**
+ * Reason recorded when a session ended without producing an answer or doing any work.
+ *
+ * Classified as transient on purpose: a provider that closes the stream before its first token
+ * usually succeeds on the next attempt, and the alternative — showing an empty "completed" turn —
+ * is far worse than one more try.
+ */
+const val EMPTY_ANSWER_REASON = "runtime completed without producing an answer"
 
 /** What the supervisor should do with a run that just stopped. */
 sealed interface ResumeDecision {
@@ -279,6 +308,8 @@ object RunFailureClassifier {
         "stopped responding",
         "stalled",
         "produced no output",
+        // A turn that closed without answering: the request never reached the provider.
+        "without producing an answer",
         "unexpected eof",
         "premature close",
         "eof",
@@ -403,6 +434,124 @@ object RunRetryPolicy {
             delayMillis = honored,
             kind = kind,
         )
+    }
+}
+
+/**
+ * What the supervisor should do about a run that has produced nothing for a while.
+ *
+ * Silence is an ambiguous signal and the three outcomes exist to keep it that way:
+ *
+ *  - [HEALTHY] — nothing to report;
+ *  - [THINKING] — the run is alive and working, the UI should say so;
+ *  - [STALL] — the run is provably not working, so it must be continued or reported.
+ */
+enum class SilenceOutcome {
+    HEALTHY,
+    THINKING,
+    STALL,
+}
+
+/**
+ * The unit-testable core of the run watchdog.
+ *
+ * The watchdog used to decide on silence alone: `silence >= firstResponseMillis` meant "kill the
+ * session". That is wrong for the exact case it was meant to protect. A reasoning model produces
+ * **no** output while it thinks — sometimes for minutes — and a tool call produces no output
+ * either. Killing on silence therefore killed healthy runs mid-thought, and the auto-recovery
+ * restarted them from the beginning, so the task could never finish the thinking it needed to
+ * answer. The observed symptom was a session that reported "no response for 77 s" and then
+ * reconnected in a loop without ever answering.
+ *
+ * The rule here is deliberately narrow:
+ *
+ *  - A live child process is **proof of work**. While it exists, silence only produces a
+ *    [SilenceOutcome.THINKING] status, and the run is given [AutoResumePolicy.liveProcessCeilingMillis]
+ *    — many minutes, not seconds — before anything is broken.
+ *  - A dead child process is proof of *nothing happening*. Then the phase budget applies as
+ *    written, so a genuinely wedged run is continued promptly instead of waiting for the ceiling.
+ *  - A tool that reported progress recently is always working, whatever the model is doing.
+ *
+ * Everything is expressed as a pure function of explicit arguments so the behaviour for a 77 s,
+ * 120 s or 180 s pause can be asserted directly, without a clock or a real provider.
+ */
+object RunWatchdogPolicy {
+
+    /** The notice published when the run is alive but has been quiet for a while. */
+    const val THINKING_TITLE = "run_thinking_title"
+
+    data class Assessment(
+        val outcome: SilenceOutcome,
+        val silenceMillis: Long,
+        /** The silence at which the UI is told the run is thinking rather than silent. */
+        val noticeMillis: Long,
+        /** The silence at which a stall would be declared for the observed process state. */
+        val limitMillis: Long,
+        /** True when the limit came from the live-process ceiling rather than the phase budget. */
+        val gatedByLiveProcess: Boolean,
+    ) {
+        val isStall: Boolean get() = outcome == SilenceOutcome.STALL
+        val isThinking: Boolean get() = outcome == SilenceOutcome.THINKING
+    }
+
+    /**
+     * Decides the outcome for [silenceMillis] of silence in [phase].
+     *
+     * [processAlive] must be the real state of the runtime child process, not the mere existence
+     * of a session id: a session id outlives the process it promised.
+     */
+    fun assess(
+        phase: RunPhase,
+        toolActive: Boolean,
+        silenceMillis: Long,
+        policy: AutoResumePolicy,
+        processAlive: Boolean,
+        kind: AgentKind? = null,
+    ): Assessment {
+        val notice = policy.idleNoticeMillis.coerceAtLeast(1L)
+        val phaseLimit = policy.phaseSilenceLimitMillis(phase, toolActive, kind)
+        // A finished or failed phase has no liveness question left to answer.
+        if (phase.isTerminal) {
+            return Assessment(SilenceOutcome.HEALTHY, silenceMillis, notice, phaseLimit, false)
+        }
+        // A tool that is reporting progress is working, and a tool may be alive inside a provider
+        // turn whose process is otherwise quiet: the grace window applies, never the phase budget.
+        val ceiling = if (processAlive) {
+            maxOf(policy.liveProcessCeilingMillis.coerceAtLeast(phaseLimit), phaseLimit)
+        } else {
+            phaseLimit
+        }
+        return when {
+            silenceMillis >= ceiling -> Assessment(
+                SilenceOutcome.STALL,
+                silenceMillis,
+                notice,
+                ceiling,
+                gatedByLiveProcess = processAlive,
+            )
+            // Alive and quiet: the model is thinking, so say that instead of showing an error.
+            processAlive && silenceMillis >= minOf(phaseLimit, notice) -> Assessment(
+                SilenceOutcome.THINKING,
+                silenceMillis,
+                notice,
+                ceiling,
+                gatedByLiveProcess = true,
+            )
+            !processAlive && silenceMillis >= notice -> Assessment(
+                SilenceOutcome.THINKING,
+                silenceMillis,
+                notice,
+                ceiling,
+                gatedByLiveProcess = false,
+            )
+            else -> Assessment(
+                SilenceOutcome.HEALTHY,
+                silenceMillis,
+                notice,
+                ceiling,
+                gatedByLiveProcess = processAlive,
+            )
+        }
     }
 }
 

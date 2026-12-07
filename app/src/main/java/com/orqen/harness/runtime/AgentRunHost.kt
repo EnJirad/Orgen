@@ -205,6 +205,24 @@ object AgentRunHost {
     @Volatile private var stallDetected: Boolean = false
 
     /**
+     * True once this leg of the task produced a visible answer or real tool work.
+     *
+     * A bridge can report `SessionCompleted` for a turn that never reached the provider: the
+     * process exits cleanly, the CLI prints its summary, and nothing was ever answered. The screen
+     * then showed "task completed" with an empty answer, which reads as if the work had been done.
+     * This flag lets [handleEmptyCompletion] tell a real finish from a hollow one and continue the
+     * task instead of claiming a result that does not exist.
+     */
+    @Volatile private var legProducedWork: Boolean = false
+
+    /**
+     * Consecutive hollow completions tolerated before the run is reported instead of retried.
+     *
+     * Bounded so a provider that always returns nothing cannot be retried for ever.
+     */
+    @Volatile private var emptyCompletionRetries: Int = 0
+
+    /**
      * Instructions the user typed while a run was already working.
      *
      * They are not a new task and they do not replace the current one: the run finishes its
@@ -453,6 +471,9 @@ object AgentRunHost {
                         // A recoverable stop is consumed here: the run continues instead of
                         // being reported as finished.
                         if (handleFailure(bridge, event)) return@collect
+                        // A "completed" turn that produced nothing is not a result: continue it
+                        // rather than showing an empty answer as if the task had finished.
+                        if (handleEmptyCompletion(bridge, event)) return@collect
                         // A finished session that still has a queued interjection continues
                         // instead of ending, so the new instruction is really worked on.
                         if (handleInterjection(bridge, event)) return@collect
@@ -463,6 +484,48 @@ object AgentRunHost {
             }
             installed = true
         }
+    }
+
+    /**
+     * Continues a task whose session ended without answering anything.
+     *
+     * The bridge reported a clean completion, but no text reached the screen and no tool ran, so
+     * nothing was actually produced. Reporting that as "task completed" is the single most
+     * misleading thing the app can do — the user is left with an empty answer and no error — and
+     * it is exactly what a provider that drops the request but closes the process cleanly looks
+     * like. The task is therefore continued with its context intact, within a small bound; if the
+     * provider keeps returning nothing, the real cause is reported instead of being hidden.
+     */
+    private fun handleEmptyCompletion(bridge: RuntimeBridge, event: RuntimeEvent): Boolean {
+        if (event !is RuntimeEvent.SessionCompleted) return false
+        if (!installed || userStopped) return false
+        val kind = runningKind ?: return false
+        if (registry.require(kind).runtime !== bridge) return false
+        val request = lastRequest ?: return false
+        // A real answer was streamed, or a tool did real work: this is a genuine finish.
+        if (legProducedWork) return false
+        if (synchronized(textLock) { liveText.isNotBlank() }) return false
+        val policy = policyProvider()
+        if (!policy.enabled) return false
+        if (emptyCompletionRetries >= MAX_EMPTY_COMPLETION_RETRIES) return false
+        if (recoveryCycleExpired()) return false
+        emptyCompletionRetries += 1
+        Log.w(
+            TAG,
+            "Session completed without producing anything (${emptyCompletionRetries}/" +
+                "$MAX_EMPTY_COMPLETION_RETRIES); continuing the task",
+        )
+        // The watchdog is ending here; clearing the handle first lets the new attempt arm its own.
+        watchdogJob = null
+        val decision = RunRetryPolicy.decide(
+            attempt = autoResumeAttempt,
+            reason = EMPTY_ANSWER_REASON,
+            policy = policy,
+            totalAttempts = totalResumeAttempts,
+        )
+        if (decision !is ResumeDecision.Retry) return false
+        scheduleResume(kind, request, decision, policy)
+        return true
     }
 
     /**
@@ -567,11 +630,15 @@ object AgentRunHost {
                 setPhase(event.phase)
             }
             is RuntimeEvent.SessionStarted -> {
+                // A new leg of the task begins: what the previous leg produced no longer says
+                // anything about whether *this* one answered.
+                legProducedWork = false
                 if (!currentPhase.hasProviderEvidence && !currentPhase.isTerminal) {
                     setPhase(RunPhase.STARTING_PROCESS)
                 }
             }
             is RuntimeEvent.AssistantDelta -> {
+                if (event.text.isNotBlank()) legProducedWork = true
                 RunDiagnostics.noteFirstResponse()
                 activeToolName = null
                 setPhase(RunPhase.STREAMING)
@@ -583,6 +650,7 @@ object AgentRunHost {
                 markRecovered()
             }
             is RuntimeEvent.ToolStarted -> {
+                legProducedWork = true
                 activeToolName = event.toolName
                 lastToolActivityAt = now()
                 awaitingApproval = false
@@ -606,6 +674,7 @@ object AgentRunHost {
                 setPhase(RunPhase.WAITING_FIRST_RESPONSE)
             }
             is RuntimeEvent.ToolCompleted -> {
+                if (event.summary.isNotBlank()) legProducedWork = true
                 activeToolName = null
                 awaitingApproval = false
                 lastToolActivityAt = now()
@@ -755,6 +824,8 @@ object AgentRunHost {
         totalResumeAttempts = 0
         progressMark = 0
         stalledWithoutProgress = 0
+        legProducedWork = false
+        emptyCompletionRetries = 0
         userStopped = false
         steeringRounds = 0
         stallDetected = false
@@ -939,19 +1010,36 @@ object AgentRunHost {
                     maxOf(lastEventAt, phaseChangedAt)
                 }
                 val silence = SystemClock.elapsedRealtime() - lastProofOfLife
-                val silenceLimit = policy.phaseSilenceLimitMillis(phase, toolActive)
+                // Whether the child process still exists is the one signal that separates "the
+                // model is thinking" from "the session is dead": a reasoning model emits nothing
+                // for minutes, which looks identical to a wedged session on the wire.
+                val alive = runCatching {
+                    registry.require(kind).runtime.runtimeAlive
+                }.getOrDefault(false)
+                val assessment = RunWatchdogPolicy.assess(
+                    phase = phase,
+                    toolActive = toolActive,
+                    silenceMillis = silence,
+                    policy = policy,
+                    processAlive = alive,
+                    kind = kind,
+                )
 
-                if (silence < silenceLimit) {
-                    // Liveness only: a long tool run is silent by nature, so this must never be
-                    // treated as a stall. It exists so the screen shows a task that is waiting,
-                    // not one that died.
-                    if (!toolActive &&
-                        silence >= policy.idleNoticeMillis &&
-                        SystemClock.elapsedRealtime() - lastIdleNoticeAt >= policy.idleNoticeMillis
+                if (!assessment.isStall) {
+                    // Liveness only: a long tool run or a thinking model is silent by nature, so
+                    // this must never be treated as a stall. It exists so the screen shows a task
+                    // that is *working*, never an error or a timeout, while the model thinks.
+                    if (assessment.isThinking &&
+                        SystemClock.elapsedRealtime() - lastIdleNoticeAt >= assessment.noticeMillis
                     ) {
                         lastIdleNoticeAt = SystemClock.elapsedRealtime()
                         val seconds = (silence / 1_000L).toString()
-                        emitStatus(R.string.run_still_waiting, "", seconds)
+                        emitStatus(
+                            R.string.run_thinking,
+                            localizedPhase(phase),
+                            localizedPhase(phase),
+                            seconds,
+                        )
                     }
                     continue
                 }
@@ -959,7 +1047,7 @@ object AgentRunHost {
                 Log.w(TAG, "No output for ${silence}ms in phase $phase; continuing the task")
                 stallDetected = true
                 val silentSeconds = (silence / 1_000L).toString()
-                emitStatus(R.string.run_stalled, policy.phaseTimeouts.describe(phase), silentSeconds)
+                emitStatus(R.string.run_stalled, localizedPhase(phase), localizedPhase(phase), silentSeconds)
                 // Break the wedged session, bounded: a bridge that cannot stop must not keep the
                 // task waiting as well.
                 val stopped = stopRuntimeBounded(
@@ -1429,6 +1517,27 @@ object AgentRunHost {
         eventBus.emit(RuntimeEvent.RuntimeLog(lastSessionId, title, detail))
     }
 
+    /**
+     * The run phase in the user's language.
+     *
+     * Phase names used to be shown in English inside otherwise translated sentences ("no response
+     * for 77 s while starting the runtime process"), which made the one message that matters for
+     * diagnosis the least readable one on the screen.
+     */
+    private fun localizedPhase(phase: RunPhase): String = appContext.getString(
+        when (phase) {
+            RunPhase.PREPARING_RUNTIME -> R.string.run_phase_preparing
+            RunPhase.STARTING_PROCESS -> R.string.run_phase_starting
+            RunPhase.CONNECTING_PROVIDER -> R.string.run_phase_connecting
+            RunPhase.WAITING_FIRST_RESPONSE -> R.string.run_phase_first_response
+            RunPhase.STREAMING -> R.string.run_phase_streaming
+            RunPhase.EXECUTING_TOOL -> R.string.run_phase_tool
+            RunPhase.RECOVERING -> R.string.run_phase_recovering
+            RunPhase.COMPLETED -> R.string.run_phase_completed
+            RunPhase.FAILED -> R.string.run_phase_failed
+        },
+    )
+
     private fun failureLabel(kind: RunFailureKind): String = when (kind) {
         RunFailureKind.TRANSIENT -> appContext.getString(R.string.run_resume_reason_transient)
         RunFailureKind.AUTHENTICATION -> appContext.getString(R.string.run_resume_reason_auth)
@@ -1503,6 +1612,8 @@ object AgentRunHost {
         totalResumeAttempts = 0
         progressMark = 0
         stalledWithoutProgress = 0
+        legProducedWork = false
+        emptyCompletionRetries = 0
         userStopped = false
         steeringRounds = 0
         stallDetected = false
@@ -1687,6 +1798,15 @@ object AgentRunHost {
 
     /** How long a broken session gets to report its own failure before one is forced. */
     private const val STALL_GRACE_MS = 20_000L
+
+    /**
+     * How many times a turn that produced nothing is retried before the cause is reported.
+     *
+     * Small on purpose: one silent completion is a dropped request and is worth another attempt,
+     * but repeating it more than this only delays telling the user that the provider is not
+     * answering them at all.
+     */
+    private const val MAX_EMPTY_COMPLETION_RETRIES = 2
 
     /**
      * New answer text that counts as real progress after a continuation.
