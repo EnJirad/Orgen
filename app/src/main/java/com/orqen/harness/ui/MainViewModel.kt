@@ -4090,7 +4090,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             localizedCloudMessage(it.message, it.messageKey, it.messageArgs)
         }
         _state.update {
-            it.copy(
+            // The previous conversation's run state must not survive into this project: the live
+            // answer is shared by every project, and a leftover partial answer used to show up
+            // as a message of the project that was just opened.
+            clearedRunState(it).copy(
                 activeProject = project,
                 workspaceVisible = true,
                 readOnlyProject = null,
@@ -4198,6 +4201,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun newTaskId(): String = UUID.randomUUID().toString().also { currentTaskId = it }
 
+    /**
+     * Drops every piece of per-conversation run state held in memory.
+     *
+     * This view model outlives the project and the chat it is showing, but the live answer, the
+     * work rows and the session id are single fields shared by every conversation. A run that
+     * was stopped, failed or recovered left its text behind in them, and the next project the
+     * user opened rendered that text as its own: a brand-new project appeared to contain an old
+     * conversation. Any place that swaps the conversation — opening, creating or closing a
+     * project, switching or deleting a chat, starting or stopping a task — clears them here.
+     *
+     * A run that is still alive is not harmed by this: the host keeps its own copy of the answer
+     * and of the project it belongs to, so [restoreAgentRun] puts it back when its project is
+     * opened again.
+     */
+    private fun clearedRunState(current: AppUiState): AppUiState {
+        // Batching is part of the conversation too: text held by the coalescer would otherwise be
+        // flushed into the next answer with the session id of the run that produced it.
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        streamCoalescer.reset()
+        streamingSessionId = null
+        return ConversationRunState.cleared(current)
+    }
+
     /** Writes the checkpoint for the task the run currently owns. */
     private fun saveTaskCheckpoint(checkpoint: TaskCheckpoint) {
         currentTaskId = checkpoint.taskId
@@ -4271,7 +4298,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ResumeAction.BLOCKED -> {
                 clearAgentRunMarker(project.id)
                 _state.update {
-                    it.copy(
+                    clearedRunState(it).copy(
                         isRunning = false,
                         liveThinking = false,
                         toastMessage = str(R.string.run_recovery_gave_up, decision.reason),
@@ -4345,7 +4372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         _state.update { current ->
-            current.copy(
+            clearedRunState(current).copy(
                 messages = current.messages + ChatMessage(fromUser = false, text = outcome.text),
                 isRunning = false,
                 liveThinking = false,
@@ -4397,7 +4424,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         _state.update {
-            it.copy(
+            clearedRunState(it).copy(
                 activeProject = null,
                 workspaceVisible = false,
                 projectChats = emptyList(),
@@ -4478,7 +4505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configureBridgeRoots(project.id, project.rootPath)
         val guestRoot = projectGuestRoot(project)
         _state.update {
-            it.copy(
+            clearedRunState(it).copy(
                 projects = listOf(project) + it.projects,
                 activeProject = project,
                 workspaceVisible = true,
@@ -6916,7 +6943,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val chats = listOf(chat) + _state.value.projectChats
         preferences.saveProjectChats(project.id, chats)
         _state.update {
-            it.copy(
+            clearedRunState(it).copy(
                 projectChats = chats,
                 activeChatId = chat.id,
                 chatDraft = "",
@@ -6939,7 +6966,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistMessages()
         val saved = preferences.loadMessages(project.id, chat.id)
         _state.update {
-            it.copy(
+            clearedRunState(it).copy(
                 activeChatId = chat.id,
                 chatDraft = preferences.loadChatDraft(project.id, chat.id),
                 pendingCloudCompletion = cloudStore.loadPendingCompletion(project.id, chat.id),
@@ -7000,7 +7027,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val nextDraft = if (deletingActive) preferences.loadChatDraft(project.id, nextChat.id) else current.chatDraft
 
         _state.update {
-            it.copy(
+            // Only the chat that is going away forces this conversation to be dropped; deleting
+            // another chat leaves the open one — and its run — exactly as it was.
+            val base = if (deletingActive) clearedRunState(it) else it
+            base.copy(
                 projectChats = chats,
                 activeChatId = if (deletingActive) nextChat.id else it.activeChatId,
                 messages = nextMessages,
@@ -8336,7 +8366,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val notice = str(R.string.swarm_fallback_notice, reason.ifBlank { "the team could not finish" })
         _state.update {
-            it.copy(
+            clearedRunState(it).copy(
                 isRunning = false,
                 liveThinking = false,
                 liveProcess = emptyList(),
@@ -8386,6 +8416,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 pendingAttachments = emptyList(),
                 isRunning = true,
+                // A new task starts with an empty answer. Deltas are appended, so any text left
+                // in this field would be prepended to the new reply.
+                liveAnswer = "",
+                liveAnswerId = "",
                 activity = listOf(ActivityItem(str(R.string.vm_understanding_request), str(R.string.vm_preparing_safe_plan), false)) + it.activity,
                 // The request has not left the device yet, so nothing may claim the model is
                 // thinking. The row reports the real stage and is replaced as the run advances.
@@ -8567,9 +8601,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) { error ->
             // Surface a launch failure instead of leaving the chat spinning forever.
             _state.update {
-                it.copy(
-                    isRunning = false,
-                    liveThinking = false,
+                clearedRunState(it).copy(
                     toastMessage = error.message ?: str(R.string.cloud_build_failed_title),
                 )
             }
@@ -8604,8 +8636,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!_state.value.isRunning && !buildActive && !hostBusy) return
         steeringToFollowUp = false
         pendingFollowUps.clear()
-        _state.update {
-            it.copy(
+        _state.update { current ->
+            // The part of the answer that already arrived is kept in the transcript, then every
+            // live field is dropped. Leaving the partial text in `liveAnswer` is what made a
+            // stopped answer reappear inside the next project the user opened, because that
+            // field is shared by every conversation.
+            clearedRunState(finishWorkSegment(current, System.currentTimeMillis())).copy(
                 queuedFollowUps = emptyList(),
                 // Clearing this here, not only on the terminal event, is what makes the button
                 // take effect on a task whose session never answers. The terminal event still
@@ -8614,6 +8650,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 liveThinking = false,
             )
         }
+        persistMessages()
         if (buildActive) cancelCloudBuild()
         AgentRunHost.stop(_state.value.agentKind)
         // Cancelled means cancelled: the checkpoint is closed so a later start never revives it.
@@ -8990,6 +9027,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (event is RuntimeEvent.SessionFailed && retryWithNextApiKey(event)) return
         if (event is RuntimeEvent.AssistantDelta) {
+            // Ownership is checked before the text reaches the coalescer, not only where it is
+            // applied. A run keeps streaming in the host after the user leaves its project, and
+            // its deltas used to be batched here and then flushed as part of whatever
+            // conversation was on screen — including the first token of a brand-new task.
+            if (!ConversationRunState.acceptsDelta(_state.value, event.sessionId)) return
             queueAnswerDelta(event.sessionId, event.text)
             return
         }
@@ -9425,9 +9467,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 selectedSkill = request.selectedSkill,
             ) { error ->
                 _state.update {
-                    it.copy(
-                        isRunning = false,
-                        liveThinking = false,
+                    clearedRunState(it).copy(
                         toastMessage = error.message ?: str(R.string.cloud_build_failed_title),
                     )
                 }
