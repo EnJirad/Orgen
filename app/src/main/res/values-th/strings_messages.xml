@@ -68,6 +68,10 @@
     <string name="vm_main_chat">แชทหลัก</string>
     <string name="vm_new_chat">แชทใหม่</string>
     <string name="vm_task_continues_background">งานจะดำเนินต่อในเบื้องหลัง</string>
+    <string name="run_resuming_task">กำลังทำงานเดิมต่อจากจุดที่หยุดไว้</string>
+    <string name="run_resuming_task_detail">ทำต่อจากขั้นตอนล่าสุดที่บันทึกไว้ (เดิมอยู่ที่ %1$s)</string>
+    <string name="run_recovery_gave_up">ไม่สามารถทำงานต่อได้อย่างปลอดภัย: %1$s</string>
+    <string name="vm_background_service_refused">Android ปฏิเสธบริการทำงานเบื้องหลัง งานนี้จะหยุดถ้าคุณออกจากแอป</string>
     <string name="vm_terminal_continues_background">คำสั่งในเทอร์มินัลจะดำเนินต่อในเบื้องหลัง</string>
     <string name="vm_stop_before_new_project">โปรดหยุดงานเบื้องหลังก่อนสร้างโปรเจกต์ใหม่</string>
     <string name="vm_starter_web_project">โปรเจกต์เว็บเริ่มต้น</string>

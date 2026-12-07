@@ -68,6 +68,10 @@
     <string name="vm_main_chat">Main chat</string>
     <string name="vm_new_chat">New chat</string>
     <string name="vm_task_continues_background">Task continues in the background</string>
+    <string name="run_resuming_task">Resuming the interrupted task</string>
+    <string name="run_resuming_task_detail">Continuing from the last saved step (was: %1$s)</string>
+    <string name="run_recovery_gave_up">Could not resume safely: %1$s</string>
+    <string name="vm_background_service_refused">Android refused the background task service. This task will stop if you leave the app.</string>
     <string name="vm_terminal_continues_background">Terminal command continues in the background</string>
     <string name="vm_stop_before_new_project">Stop the background task before creating another project</string>
     <string name="vm_starter_web_project">Starter web project</string>

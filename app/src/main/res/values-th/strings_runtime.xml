@@ -63,6 +63,8 @@
     <string name="rt_exec_task_completed">งานเสร็จสิ้นแล้ว</string>
     <string name="rt_exec_finished_in">Orqen ทำงานใน %1$s เสร็จแล้ว</string>
     <string name="rt_exec_task_attention">งานต้องได้รับการตรวจสอบ</string>
+    <string name="rt_exec_recovery_pending_title">มีงานที่ยังไม่เสร็จค้างอยู่</string>
+    <string name="rt_exec_recovery_pending_detail">Orqen บันทึกความคืบหน้าไว้แล้ว (%1$s) เปิดแอปเพื่อทำงานต่อจากขั้นตอนล่าสุด</string>
     <string name="rt_exec_could_not_finish">Orqen ไม่สามารถทำงานให้เสร็จสิ้นได้</string>
     <string name="rt_exec_stop_task">หยุดงาน</string>
     <string name="rt_exec_channel_running">กำลังทำงานเขียนโค้ด</string>

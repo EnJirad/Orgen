@@ -29,6 +29,16 @@ interface RuntimeBridge {
      */
     val runtimeAlive: Boolean get() = true
 
+    /**
+     * True when this runtime can continue its own conversation by session id.
+     *
+     * Recovery prefers this over a fresh attempt because resuming keeps the provider-side context
+     * (tool results, files it already read) instead of making the model redo the work. A bridge
+     * that cannot do it answers `false`, and recovery falls back to a new attempt under the same
+     * task id with an explicit resume context.
+     */
+    val supportsNativeSessionResume: Boolean get() = false
+
     suspend fun startSession(projectId: String, projectSlug: String, projectKind: ProjectKind, prompt: String, conversationHistory: List<ChatMessage>, provider: ProviderProfile, selectedSkill: String? = null): String
     suspend fun respondToApproval(request: ToolRequest, approved: Boolean)
     suspend fun stopSession(sessionId: String)

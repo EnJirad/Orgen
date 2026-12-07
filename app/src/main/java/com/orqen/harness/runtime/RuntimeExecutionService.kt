@@ -13,7 +13,10 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.orqen.harness.MainActivity
 import com.orqen.harness.R
+import com.orqen.harness.data.FileCheckpointStorage
+import com.orqen.harness.data.TaskCheckpointStore
 import com.orqen.harness.ui.AppStrings
+import java.io.File
 
 internal object RuntimeTaskController {
     @Volatile var stopAction: (() -> Unit)? = null
@@ -81,10 +84,14 @@ class RuntimeExecutionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
-            // Restarted by the system after the process was reclaimed. Nothing is running in
-            // this fresh process, so a sticky restart must not leave a "task in progress"
-            // notification behind for work that no longer exists.
+            // Restarted by the system after the process was reclaimed. Nothing is running in this
+            // fresh process, but a task may still be unfinished on disk — so the restart is
+            // answered from persistent state instead of a blind stopSelf() that hides the work.
             taskRunning = false
+            val pending = pendingTaskLabel()
+            if (pending != null) {
+                notifyPendingRecovery(pending)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -215,8 +222,43 @@ class RuntimeExecutionService : Service() {
         return builder.build()
     }
 
-    private fun finishTask(title: String, detail: String, failed: Boolean) {
-        taskRunning = false
+    /**
+     * Describes an unfinished task left on disk, or `null` when there is nothing to recover.
+     *
+     * The service cannot resume an agent on its own — the runtime host lives in the app process
+     * and needs the screen to rebuild the request — but it can tell "a task is waiting" from
+     * "nothing was running", which is the difference between a restart that silently drops work
+     * and one that tells the user to reopen the app.
+     */
+    private fun pendingTaskLabel(): String? = runCatching {
+        val store = TaskCheckpointStore(FileCheckpointStorage(File(filesDir, CHECKPOINT_DIR)))
+        store.loadAll().firstOrNull { !it.phase.terminal }?.let { checkpoint ->
+            val name = checkpoint.gitBranch?.takeIf { it.isNotBlank() }
+            listOfNotNull(checkpoint.phase.id, name).joinToString(" · ")
+        }
+    }.getOrNull()
+
+    /** Surfaces a recoverable task after a system restart, so the user can reopen and continue. */
+    private fun notifyPendingRecovery(label: String) {
+        runCatching {
+            val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(AppStrings.get(this, R.string.rt_exec_recovery_pending_title))
+                .setContentText(AppStrings.get(this, R.string.rt_exec_recovery_pending_detail, label))
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText(AppStrings.get(this, R.string.rt_exec_recovery_pending_detail, label)),
+                )
+                .setContentIntent(openAppIntent())
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(RESULT_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun finishTask(title: String, detail: String, failed: Boolean) {        taskRunning = false
         stopWakeLockRenewal()
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -327,6 +369,9 @@ class RuntimeExecutionService : Service() {
 
         /** Minimum gap between progress notification writes; changes are coalesced. */
         private const val PROGRESS_NOTIFICATION_INTERVAL_MS = 750L
+
+        /** Directory of the per-task checkpoints, shared with the view model's store. */
+        private const val CHECKPOINT_DIR = "task-checkpoints"
 
         fun ensureNotificationChannels(context: android.content.Context) {
             val manager = context.getSystemService(NotificationManager::class.java)

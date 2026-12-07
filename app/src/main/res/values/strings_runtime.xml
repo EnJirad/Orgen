@@ -63,6 +63,8 @@
     <string name="rt_exec_task_completed">Task completed</string>
     <string name="rt_exec_finished_in">Orqen finished working in %1$s.</string>
     <string name="rt_exec_task_attention">Task needs attention</string>
+    <string name="rt_exec_recovery_pending_title">An unfinished task is waiting</string>
+    <string name="rt_exec_recovery_pending_detail">Orqen saved your progress (%1$s). Open the app to continue from the last step.</string>
     <string name="rt_exec_could_not_finish">Orqen could not finish the task.</string>
     <string name="rt_exec_stop_task">Stop task</string>
     <string name="rt_exec_channel_running">Running coding tasks</string>

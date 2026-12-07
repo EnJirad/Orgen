@@ -28,6 +28,14 @@ import com.orqen.harness.data.ApiKeyRotation
 import com.orqen.harness.data.ApiKeyVault
 import com.orqen.harness.data.ApiKeyInfo
 import com.orqen.harness.data.AppPreferences
+import com.orqen.harness.data.FileCheckpointStorage
+import com.orqen.harness.data.ResumeAction
+import com.orqen.harness.data.ResumeContext
+import com.orqen.harness.data.ResumeInput
+import com.orqen.harness.data.TaskCheckpoint
+import com.orqen.harness.data.TaskCheckpointStore
+import com.orqen.harness.data.TaskPhase
+import com.orqen.harness.data.TaskResumePlanner
 import com.orqen.harness.model.ActivityItem
 import com.orqen.harness.model.AgentKind
 import com.orqen.harness.model.ChangeItem
@@ -2017,7 +2025,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startAgentRunForegroundService(project: Project) {
         // The action must outlive this view model: point it at the process-scoped host.
         RuntimeTaskController.stopAction = { AgentRunHost.stopRunning() }
-        runCatching {
+        // Not wrapped in runCatching: a foreground service that refuses to start is exactly the
+        // case where Android will reclaim the process and kill the run, so it is reported
+        // instead of being swallowed and blamed on the model later.
+        try {
             ContextCompat.startForegroundService(
                 getApplication(),
                 Intent(getApplication(), RuntimeExecutionService::class.java)
@@ -2027,6 +2038,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .putExtra(RuntimeExecutionService.EXTRA_DETAIL, str(R.string.rt_exec_working_in, project.name))
                     .putExtra(RuntimeExecutionService.EXTRA_CAN_STOP, true),
             )
+        } catch (error: RuntimeException) {
+            // Recorded and surfaced: the task still runs while the app is in front, but the user
+            // is told that it will not survive leaving the app.
+            backgroundRunRefused = true
+            _state.update {
+                it.copy(toastMessage = str(R.string.vm_background_service_refused))
+            }
         }
     }
 
@@ -4153,54 +4171,140 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun agentRunMarkerFile(projectId: String): File =
         File(File(getApplication<Application>().filesDir, "agent-runs"), "$projectId.json")
 
-    private fun saveAgentRunMarker(project: Project, chatId: String?, prompt: String, attempt: Int) {
-        runCatching {
-            agentRunMarkerFile(project.id).apply {
-                parentFile?.mkdirs()
-                writeText(
-                    JSONObject()
-                        .put("chatId", chatId.orEmpty())
-                        .put("prompt", prompt)
-                        .put("attempt", attempt)
-                        .put("startedAtMillis", System.currentTimeMillis())
-                        .toString(),
-                )
-            }
-        }
+    /** Per-task checkpoint storage, keyed by task id so a chat can hold several tasks safely. */
+    private val taskCheckpoints: TaskCheckpointStore by lazy {
+        TaskCheckpointStore(
+            FileCheckpointStorage(File(getApplication<Application>().filesDir, "task-checkpoints")),
+        )
+    }
+
+    /**
+     * The task currently owned by this view model.
+     *
+     * Held in memory so the frequent updates (partial answer, phase) do not have to re-read the
+     * store, and so a stale event from an older task can be recognised and ignored.
+     */
+    @Volatile
+    private var currentTaskId: String? = null
+
+    /**
+     * True when Android refused the foreground service for the run in flight.
+     *
+     * The task still executes while the app is in front, but it will not survive the user leaving
+     * it. Remembered so the final report can say so instead of silently losing the work.
+     */
+    @Volatile
+    private var backgroundRunRefused: Boolean = false
+
+    private fun newTaskId(): String = UUID.randomUUID().toString().also { currentTaskId = it }
+
+    /** Writes the checkpoint for the task the run currently owns. */
+    private fun saveTaskCheckpoint(checkpoint: TaskCheckpoint) {
+        currentTaskId = checkpoint.taskId
+        runCatching { taskCheckpoints.save(checkpoint) }
+    }
+
+    /**
+     * Updates the checkpoint of the task in flight.
+     *
+     * [taskId] guards against a late event from an older session rewriting the state of the task
+     * that replaced it: a mismatch is dropped instead of applied.
+     */
+    private fun updateTaskCheckpoint(
+        taskId: String? = currentTaskId,
+        transform: (TaskCheckpoint) -> TaskCheckpoint,
+    ) {
+        val id = taskId ?: return
+        if (currentTaskId != id) return
+        val existing = runCatching { taskCheckpoints.load(id) }.getOrNull() ?: return
+        saveTaskCheckpoint(transform(existing).copy(lastCheckpointAtMillis = System.currentTimeMillis()))
     }
 
     private fun clearAgentRunMarker(projectId: String) {
         runCatching { agentRunMarkerFile(projectId).delete() }
+        currentTaskId?.let { runCatching { taskCheckpoints.clear(it) } }
+        currentTaskId = null
+    }
+
+    /**
+     * Marks the task in flight as finished and stops tracking it, keeping the record on disk.
+     *
+     * The checkpoint is left in a terminal phase rather than deleted so the store can answer
+     * "this task is over" — a deleted checkpoint and an unknown one are indistinguishable, and
+     * only the phase tells recovery that a cancelled task must never come back.
+     */
+    private fun closeTaskCheckpoint(projectId: String, phase: TaskPhase) {
+        updateTaskCheckpoint { it.copy(phase = phase) }
+        runCatching { agentRunMarkerFile(projectId).delete() }
+        currentTaskId = null
     }
 
     /**
      * Re-runs a task whose process died underneath it, as many times as the saved budget
      * allows, so a crash cannot loop but a task still finishes.
      *
-     * The prompt is replayed against the transcript that is already on disk, so the agent
-     * continues the same conversation instead of starting over.
+     * The original prompt is replayed against the transcript that is already on disk *through
+     * [resumeExistingTask]*, so the agent continues the same conversation and the same task
+     * instead of starting a new one: no duplicate user message, no reset retry budget and no
+     * second task id.
      */
     private fun resumeInterruptedRun(project: Project) {
-        val marker = runCatching { JSONObject(agentRunMarkerFile(project.id).readText()) }.getOrNull() ?: return
-        val attempt = marker.optInt("attempt", 0)
-        val prompt = marker.optString("prompt", "")
-        val chatId = marker.optString("chatId", "").takeIf(String::isNotEmpty)
-        // The budget is persisted so a phone that keeps dying cannot loop forever, while a
-        // single unlucky kill no longer ends the task.
-        val recoveryBudget = agentSettings.runRecoveryMaxAttempts.coerceIn(0, 20)
-        if (prompt.isBlank() || attempt >= recoveryBudget) {
-            clearAgentRunMarker(project.id)
-            return
+        val legacy = runCatching { JSONObject(agentRunMarkerFile(project.id).readText()) }.getOrNull()
+        val chatId = legacy?.optString("chatId")?.takeIf(String::isNotEmpty) ?: _state.value.activeChatId
+        val checkpoint = taskCheckpoints.activeForProject(project.id)
+            ?: taskCheckpoints.activeForChat(project.id, chatId)
+        // The legacy marker only carried an attempt counter; the checkpoint carries the task.
+        val maxAttempts = agentSettings.runRecoveryMaxAttempts.coerceIn(0, 20)
+        val decision = TaskResumePlanner.decide(
+            ResumeInput(
+                checkpoint = checkpoint,
+                runtimeLive = AgentRunHost.isRunning || AgentRunHost.isResuming,
+                runtimeFinished = AgentRunHost.peekOutcome(project.id) != null,
+                providerSupportsNativeResume = activeRuntime().supportsNativeSessionResume,
+                maxAttempts = maxAttempts,
+            ),
+        )
+        when (decision.action) {
+            ResumeAction.NONE, ResumeAction.CANCELLED -> {
+                if (legacy != null) clearAgentRunMarker(project.id)
+            }
+            ResumeAction.BLOCKED -> {
+                clearAgentRunMarker(project.id)
+                _state.update {
+                    it.copy(
+                        isRunning = false,
+                        liveThinking = false,
+                        toastMessage = str(R.string.run_recovery_gave_up, decision.reason),
+                    )
+                }
+            }
+            ResumeAction.REATTACH_LIVE, ResumeAction.LOAD_SAVED_RESULT -> {
+                // [restoreAgentRun] already handled both of these before delegating here. Getting
+                // this far means the live run or the saved outcome belongs to another project, so
+                // there is nothing to resume — and re-entering restore would recurse forever.
+                return
+            }
+            ResumeAction.CONTINUE_CI_TRACKING, ResumeAction.CONTINUE_APK_DOWNLOAD, ResumeAction.FINALIZE -> {
+                // The commit is already pushed. Asking the model to work again here is what made
+                // the app rewrite and re-commit finished work, so the pipeline is picked up from
+                // the saved run id instead of from a new runtime session.
+                val target = checkpoint ?: return
+                _state.update { it.copy(toastMessage = str(R.string.vm_task_continues_background)) }
+                saveTaskCheckpoint(
+                    target.copy(
+                        attempts = target.attempts + 1,
+                        lastCheckpointAtMillis = System.currentTimeMillis(),
+                    ),
+                )
+                syncLatestCloudBuild()
+                resumePendingCloudCompletion()
+            }
+            ResumeAction.RESUME_NATIVE_SESSION, ResumeAction.NEW_ATTEMPT_SAME_TASK -> {
+                val target = checkpoint ?: return
+                _state.update { it.copy(toastMessage = str(R.string.vm_task_continues_background)) }
+                resumeExistingTask(project, target)
+            }
         }
-        if (_state.value.isRunning) return
-        // Bring the user back to the chat the interrupted run belongs to.
-        if (chatId != null && chatId != _state.value.activeChatId) {
-            switchChat(chatId)
-        }
-        if (_state.value.activeProject?.id != project.id) return
-        saveAgentRunMarker(project, _state.value.activeChatId, prompt, attempt + 1)
-        _state.update { it.copy(toastMessage = str(R.string.vm_task_continues_background)) }
-        startPrompt(project, prompt, emptyList(), null)
     }
 
     /**
@@ -8251,6 +8355,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /**
+     * Starts a brand-new task: new task id, new user message, fresh attempt budget.
+     *
+     * Everything that must *not* happen on recovery lives here on purpose, so the resume path
+     * cannot inherit it by accident: the user message is posted, the start clock is reset and
+     * the persisted attempt budget goes back to zero.
+     */
     private fun startPrompt(
         project: Project,
         prompt: String,
@@ -8265,8 +8376,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // requestText is sent to the agent, so it stays English; the chat title is user-facing.
         val requestText = prompt.trim().ifBlank { "Please review the attached files." }
         updateActiveChatTitle(prompt.trim().ifBlank { str(R.string.md_chat_title_attachments) })
+        val startedAt = System.currentTimeMillis()
         _state.update {
-            val startedAt = System.currentTimeMillis()
             it.copy(
                 messages = if (userMessageAlreadyAdded) {
                     it.messages
@@ -8301,13 +8412,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistMessages()
         // From here on the run must survive the screen going away.
         startAgentRunForegroundService(project)
-        saveAgentRunMarker(project, _state.value.activeChatId, requestText, attempt = 0)
-        val history = state.value.messages // includes all messages up to now
-        // A swarm run keeps the chat "running" while no bridge session exists, so an interjection
-        // typed during the team could not be applied by the host. It is carried into the prompt
-        // the follow-up runtime is about to send, so the hand-off can never swallow it.
-        val carriedInterjections = AgentRunHost.drainSteeringForHandoff()
-        if (carriedInterjections.isNotEmpty()) clearInterjections()
+        // One checkpoint per task, written before the runtime starts so a kill during startup is
+        // recoverable in the same chat under the same task id.
+        saveTaskCheckpoint(
+            TaskCheckpoint(
+                taskId = newTaskId(),
+                projectId = project.id,
+                chatId = _state.value.activeChatId,
+                providerId = state.value.agentKind.name,
+                model = state.value.provider.model,
+                originalPrompt = requestText,
+                phase = TaskPhase.AI_RUNNING,
+                startedAtMillis = startedAt,
+                lastCheckpointAtMillis = startedAt,
+            ),
+        )
         val basePrompt = agentPrompt ?: if (attachments.isEmpty()) requestText else buildString {
             appendLine(requestText)
             appendLine()
@@ -8318,6 +8437,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appendLine("These files were explicitly attached by the user. Inspect them only as needed for the request.")
             appendLine("</attached_files>")
         }
+        launchAgentSession(
+            project = project,
+            requestText = requestText,
+            basePrompt = basePrompt,
+            selectedSkill = selectedSkill,
+        )
+    }
+
+    /**
+     * Continues a task that was interrupted, under its own task id.
+     *
+     * The differences from [startPrompt] are the whole point: no second user message is posted,
+     * the task id is reused, the attempt/retry counters are carried forward rather than reset,
+     * the original start clock is preserved, and the model receives [ResumeContext] with the
+     * original request instead of being handed a bare instruction that looks brand new.
+     */
+    private fun resumeExistingTask(project: Project, checkpoint: TaskCheckpoint) {
+        // A live runtime already owns this task; starting a second session would duplicate work.
+        if (_state.value.isRunning || AgentRunHost.isRunning || AgentRunHost.isResuming) return
+        // Bring the user back to the chat the interrupted task belongs to.
+        val chatId = checkpoint.chatId
+        if (chatId != null && chatId != _state.value.activeChatId) {
+            switchChat(chatId)
+        }
+        if (_state.value.activeProject?.id != project.id) return
+
+        val now = System.currentTimeMillis()
+        val resumed = checkpoint.copy(
+            attempts = checkpoint.attempts + 1,
+            // The retry counter is deliberately untouched: a restart is not a fresh budget.
+            phase = TaskPhase.AI_RUNNING,
+            lastCheckpointAtMillis = now,
+        )
+        saveTaskCheckpoint(resumed)
+        _state.update {
+            it.copy(
+                // No message is appended: the original instruction is already in the transcript.
+                isRunning = true,
+                liveThinking = true,
+                activity = listOf(
+                    ActivityItem(
+                        str(R.string.run_resuming_task),
+                        str(R.string.run_resuming_task_detail, checkpoint.phase.id),
+                        false,
+                    ),
+                ) + it.activity,
+                liveProcess = listOf(
+                    ActivityItem(str(R.string.run_resuming_task), checkpoint.originalPrompt.take(180), false),
+                ),
+                runPhase = RunPhase.PREPARING_RUNTIME,
+                recovery = null,
+                statusRowTitle = str(R.string.run_resuming_task),
+                activeThinkingBlockId = null,
+                lastFinishedThinkingBlockId = null,
+                // The clock keeps running across restarts, so elapsed time is not reset by a resume.
+                taskStartedAtMillis = it.taskStartedAtMillis ?: checkpoint.startedAtMillis.coerceAtLeast(1L),
+                taskFinishedAtMillis = null,
+                workSegmentStartedAtMillis = it.workSegmentStartedAtMillis ?: now,
+                currentTaskRequest = checkpoint.originalPrompt,
+            )
+        }
+        persistMessages()
+        startAgentRunForegroundService(project)
+        launchAgentSession(
+            project = project,
+            requestText = checkpoint.originalPrompt,
+            basePrompt = ResumeContext.build(resumed) +
+                "\n\n## Original request (already in progress)\n" +
+                checkpoint.originalPrompt,
+            selectedSkill = null,
+        )
+    }
+
+    /**
+     * The half both entry points share: build the runtime request and open the session.
+     *
+     * Kept in one place so a fix to session launch (steering hand-off, telemetry, the fallback
+     * when the host is not installed) cannot land on only one of the two paths.
+     */
+    private fun launchAgentSession(
+        project: Project,
+        requestText: String,
+        basePrompt: String,
+        selectedSkill: String?,
+    ) {
+        val history = state.value.messages // includes all messages up to now
+        // A swarm run keeps the chat "running" while no bridge session exists, so an interjection
+        // typed during the team could not be applied by the host. It is carried into the prompt
+        // the follow-up runtime is about to send, so the hand-off can never swallow it.
+        val carriedInterjections = AgentRunHost.drainSteeringForHandoff()
+        if (carriedInterjections.isNotEmpty()) clearInterjections()
         val runtimePrompt = basePrompt + interjectionBlock(carriedInterjections)
         failedApiKeyIds.clear()
         activeRuntimeRequest = RuntimeRetryRequest(
@@ -8406,7 +8616,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (buildActive) cancelCloudBuild()
         AgentRunHost.stop(_state.value.agentKind)
-        _state.value.activeProject?.let { clearAgentRunMarker(it.id) }
+        // Cancelled means cancelled: the checkpoint is closed so a later start never revives it.
+        _state.value.activeProject?.let { closeTaskCheckpoint(it.id, TaskPhase.CANCELLED) }
         viewModelScope.launch { activeRuntime().stopActiveSession() }
     }
 
@@ -8765,7 +8976,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // A stale event must not clear the marker of a task that is still working; with no run
         // in flight there is nothing to protect, so a leftover marker is still cleaned up.
         if (belongsToActiveSession || !stateBeforeEvent.isRunning) {
-            stateBeforeEvent.activeProject?.let { clearAgentRunMarker(it.id) }
+            stateBeforeEvent.activeProject?.let { closeTaskCheckpoint(it.id, TaskPhase.DONE) }
         }
         val terminalEventForActiveSession = belongsToActiveSession
         if (event is RuntimeEvent.SessionFailed && _state.value.agentKind == AgentKind.ANTIGRAVITY &&
@@ -9355,6 +9566,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         transcriptWrites.trySend(TranscriptWrite(project.id, chatId, messages))
+        // The partial answer is checkpointed alongside the transcript, so a restart can pick up
+        // the sentence the model was in the middle of instead of starting the reply over. Only
+        // while a task is actually in flight, so ordinary browsing does not write every time.
+        if (!current.isRunning) return
+        val partial = current.liveAnswer.takeLast(MAX_CHECKPOINT_PARTIAL_CHARS)
+        updateTaskCheckpoint { checkpoint ->
+            val changedFiles = current.activity
+                .map { it.title }
+                .filter { it.isNotBlank() }
+                .takeLast(MAX_CHECKPOINT_STEPS)
+            checkpoint.copy(
+                partialAssistantResponse = partial,
+                completedSteps = (checkpoint.completedSteps + changedFiles)
+                    .distinct()
+                    .takeLast(MAX_CHECKPOINT_STEPS),
+            )
+        }
     }
 
     private fun boundedActivityItem(item: ActivityItem): ActivityItem {
@@ -9415,6 +9643,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val FOLDER_SCAN_BUDGET = 2_000
         private const val FOLDER_SCAN_MAX_DEPTH = 6
         private const val MAX_ACTIVITY_DETAIL_CHARS = 8_000
+
+        /** How much of the streaming answer is kept in the checkpoint for a resume. */
+        private const val MAX_CHECKPOINT_PARTIAL_CHARS = 4_000
+
+        /** How many finished steps the checkpoint carries, newest last. */
+        private const val MAX_CHECKPOINT_STEPS = 40
         private const val NOISY_ITEM_SCAN_CHARS = 320
         private const val TRANSCRIPT_WRITE_DEBOUNCE_MS = 500L
         private const val DRAFT_WRITE_DEBOUNCE_MS = 350L

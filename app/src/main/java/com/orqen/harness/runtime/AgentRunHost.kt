@@ -347,6 +347,17 @@ object AgentRunHost {
         outcome
     }
 
+    /**
+     * Reads the pending outcome without consuming it.
+     *
+     * [MainViewModel.restoreAgentRun] needs to know whether a finished answer is waiting before
+     * it decides to resume anything; consuming it there would lose it when the screen is not
+     * ready to display it yet.
+     */
+    fun peekOutcome(projectId: String): RunOutcome? = synchronized(textLock) {
+        pendingOutcome?.takeIf { it.projectId == projectId }
+    }
+
     // --------------------------------------------------------------- interjection
 
     /**
