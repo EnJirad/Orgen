@@ -152,15 +152,6 @@ class AntigravityBridgeTest {
     }
 
     @Test
-    fun `Gradle heartbeat reports elapsed time before command output arrives`() {
-        val detail = antigravityGradleProgress("gradle assembleDebug", 42_900L)
-
-        assertTrue(detail.startsWith("Gradle is running · 42s"))
-        assertTrue("gradle assembleDebug" in detail)
-        assertTrue("Full output will appear" in detail)
-    }
-
-    @Test
     fun `network timeout during silent auth is not reported as signed out`() {
         val message = antigravityFriendlyError(
             "You are not logged into Antigravity",

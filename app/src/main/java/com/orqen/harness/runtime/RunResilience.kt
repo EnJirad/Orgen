@@ -581,6 +581,32 @@ class RunStatusGate {
 }
 
 /**
+ * Publishes the "still working" notice **once per phase**, not once per interval.
+ *
+ * The supervisor used to re-emit it every `idleNoticeMillis` with the silence in seconds, so the
+ * number changed each time and the duplicate-suppression gate never matched. A single long phase
+ * therefore appended a new line to the chat on every tick ("… 99 s", "… 189 s", …), which reads as
+ * activity and buries the one line that matters. Liveness is a property of a phase, so the notice
+ * belongs to a phase: it is emitted when the run first goes quiet in that phase and then stays
+ * silent until the phase actually changes.
+ */
+class IdleNoticeGate {
+    private var noticedPhase: RunPhase? = null
+
+    /** True when this phase has not been announced yet and the run has been quiet long enough. */
+    fun shouldEmit(phase: RunPhase, silenceMillis: Long, noticeMillis: Long): Boolean {
+        if (silenceMillis < noticeMillis.coerceAtLeast(1L)) return false
+        if (noticedPhase == phase) return false
+        noticedPhase = phase
+        return true
+    }
+
+    fun reset() {
+        noticedPhase = null
+    }
+}
+
+/**
  * Decides which session an event may be attributed to.
  *
  * Bridges are told to stop under `NonCancellable`, and their events reach the supervisor through

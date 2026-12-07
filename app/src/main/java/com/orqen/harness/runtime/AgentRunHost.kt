@@ -190,8 +190,8 @@ object AgentRunHost {
     /** When this run last produced any event, on the monotonic clock. */
     @Volatile private var lastEventAt: Long = 0L
 
-    /** Last time the "still waiting" notice was published, so it cannot spam the log. */
-    @Volatile private var lastIdleNoticeAt: Long = 0L
+    /** Announces "still working" once per phase, so a long pause cannot spam the timeline. */
+    private val idleNoticeGate = IdleNoticeGate()
 
     @Volatile private var watchdogJob: Job? = null
 
@@ -846,6 +846,7 @@ object AgentRunHost {
         retryJob = null
         activeToolName = null
         awaitingApproval = false
+        idleNoticeGate.reset()
         resetRecovery()
         // The session is over: retire its id so a duplicate terminal event (a bridge that
         // reports both its own failure and the CLI exit) cannot run the next step twice.
@@ -995,7 +996,6 @@ object AgentRunHost {
     private fun armWatchdog() {
         watchdogJob?.cancel()
         lastEventAt = SystemClock.elapsedRealtime()
-        lastIdleNoticeAt = 0L
         val armedFor = generation
         val attemptAtArm = attemptGeneration
         watchdogJob = scope.launch {
@@ -1041,15 +1041,15 @@ object AgentRunHost {
                     // this must never be treated as a stall. It exists so the screen shows a task
                     // that is *working*, never an error or a timeout, while the model thinks.
                     if (assessment.isThinking &&
-                        SystemClock.elapsedRealtime() - lastIdleNoticeAt >= assessment.noticeMillis
+                        idleNoticeGate.shouldEmit(phase, silence, assessment.noticeMillis)
                     ) {
-                        lastIdleNoticeAt = SystemClock.elapsedRealtime()
-                        val seconds = (silence / 1_000L).toString()
+                        // `run_thinking` takes (phase, seconds). Passing the phase twice meant the
+                        // line said "… quiet for <phase> seconds" and never showed the real wait.
                         emitStatus(
                             R.string.run_thinking,
                             localizedPhase(phase),
                             localizedPhase(phase),
-                            seconds,
+                            (silence / 1_000L).toString(),
                         )
                     }
                     continue
@@ -1653,6 +1653,7 @@ object AgentRunHost {
         generation += 1
         // A new task reuses the same words ("connection lost"); start a fresh status surface.
         statusGate.reset()
+        idleNoticeGate.reset()
         lastRequest = RunRequest(
             kind = kind,
             chatId = chatId,

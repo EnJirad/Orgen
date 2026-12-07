@@ -206,4 +206,83 @@ class RunWatchdogPolicyTest {
         assertEquals(RunFailureKind.TRANSIENT, retry.kind)
         assertTrue("the provider's hint must be honoured", retry.delayMillis >= 20_000L)
     }
+
+    // ---------------------------------------------------------------- stability regressions
+
+    /**
+     * The reported hang: the screen said "calling tool" for more than 39 minutes and never ended.
+     *
+     * A bridge used to publish a synthetic `ToolProgress` every 10 s while a Gradle command was
+     * silent, which kept the proof-of-life clock fresh for as long as the child process existed.
+     * No amount of silence could ever satisfy the watchdog, so the run could not be recovered and
+     * the spinner never stopped. With that fabrication gone, a tool that reports no real progress
+     * must reach a stall inside its grace window even while the process is alive.
+     */
+    @Test
+    fun aSilentToolWithALiveProcessStillReachesAStall() {
+        val policy = AutoResumePolicy()
+        val grace = policy.phaseTimeouts.toolActivityGraceMillis
+
+        val justInside = RunWatchdogPolicy.assess(
+            phase = RunPhase.EXECUTING_TOOL,
+            toolActive = true,
+            silenceMillis = grace - 1_000L,
+            policy = policy,
+            processAlive = true,
+            kind = AgentKind.CLAUDE_CODE,
+        )
+        val pastGrace = RunWatchdogPolicy.assess(
+            phase = RunPhase.EXECUTING_TOOL,
+            toolActive = true,
+            silenceMillis = grace,
+            policy = policy,
+            processAlive = true,
+            kind = AgentKind.CLAUDE_CODE,
+        )
+
+        assertFalse("a tool inside its grace window is still working", justInside.isStall)
+        assertTrue("a silent tool must not stay live for ever", pastGrace.isStall)
+        assertTrue("the stall must be bounded by the tool grace window", pastGrace.limitMillis <= grace)
+    }
+
+    /** The bound has to stay inside the `timeout 15m` contract the agent prompt already states. */
+    @Test
+    fun theToolGraceMatchesTheDocumentedFifteenMinuteContract() {
+        assertEquals(15 * 60_000L, AutoResumePolicy().phaseTimeouts.toolActivityGraceMillis)
+    }
+
+    /**
+     * "Still working" is a property of a phase, not of a timer tick.
+     *
+     * It used to be re-emitted every 90 s with the elapsed seconds in the text, so every tick
+     * differed from the last and duplicate suppression never engaged. One long phase therefore
+     * appended a new line to the chat for ever.
+     */
+    @Test
+    fun theStillWorkingNoticeIsPublishedOncePerPhaseAndNotOnEveryTick() {
+        val gate = IdleNoticeGate()
+
+        // Too early: nothing is announced.
+        assertFalse(gate.shouldEmit(RunPhase.WAITING_FIRST_RESPONSE, 5_000L, 90_000L))
+        // First quiet moment in the phase: announce it.
+        assertTrue(gate.shouldEmit(RunPhase.WAITING_FIRST_RESPONSE, 90_000L, 90_000L))
+        // The same phase continuing to be quiet must not repeat the line.
+        assertFalse(gate.shouldEmit(RunPhase.WAITING_FIRST_RESPONSE, 189_000L, 90_000L))
+        assertFalse(gate.shouldEmit(RunPhase.WAITING_FIRST_RESPONSE, 300_000L, 90_000L))
+        // A real phase change earns exactly one new line.
+        assertTrue(gate.shouldEmit(RunPhase.STREAMING, 400_000L, 90_000L))
+        assertFalse(gate.shouldEmit(RunPhase.STREAMING, 500_000L, 90_000L))
+    }
+
+    /** A new task must be able to announce its first quiet phase again. */
+    @Test
+    fun theStillWorkingGateResetsForANewTask() {
+        val gate = IdleNoticeGate()
+        assertTrue(gate.shouldEmit(RunPhase.EXECUTING_TOOL, 100_000L, 90_000L))
+        assertFalse(gate.shouldEmit(RunPhase.EXECUTING_TOOL, 200_000L, 90_000L))
+
+        gate.reset()
+
+        assertTrue(gate.shouldEmit(RunPhase.EXECUTING_TOOL, 100_000L, 90_000L))
+    }
 }

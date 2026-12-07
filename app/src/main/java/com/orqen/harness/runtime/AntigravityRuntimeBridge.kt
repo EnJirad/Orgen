@@ -446,8 +446,6 @@ class AntigravityRuntimeBridge(
             var assistantTextSeen = false
             var activeToolName: String? = null
             var activeToolDetail = ""
-            var activeToolStartedAtMillis = 0L
-            var lastToolProgressAtMillis = 0L
             suspend fun handleLine(line: String) {
                 when (val event = AntigravityEventParser.parse(line)) {
                     is AntigravityParsedEvent.Initialized -> saveConversationId(projectId, event.conversationId)
@@ -460,8 +458,6 @@ class AntigravityRuntimeBridge(
                     is AntigravityParsedEvent.ToolStarted -> {
                         activeToolName = event.name
                         activeToolDetail = event.detail
-                        activeToolStartedAtMillis = System.currentTimeMillis()
-                        lastToolProgressAtMillis = activeToolStartedAtMillis
                         pushForegroundProgress(
                             AppStrings.get(context, R.string.rt_bridge_running_tool, event.name, event.detail),
                         )
@@ -493,24 +489,21 @@ class AntigravityRuntimeBridge(
             outputLoop@ while (process.isAlive || native.outputFile.length() > offset) {
                 val available = native.outputFile.length() - offset
                 if (available <= 0) {
-                    val now = System.currentTimeMillis()
+                    // No activity event is published here on purpose. A previous revision emitted a
+                    // "ToolProgress" every 10 s while a Gradle command was silent, with text built
+                    // from the elapsed time alone. That fabricated liveness refreshed the
+                    // supervisor's proof-of-life clock for as long as the process existed, so a
+                    // wedged command could never be detected: the screen showed "calling tool" for
+                    // 39+ minutes with a spinner that never stopped, and no recovery could begin.
+                    // Silence is now reported honestly; the supervisor bounds a running tool with
+                    // its own deadline, and the agent prompt already tells the model to keep a
+                    // foreground build under `timeout 15m` and to poll a managed task instead of
+                    // waiting silently.
                     pushForegroundProgress(
                         activeToolName?.let { name ->
                             AppStrings.get(context, R.string.rt_bridge_running_tool, name, activeToolDetail)
                         } ?: AppStrings.get(context, R.string.rt_bridge_working, "Antigravity"),
                     )
-                    if (activeToolName == "Bash" && activeToolDetail.contains("gradle", ignoreCase = true) &&
-                        now - activeToolStartedAtMillis >= 10_000L && now - lastToolProgressAtMillis >= 10_000L
-                    ) {
-                        lastToolProgressAtMillis = now
-                        eventBus.emit(
-                            RuntimeEvent.ToolProgress(
-                                sessionId,
-                                "Bash",
-                                antigravityGradleProgress(activeToolDetail, now - activeToolStartedAtMillis),
-                            ),
-                        )
-                    }
                     delay(50)
                     continue
                 }
@@ -951,9 +944,4 @@ internal fun antigravityWorkspacePrompt(
 
     ${languageDirective?.let { "$it\n\n" }.orEmpty()}$prompt
     """.trimIndent()
-}
-
-internal fun antigravityGradleProgress(command: String, elapsedMillis: Long): String {
-    val elapsedSeconds = (elapsedMillis.coerceAtLeast(0L) / 1_000L)
-    return "Gradle is running · ${elapsedSeconds}s\n$command\nFull output will appear when the command completes."
 }
