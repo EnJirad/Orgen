@@ -197,4 +197,8 @@
     <string name="message_edit_save">บันทึก</string>
     <string name="message_edit_cancel">ยกเลิก</string>
     <string name="message_edited_label">แก้ไขแล้ว</string>
+    <!-- เวลากำกับใต้ข้อความ: ส่งเมื่อไร ทำงานเสร็จเมื่อไร ใช้เวลาเท่าไร -->
+    <string name="message_sent_at">ส่ง %1$s</string>
+    <string name="message_finished_at">เสร็จ %1$s</string>
+    <string name="message_run_timeline">เริ่ม %1$s · เสร็จ %2$s · ใช้เวลา %3$s</string>
 </resources>

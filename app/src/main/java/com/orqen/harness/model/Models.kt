@@ -399,6 +399,15 @@ data class ChatMessage(
     val attachments: List<ChatAttachment> = emptyList(),
     val workItems: List<ActivityItem> = emptyList(),
     val workedMillis: Long = 0L,
+    /**
+     * When this message was finished, for the caption under it.
+     *
+     * A user message is finished the moment it is sent ([createdAt]); an answer is finished when
+     * the run that produced it ended. Keeping both ends lets the chat show "sent 14:32 · finished
+     * 14:52 · 20 min" instead of only a duration, so the user can see how long a task has really
+     * been waiting and whether the message is still moving.
+     */
+    val completedAt: Instant? = null,
     /** Filled in when the run finishes, so the chat keeps a durable record of what changed. */
     val workReport: WorkReport? = null,
     /** Collapsible per-turn usage & request telemetry attached to the final assistant message. */

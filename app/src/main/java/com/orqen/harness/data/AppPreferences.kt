@@ -729,6 +729,7 @@ class AppPreferences(private val context: Context) {
                 put("fromUser", m.fromUser)
                 put("text", m.text)
                 put("createdAt", m.createdAt.toString())
+                m.completedAt?.let { put("completedAt", it.toString()) }
                 put("attachments", JSONArray().apply {
                     m.attachments.forEach { attachment ->
                         put(JSONObject().apply {
@@ -823,6 +824,9 @@ class AppPreferences(private val context: Context) {
                     text = obj.getString("text"),
                     createdAt = runCatching { Instant.parse(obj.getString("createdAt")) }
                         .getOrDefault(Instant.now()),
+                    completedAt = obj.optString("completedAt")
+                        .takeIf { it.isNotBlank() && obj.has("completedAt") }
+                        ?.let { stored -> runCatching { Instant.parse(stored) }.getOrNull() },
                     attachments = obj.optJSONArray("attachments")?.let { attachments ->
                         (0 until attachments.length()).mapNotNull { index ->
                             runCatching {

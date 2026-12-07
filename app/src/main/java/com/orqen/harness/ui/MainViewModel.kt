@@ -114,6 +114,7 @@ import com.orqen.harness.update.AppUpdateInfo
 import com.orqen.harness.update.AppUpdater
 import java.io.File
 import java.io.RandomAccessFile
+import java.time.Instant
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.net.UnknownHostException
@@ -8371,6 +8372,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val updated = current.messages.toMutableList()
         updated[responseIndex] = updated[responseIndex].copy(
             workedMillis = (finishedAt - startedAt).coerceAtLeast(1L),
+            // The answer is complete now: this is what the caption under the bubble shows as
+            // "finished at", next to the time the user pressed send.
+            completedAt = Instant.ofEpochMilli(finishedAt),
         )
         return current.copy(messages = updated)
     }
@@ -8542,10 +8546,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val withoutOldStatus = current.liveProcess.filterNot { item ->
                         item.title == event.title || (previousTitle.isNotEmpty() && item.title == previousTitle)
                     }
+                    // A tool row that is still "in progress" describes a session that has already
+                    // been torn down. Leaving it open made the card read "calling a tool, 7m 9s"
+                    // long after the tool was gone, which is exactly what a stuck task looked
+                    // like. The row is closed so the card follows the real phase.
+                    val settled = if (event.phase.hasProviderEvidence) {
+                        withoutOldStatus
+                    } else {
+                        withoutOldStatus.map { item ->
+                            if (item.isComplete) item else item.copy(isComplete = true)
+                        }
+                    }
                     current.copy(
                         runPhase = event.phase,
                         recovery = recoveryState,
-                        liveProcess = listOf(recoveryItem) + withoutOldStatus,
+                        liveProcess = listOf(recoveryItem) + settled,
                         // Only a phase with real provider evidence may look busy, and only
                         // while that phase is still running. `terminal` is about the recovery
                         // card (a resumed run is terminal for recovery, not for the answer).

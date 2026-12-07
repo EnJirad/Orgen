@@ -201,4 +201,8 @@
     <string name="message_edit_save">Save</string>
     <string name="message_edit_cancel">Cancel</string>
     <string name="message_edited_label">Edited</string>
+    <!-- Clock stamps under a bubble: when it was sent, when the run finished, how long it took. -->
+    <string name="message_sent_at">Sent %1$s</string>
+    <string name="message_finished_at">Finished %1$s</string>
+    <string name="message_run_timeline">Started %1$s · finished %2$s · took %3$s</string>
 </resources>

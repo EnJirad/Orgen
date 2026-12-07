@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import android.provider.Settings
@@ -7956,6 +7957,49 @@ private const val REPORT_COLLAPSED_SECTIONS = 3
 private const val REPORT_COLLAPSED_FILES = 3
 private const val REPORT_COLLAPSED_STEPS = 2
 
+/**
+ * The "when" line under a message.
+ *
+ * A user message shows the time it was sent; an answer shows when it started, when it finished
+ * and how long it took. Without it a long task is indistinguishable from a dead one: the bubble
+ * looks the same at minute one and minute thirty.
+ */
+@Composable
+private fun MessageTimeCaption(message: ChatMessage) {
+    val clock = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val sentLabel = remember(message.id, message.createdAt) {
+        clock.format(Date.from(message.createdAt))
+    }
+    val completed = message.completedAt
+    val caption = when {
+        message.fromUser -> stringResource(R.string.message_sent_at, sentLabel)
+        completed != null && message.workedMillis > 0L -> {
+            val startedLabel = remember(message.id, completed, message.workedMillis) {
+                clock.format(Date.from(Instant.ofEpochMilli(completed.toEpochMilli() - message.workedMillis)))
+            }
+            val finishedLabel = remember(message.id, completed) { clock.format(Date.from(completed)) }
+            stringResource(
+                R.string.message_run_timeline,
+                startedLabel,
+                finishedLabel,
+                formatDuration((message.workedMillis / 1_000L).coerceAtLeast(1L)),
+            )
+        }
+        completed != null -> {
+            val finishedLabel = remember(message.id, completed) { clock.format(Date.from(completed)) }
+            stringResource(R.string.message_finished_at, finishedLabel)
+        }
+        else -> ""
+    }
+    if (caption.isBlank()) return
+    Text(
+        text = caption,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 10.sp,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
@@ -8027,6 +8071,10 @@ private fun MessageBubble(
                             fontSize = 11.sp,
                         )
                     }
+                    // Sent / finished clock times. The bubble itself answers "what", this answers
+                    // "when": the time the message left the composer and, for an answer, the time
+                    // the run ended together with how long it really took.
+                    MessageTimeCaption(message)
                     if (message.attachments.isNotEmpty()) {
                         Column(
                             Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),

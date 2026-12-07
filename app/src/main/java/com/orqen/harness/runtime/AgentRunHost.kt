@@ -138,6 +138,18 @@ object AgentRunHost {
     /** How much answer text existed when the last continuation was launched. */
     @Volatile private var progressMark: Int = 0
 
+    /**
+     * Consecutive continuations that were launched after a stall and produced nothing usable.
+     *
+     * This is the bound that stops the "it reconnects for ever" failure. A provider that emits a
+     * single token and then goes silent used to look like *progress*, which reset both the retry
+     * budget and the recovery-cycle clock: the task then reconnected in an endless loop, each
+     * round showing "attempt 1", while nothing was ever produced. Only a real amount of new
+     * output counts as progress, and a run that stalls repeatedly without it is reported instead
+     * of being restarted again.
+     */
+    @Volatile private var stalledWithoutProgress: Int = 0
+
     @Volatile private var userStopped: Boolean = false
     @Volatile private var retryJob: Job? = null
 
@@ -742,6 +754,7 @@ object AgentRunHost {
         autoResumeAttempt = 0
         totalResumeAttempts = 0
         progressMark = 0
+        stalledWithoutProgress = 0
         userStopped = false
         steeringRounds = 0
         stallDetected = false
@@ -830,6 +843,21 @@ object AgentRunHost {
             // Real progress ends the previous reconnect cycle: its deadline must not be spent by
             // a long run that already recovered successfully.
             recoveryCycleStartedAt = 0L
+        }
+        // A stall that produced nothing usable is not a fresh failure to reconnect from: it is
+        // the same one repeating. Counting those separately is what bounds the reconnect loop,
+        // which otherwise restarts for ever while the screen shows "attempt 1".
+        if (reason == STALLED_RUN_REASON && stallBudgetExhausted()) {
+            Log.w(TAG, "Run stalled $stalledWithoutProgress times without progress; reporting")
+            scope.launch {
+                emitFailure(
+                    appContext.getString(
+                        R.string.run_stall_repeated_no_progress,
+                        stalledWithoutProgress.toString(),
+                    ),
+                )
+            }
+            return true
         }
         // A rate limit tells us exactly when to come back; honour it, bounded by the policy.
         val retryAfter = RetryAfter.honoredMillis(reason, policy)
@@ -967,6 +995,11 @@ object AgentRunHost {
             autoResumeAttempt = 0
             recoveryCycleStartedAt = 0L
         }
+        // A task that keeps stalling without producing anything must be reported, not restarted
+        // again: the endless reconnect loop is what left the user staring at the same screen for
+        // half an hour. Checked before the retry decision so the budget cannot be spent on a leg
+        // that has already proven it produces nothing.
+        val exhausted = stallBudgetExhausted()
         val decision = RunRetryPolicy.decide(
             attempt = autoResumeAttempt,
             reason = STALLED_RUN_REASON,
@@ -976,17 +1009,53 @@ object AgentRunHost {
         // The watchdog is ending here. Clearing the handle first means the arming inside
         // [scheduleResume] cannot cancel the coroutine that is still unwinding this one.
         watchdogJob = null
-        if (decision is ResumeDecision.Retry && !recoveryCycleExpired()) {
+        if (!exhausted && decision is ResumeDecision.Retry && !recoveryCycleExpired()) {
             scheduleResume(kind, request, decision, policy)
         } else {
             // The budget is spent. Report it rather than pretend the task is still working.
-            scope.launch { emitFailure(appContext.getString(R.string.run_stall_exhausted)) }
+            val detail = appContext.getString(
+                R.string.run_stall_repeated_no_progress,
+                stalledWithoutProgress.toString(),
+            )
+            scope.launch {
+                emitFailure(
+                    if (exhausted) detail else appContext.getString(R.string.run_stall_exhausted),
+                )
+            }
         }
     }
 
-    /** True when the run produced output since the last continuation was launched. */
+    /** How much *new* answer text arrived since the last continuation was launched. */
+    private fun newTextSinceResume(): Int =
+        (synchronized(textLock) { liveText.length } - progressMark).coerceAtLeast(0)
+
+    /**
+     * True when the run produced a *meaningful* amount of output since the last continuation.
+     *
+     * A single streamed token is not progress. A wedged provider very often emits one fragment
+     * and then dies, and treating that as progress reset the retry budget (and the recovery-cycle
+     * clock) on every round, so the task reconnected for ever while producing nothing. Anything
+     * shorter than [MEANINGFUL_PROGRESS_CHARS] therefore does not buy a new budget; it counts
+     * against [stalledWithoutProgress] instead.
+     */
     private fun hasProgressSinceResume(): Boolean =
-        synchronized(textLock) { liveText.length } > progressMark
+        newTextSinceResume() >= MEANINGFUL_PROGRESS_CHARS
+
+    /**
+     * Records whether the finished leg produced real work and reports the run when it did not.
+     *
+     * Returns true when the supervisor must stop retrying: the task stalled several times in a
+     * row without producing anything, so another reconnect would only repeat the same wait. The
+     * user gets a precise message instead of a spinner that never ends.
+     */
+    private fun stallBudgetExhausted(): Boolean {
+        if (hasProgressSinceResume()) {
+            stalledWithoutProgress = 0
+            return false
+        }
+        stalledWithoutProgress += 1
+        return stalledWithoutProgress >= MAX_STALLED_RECOVERIES
+    }
 
     /**
      * Turns a finished session into the next leg of the same task when the user added something.
@@ -1198,7 +1267,7 @@ object AgentRunHost {
         val reason = failureLabel(decision.kind)
         publishRecovery(
             RecoveryStage.RECONNECTING,
-            title = AppStrings.get(appContext, R.string.run_resume_reconnecting, reason, reason),
+            title = AppStrings.get(appContext, R.string.run_resume_reconnecting, reason),
             detail = redactSecrets(lastFailureReason),
             attempt = recoveryAttempt,
             maxAttempts = policy.maxAttempts,
@@ -1211,7 +1280,7 @@ object AgentRunHost {
         if (ResumeGate.shouldWaitForNetwork(policy, NetworkStatus.isOnline(appContext))) {
             publishRecovery(
                 RecoveryStage.WAITING_NETWORK,
-                title = AppStrings.get(appContext, R.string.run_resume_waiting_network, reason),
+                title = AppStrings.get(appContext, R.string.run_resume_waiting_network),
                 detail = reason,
                 attempt = recoveryAttempt,
                 maxAttempts = policy.maxAttempts,
@@ -1220,7 +1289,7 @@ object AgentRunHost {
             if (!restored) {
                 publishRecovery(
                     RecoveryStage.UNRECOVERABLE,
-                    title = appContext.getString(R.string.run_resume_waiting_network, reason),
+                    title = appContext.getString(R.string.run_resume_waiting_network),
                     detail = appContext.getString(R.string.run_resume_offline_exhausted),
                     attempt = recoveryAttempt,
                     maxAttempts = policy.maxAttempts,
@@ -1271,7 +1340,6 @@ object AgentRunHost {
             title = AppStrings.get(
                 appContext,
                 R.string.run_resume_continuing,
-                reason,
                 autoResumeAttempt.toString(),
                 policy.maxAttempts.toString(),
             ),
@@ -1401,6 +1469,7 @@ object AgentRunHost {
         autoResumeAttempt = 0
         totalResumeAttempts = 0
         progressMark = 0
+        stalledWithoutProgress = 0
         userStopped = false
         retryJob = null
         recoveryCycleStartedAt = 0L
@@ -1433,6 +1502,7 @@ object AgentRunHost {
         autoResumeAttempt = 0
         totalResumeAttempts = 0
         progressMark = 0
+        stalledWithoutProgress = 0
         userStopped = false
         steeringRounds = 0
         stallDetected = false
@@ -1562,6 +1632,7 @@ object AgentRunHost {
         totalResumeAttempts = 0
         autoResumeAttempt = 0
         progressMark = 0
+        stalledWithoutProgress = 0
         stallDetected = false
         activeToolName = null
         awaitingApproval = false
@@ -1616,5 +1687,23 @@ object AgentRunHost {
 
     /** How long a broken session gets to report its own failure before one is forced. */
     private const val STALL_GRACE_MS = 20_000L
+
+    /**
+     * New answer text that counts as real progress after a continuation.
+     *
+     * A wedged provider typically emits a fragment and then goes silent; treating that as
+     * progress is what let the supervisor reconnect for ever. Anything below this is treated as
+     * "the leg produced nothing" and spends the stall budget instead of refilling it.
+     */
+    private const val MEANINGFUL_PROGRESS_CHARS = 200
+
+    /**
+     * How many stalls in a row may produce nothing before the task is reported as stuck.
+     *
+     * Three rounds of "connect, emit almost nothing, fall silent" already prove the provider is
+     * not answering. Restarting a fourth time only repeats the wait, so the run fails with the
+     * real reason while the user can still hit Retry.
+     */
+    private const val MAX_STALLED_RECOVERIES = 3
 
 }

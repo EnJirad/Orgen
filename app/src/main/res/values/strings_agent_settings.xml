@@ -77,6 +77,7 @@
     <string name="run_stalled">No response for %1$s s. Dropping the stalled connection and continuing the task.</string>
     <string name="run_startup_stalled">The session did not start within %1$s s. Restarting it and continuing the task.</string>
     <string name="run_stall_exhausted">The provider stopped responding and the task can no longer continue automatically. Check the connection or API key, then ask it to continue.</string>
+    <string name="run_stall_repeated_no_progress">The provider stalled again without producing anything (%1$s times in a row), so reconnecting automatically would only repeat the same wait. Check the connection or API key, then ask it to continue.</string>
     <string name="run_resume_reason_transient">network or provider timeout</string>
     <string name="run_resume_reason_auth">credentials rejected</string>
     <string name="run_resume_reason_config">runtime problem</string>
