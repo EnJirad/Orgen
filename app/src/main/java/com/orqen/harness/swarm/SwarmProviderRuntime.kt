@@ -56,6 +56,35 @@ object SwarmProviderIds {
     fun of(providerKind: String): String = PREFIX + providerKind.trim().uppercase()
     fun isProviderBacked(id: String): Boolean = id.startsWith(PREFIX, ignoreCase = true)
     fun providerName(id: String): String = id.removePrefix(PREFIX).removePrefix("provider:")
+
+    /**
+     * True when the id names an agent runtime (Claude Code, DeepSeek Harness, Antigravity)
+     * rather than a plain chat-completion provider.
+     *
+     * The distinction matters: only a runtime session can edit files, so only a runtime-backed
+     * worker may ever be reported as having changed the workspace.
+     */
+    fun isAgentRuntime(id: String): Boolean =
+        canonical(id) in setOf(
+            SwarmCapabilities.CLAUDE_CODE,
+            SwarmCapabilities.DEEPSEEK_HARNESS,
+            SwarmCapabilities.ANTIGRAVITY,
+        )
+
+    /**
+     * Reduces every id spelling to one form.
+     *
+     * The same runtime reaches this class as `claude-code` (from [SwarmCapabilities]) and as
+     * `provider:CLAUDE_CODE` (from [of], which is what the settings screen stores). Without a
+     * canonical form those two never compare equal, and a runtime-backed worker would be
+     * misreported as a plain chat completion.
+     */
+    fun canonical(id: String): String = id
+        .trim()
+        .removePrefix(PREFIX)
+        .removePrefix(PREFIX.uppercase())
+        .lowercase()
+        .replace('_', '-')
 }
 
 /**

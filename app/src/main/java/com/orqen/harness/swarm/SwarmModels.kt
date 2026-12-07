@@ -59,8 +59,45 @@ data class SwarmMember(
     val model: String,
     /** The user's brief for this worker; blank means the lead agent writes it. */
     val brief: String = "",
+    /**
+     * What this agent is for.
+     *
+     * This is the *functional* role (developer, reviewer, tester…) and is separate from [role],
+     * which only says whether the member leads the team. It decides whether the member may write
+     * files and which tools it is offered.
+     */
+    val workRole: SwarmWorkRole = SwarmWorkRole.DEVELOPER,
+    /** Tools this member may use inside its session. Empty means the role's default set. */
+    val allowedTools: Set<String> = emptySet(),
+    /** Hard ceiling on the context this member may be given, in tokens. 0 means no override. */
+    val contextLimitTokens: Long = 0L,
+    /** Per-task timeout for this member. 0 means the swarm default applies. */
+    val timeoutMillis: Long = 0L,
+    /** How many times a recoverable failure may be retried for this member. */
+    val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
+    /**
+     * Set by the user in HYBRID mode.
+     *
+     * A locked member is never rewritten by the lead when it fills in the rest of the team, so a
+     * deliberate user choice survives an automatic re-plan.
+     */
+    val locked: Boolean = false,
 ) {
     val isLead: Boolean get() = role == SwarmRole.LEAD
+
+    /** True only when this member is allowed to change the workspace. */
+    val canWriteCode: Boolean get() = workRole.canWriteCode
+
+    /** Tools this member actually gets: its own list, or the role default. */
+    val effectiveTools: Set<String>
+        get() = if (allowedTools.isNotEmpty()) allowedTools else workRole.defaultTools
+
+    /** True when the member uses a runtime session that can edit files, not a chat completion. */
+    val runsInRuntime: Boolean get() = SwarmProviderIds.isAgentRuntime(providerKind)
+
+    companion object {
+        const val DEFAULT_MAX_ATTEMPTS = 3
+    }
 }
 
 enum class SwarmRole { LEAD, WORKER }
@@ -171,6 +208,13 @@ data class SwarmConfig(
     val members: List<SwarmMember> = emptyList(),
     val budget: SwarmBudget = SwarmBudget(),
     val updatedAtMillis: Long = 0L,
+    /**
+     * How the team is configured: fully automatic, fully manual, or the user's choices plus a
+     * lead that fills the gaps.
+     */
+    val mode: SwarmTeamMode = SwarmTeamMode.MANUAL,
+    /** The preset this configuration was created from, when it was. */
+    val presetId: String? = null,
 ) {
     val lead: SwarmMember? get() = members.firstOrNull { it.id == leadMemberId } ?: members.firstOrNull { it.isLead }
     val workers: List<SwarmMember> get() = members.filter { it.role == SwarmRole.WORKER }
@@ -266,7 +310,7 @@ object SwarmCapabilities {
      */
     private const val PROVIDER_CONCURRENCY = 4
 
-    fun forAgentKind(stableId: String): SwarmProviderCapability = when (stableId) {
+    fun forAgentKind(stableId: String): SwarmProviderCapability = when (SwarmProviderIds.canonical(stableId)) {
         CLAUDE_CODE, DEEPSEEK_HARNESS, ANTIGRAVITY -> SwarmProviderCapability(
             providerKind = stableId,
             maxConcurrentSessions = PROCESS_CONCURRENCY,
