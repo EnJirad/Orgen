@@ -13,7 +13,7 @@ a developer laptop; the phone only downloads the finished artifact.
 | CMake | 3.22.1 |
 | Gradle | wrapper (`gradle-8.14-bin`) with caching via `gradle/actions/setup-gradle` |
 | Task | `assembleOnlineRelease` |
-| Output | `debug.apk` at the repository root, plus `debug.apk.sha256` |
+| Output | `orqen-debug.apk` as a **GitHub Release asset** and a workflow artifact |
 
 ## What the workflow does
 
@@ -30,21 +30,32 @@ a developer laptop; the phone only downloads the finished artifact.
    `targetSdk` 28 — the proven PRoot execution path).
 5. Aligns and signs the APK with `apksigner` using **v1 + v2 + v3** signatures,
    then verifies the signature schemes and the signer certificate.
-6. Writes `docs/build/build-info.json` (run number, commit, NDK, size, hash).
-7. Uploads the APK as a run artifact **and** commits `debug.apk`,
-   `debug.apk.sha256` and `docs/build/build-info.json` back to `main`.
+6. Writes `build-info.json` (version code, run number, commit, NDK, size, hash).
+7. Uploads the APK as a run artifact **and** publishes a GitHub Release tagged
+   `orqen-ci-<run number>-<short sha>` with `orqen-debug.apk`,
+   `orqen-debug.apk.sha256` and `build-info.json` attached.
+
+**Nothing is committed back to `main`.** Generated APKs must never be tracked:
+committing them added ~50 MB per build and is what made the agent's
+`git fetch` / `rebase` / `push` slow enough to time out. See
+[APK_HISTORY_CLEANUP.md](APK_HISTORY_CLEANUP.md).
 
 ## Downloading the APK on the phone
 
-Open the raw file URL in the phone browser:
+The stable URL always resolves to the newest published release:
 
 ```
-https://github.com/EnJirad/Orgen/raw/main/debug.apk
+https://github.com/EnJirad/Orgen/releases/latest/download/orqen-debug.apk
 ```
 
-The repository root copy is refreshed by every successful CI run, so the link
-never changes. Each build also appears under the run's **Artifacts** section
-(`orqen-debug-apk-<run number>`) and carries a SHA-256 checksum file.
+The in-app updater does not rely on that URL being current: it reads
+`https://api.github.com/repos/EnJirad/Orgen/releases/latest`, downloads the
+`build-info.json` asset from **the same release**, and verifies the version
+code, byte size, SHA-256 and signing certificate before offering the install.
+A release whose metadata cannot be verified is ignored rather than installed.
+
+Each build also appears under its run's **Artifacts** section
+(`orqen-debug-apk-<run number>`).
 
 ## Version codes
 

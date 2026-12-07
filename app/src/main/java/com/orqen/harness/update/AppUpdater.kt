@@ -36,36 +36,98 @@ class AppUpdater(
     private fun str(@androidx.annotation.StringRes id: Int, vararg args: Any): String =
         AppStrings.get(context, id, *args)
 
-    fun check(): AppUpdateInfo? {
+    /**
+     * Looks for a newer build, preferring the GitHub Release that the CI workflow publishes.
+     *
+     * Order matters:
+     *
+     *  1. the Releases API, whose `build-info.json` asset describes the exact APK in the same
+     *     release (version code, size and checksum all come from one build);
+     *  2. the legacy JSON manifest, kept for builds that predate releases and for the manual
+     *     override used to exercise the update flow against a tunnel.
+     *
+     * Returns null when nothing newer exists, when the payload cannot be verified, or when the
+     * network is unavailable — an update check must never crash the settings screen.
+     */
+    fun check(): AppUpdateInfo? = checkRelease() ?: checkManifest()
+
+    private fun checkRelease(): AppUpdateInfo? {
+        val releaseApi = BuildConfig.APP_UPDATE_RELEASE_API
+        if (!releaseApi.startsWith("https://")) return null
+        val body = fetchJson(releaseApi, accept = "application/vnd.github+json") ?: return null
+        val assets = GitHubReleaseParser.parseAssets(body)
+        val apk = GitHubReleaseParser.selectApk(assets) ?: return null
+        val infoAsset = GitHubReleaseParser.selectBuildInfo(assets)
+            ?: return null
+        val infoJson = fetchJson(infoAsset.downloadUrl) ?: return null
+        val info = GitHubReleaseParser.parseBuildInfo(infoJson) ?: return null
+        // Refuse anything the app cannot verify: an older build, or metadata with no checksum.
+        if (info.versionCode <= BuildConfig.VERSION_CODE) return null
+        if (!info.isUsable) return null
+        val notes = runCatching {
+            JSONObject(body).optString("body")
+        }.getOrDefault("").lineSequence().take(20).joinToString("\n")
+        return GitHubReleaseParser.toUpdateInfo(info, apk, notes)
+    }
+
+    private fun checkManifest(): AppUpdateInfo? {
         val manifestUrl = manifestUrlOverride.ifBlank { BuildConfig.APP_UPDATE_MANIFEST_URL }
         if (!manifestUrl.startsWith("https://")) return null
-        val connection = URL(manifestUrl).openConnection() as HttpURLConnection
+        val body = fetchJson(manifestUrl) ?: return null
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val versionCode = root.optLong("versionCode")
+        if (versionCode <= BuildConfig.VERSION_CODE) return null
+        val artifact = root.optJSONObject("artifacts")?.optJSONObject(BuildConfig.APP_VARIANT)
+            ?: root.optJSONObject(BuildConfig.APP_VARIANT)
+            ?: root
+        val url = artifact.optString("url").ifBlank { artifact.optString("apkUrl") }
+        if (!url.startsWith("https://")) return null
+        return AppUpdateInfo(
+            versionCode = versionCode,
+            versionName = root.optString("versionName", versionCode.toString()),
+            apkUrl = url,
+            // A manifest can point at `releases/latest/download/...`, where a stored checksum
+            // would go stale as soon as a new build lands. When the checksum is missing, the
+            // sibling `build-info.json` of the same release supplies it.
+            sha256 = artifact.optString("sha256").lowercase().ifBlank {
+                fetchSiblingBuildInfoSha256(url).orEmpty()
+            },
+            sizeBytes = artifact.optLong("sizeBytes", -1L),
+            notes = root.optString("notes"),
+        )
+    }
+
+    /**
+     * Reads the checksum that belongs to the APK at [apkUrl].
+     *
+     * `releases/latest/download/orqen-debug.apk` and `.../build-info.json` are siblings, so the
+     * checksum always matches the file the URL currently resolves to.
+     */
+    private fun fetchSiblingBuildInfoSha256(apkUrl: String): String? {
+        val cut = apkUrl.lastIndexOf('/')
+        if (cut <= 0) return null
+        val sibling = apkUrl.substring(0, cut + 1) + GitHubReleaseParser.BUILD_INFO_ASSET_NAME
+        val json = fetchJson(sibling) ?: return null
+        return GitHubReleaseParser.parseBuildInfo(json)?.sha256
+    }
+
+    private fun fetchJson(url: String, accept: String = "application/json"): String? {
+        val connection = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull()
+            ?: return null
         return try {
             connection.connectTimeout = 8_000
             connection.readTimeout = 10_000
             connection.instanceFollowRedirects = true
-            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Accept", accept)
+            connection.setRequestProperty("User-Agent", "Orqen/${BuildConfig.VERSION_NAME}")
             val code = connection.responseCode
             if (code !in 200..299) return null
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val root = JSONObject(body)
-            val versionCode = root.optLong("versionCode")
-            if (versionCode <= BuildConfig.VERSION_CODE) return null
-            val artifact = root.optJSONObject("artifacts")?.optJSONObject(BuildConfig.APP_VARIANT)
-                ?: root.optJSONObject(BuildConfig.APP_VARIANT)
-                ?: root
-            val url = artifact.optString("url").ifBlank { artifact.optString("apkUrl") }
-            if (!url.startsWith("https://")) return null
-            AppUpdateInfo(
-                versionCode = versionCode,
-                versionName = root.optString("versionName", versionCode.toString()),
-                apkUrl = url,
-                sha256 = artifact.optString("sha256").lowercase(),
-                sizeBytes = artifact.optLong("sizeBytes", -1L),
-                notes = root.optString("notes"),
-            )
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            null
         } finally {
-            connection.disconnect()
+            runCatching { connection.disconnect() }
         }
     }
 

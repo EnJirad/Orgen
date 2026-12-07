@@ -2,15 +2,18 @@ name: Android Build
 
 # Builds the Orqen APK on GitHub-hosted runners only (never on the phone),
 # signs it with the persistent release key stored in Actions secrets, verifies
-# the certificate fingerprint, and publishes the result as debug.apk.
+# the certificate fingerprint, and publishes the result as a GitHub Release
+# asset plus a workflow artifact.
+#
+# Generated APKs are NEVER committed back to the repository. Committing them
+# used to add roughly 100 MB of binaries per build, which made clone, fetch,
+# rebase and push inside the agent workspace slow down and eventually time out.
 
 on:
   push:
     branches:
       - main
     paths-ignore:
-      - "debug.apk"
-      - "debug.apk.sha256"
       - "docs/build/build-info.json"
       - "**/*.md"
   workflow_dispatch:
@@ -35,7 +38,7 @@ env:
 
 jobs:
   build:
-    name: Build, sign and publish debug.apk
+    name: Build, sign and publish the APK
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
@@ -45,8 +48,10 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
           submodules: recursive
-          fetch-depth: 0
-          persist-credentials: true
+          # A shallow checkout is enough to build. Full history is no longer needed now that
+          # nothing is committed back to the branch.
+          fetch-depth: 1
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -227,9 +232,17 @@ jobs:
           echo "APK certificate SHA-256: ${digest}"
 
       - name: Record build metadata
+        id: metadata
         run: |
           set -euo pipefail
           apk_size="$(stat -c %s debug.apk)"
+          run_number="${GITHUB_RUN_NUMBER:-0}"
+          # versionCode/versionName mirror what assembleOnlineRelease was given above, so the
+          # in-app updater can compare the release asset against the installed build without
+          # parsing the APK.
+          version_code="$((1000 + run_number))"
+          version_name="1.0.0+ci${run_number}"
+          short_sha="${GITHUB_SHA:0:7}"
           # Which schemes the produced APK actually carries (derived, not assumed).
           schemes="$(awk '/^Verified using v[0-9.]+ scheme/ && /: true$/ { print $3 }' \
             "${RUNNER_TEMP}/apk-verify.txt" | paste -sd+ -)"
@@ -237,11 +250,15 @@ jobs:
           cat > docs/build/build-info.json <<EOF
           {
             "applicationId": "com.orqen.harness",
-            "runNumber": "${GITHUB_RUN_NUMBER:-0}",
+            "versionCode": ${version_code},
+            "versionName": "${version_name}",
+            "runNumber": "${run_number}",
             "commit": "${GITHUB_SHA}",
+            "shortCommit": "${short_sha}",
             "builtAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "ndkVersion": "${{ steps.ndk.outputs.version }}",
             "buildTools": "${ORQEN_BUILD_TOOLS}",
+            "apkAssetName": "orqen-debug.apk",
             "apkSizeBytes": ${apk_size},
             "sha256": "$(cut -d' ' -f1 debug.apk.sha256)",
             "minSdk": 28,
@@ -250,6 +267,11 @@ jobs:
             "certificateSha256": "$(tr -d '[:space:]:' < docs/build/signing-fingerprint.txt)"
           }
           EOF
+          # The release tag is derived from the run and the source commit, so an APK can always
+          # be traced back to the exact workflow run that produced it.
+          echo "tag=orqen-ci-${run_number}-${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${version_code}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${version_name}" >> "$GITHUB_OUTPUT"
           cat docs/build/build-info.json
 
       - name: Upload APK artifact
@@ -263,21 +285,35 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish debug.apk to the repository
+      # The APK is published as a release asset, never committed to a branch. The asset names
+      # are stable so the in-app updater can resolve
+      # https://github.com/<owner>/<repo>/releases/latest/download/orqen-debug.apk
+      - name: Publish GitHub Release with the signed APK
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          branch="${GITHUB_REF_NAME}"
-          git config user.name "Orqen CI"
-          git config user.email "orqen-ci@users.noreply.github.com"
-          git add -f debug.apk debug.apk.sha256 docs/build/build-info.json
-          if git diff --cached --quiet; then
-            echo "Published APK is unchanged; nothing to commit."
-            exit 0
+          tag="${{ steps.metadata.outputs.tag }}"
+          cp debug.apk orqen-debug.apk
+          cp debug.apk.sha256 orqen-debug.apk.sha256
+
+          if gh release view "${tag}" > /dev/null 2>&1; then
+            gh release upload "${tag}" \
+              orqen-debug.apk orqen-debug.apk.sha256 docs/build/build-info.json --clobber
+            gh release edit "${tag}" --latest
+          else
+            gh release create "${tag}" \
+              orqen-debug.apk \
+              orqen-debug.apk.sha256 \
+              docs/build/build-info.json \
+              --title "Orqen build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA:0:7})" \
+              --notes "Signed APK built by GitHub Actions run ${GITHUB_RUN_NUMBER} from commit ${GITHUB_SHA}." \
+              --latest
           fi
-          git commit -m "chore(build): publish debug.apk from CI run ${GITHUB_RUN_NUMBER} [skip ci]"
-          git pull --rebase --autostash origin "${branch}"
-          git push origin "HEAD:${branch}"
+
+          echo "Release ${tag} published."
+          gh release view "${tag}" --json assets --jq '.assets[] | "\(.name) \(.size) bytes"'
 
       - name: Summarise build
         if: always()
@@ -288,7 +324,8 @@ jobs:
             echo "* Runner: \`${RUNNER_OS}\`"
             echo "* NDK: \`${{ steps.ndk.outputs.version }}\`"
             echo "* Build tools: \`${ORQEN_BUILD_TOOLS}\`"
-            echo "* APK: \`debug.apk\` (signed with the persistent Orqen release key)"
+            echo "* APK: \`orqen-debug.apk\` (signed with the persistent Orqen release key)"
             echo ""
-            echo "Download the APK from the repository root or from this run's artifacts."
+            echo "Download the APK from this run's artifacts or from the GitHub Release"
+            echo "(\`releases/latest/download/orqen-debug.apk\`). Nothing is committed back to the branch."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -57,10 +57,9 @@ class ProjectPublisher(
             check(commit.succeeded) { "Git could not commit the project: ${lastLine(commit.output)}" }
         }
         val branch = defaultBranch.ifBlank { ProjectRepository.DEFAULT_BRANCH }
-        // The repository may hold commits this workspace has never seen (a CI job
-        // that publishes the APK to the branch, another device, or an edit on
-        // GitHub). Rebase onto them first; a plain push would be rejected as a
-        // non-fast-forward and the build would never start.
+        // The repository may hold commits this workspace has never seen (another device, an
+        // edit on GitHub, or a collaborator). Rebase onto them first; a plain push would be
+        // rejected as a non-fast-forward and the build would never start.
         syncWithRemote(branch)
         // Never force: a plain push fails instead of overwriting remote work.
         val push = gitForce("push", "origin", "HEAD:refs/heads/$branch")

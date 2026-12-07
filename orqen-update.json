@@ -1,12 +1,10 @@
 {
   "versionCode": 12,
   "versionName": "1.0.11",
-  "notes": "Orqen build with the official brand mark across the launcher, splash screen, in-app header and notifications. DeepSeek recovery, runtime downloads and APK signing improvements.",
+  "notes": "Orqen builds are published as GitHub Release assets. The in-app updater resolves the newest release and verifies that build's own build-info.json checksum before installing.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/EnJirad/Orgen/raw/main/debug.apk",
-      "sha256": "60b28e8c7ec9538f685fd7531bcf0c71309ac1492802b75c29c7f9bca376ea11",
-      "sizeBytes": 49471466
+      "url": "https://github.com/EnJirad/Orgen/releases/latest/download/orqen-debug.apk"
     }
   }
 }

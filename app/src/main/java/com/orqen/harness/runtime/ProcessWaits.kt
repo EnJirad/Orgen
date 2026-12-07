@@ -51,6 +51,29 @@ internal suspend fun awaitExitBounded(
 }
 
 /**
+ * Blocking form of [awaitExitBounded], for the synchronous
+ * [com.orqen.harness.cloud.GitRunner] seam that cannot suspend.
+ *
+ * `Process.waitFor()` without a ceiling is what let a stalled `git fetch` hang the agent for
+ * ever, and calling it from a worker thread only moves the freeze. This polls the native handle
+ * with a deadline instead, so the caller always gets an answer: the exit code, or null when the
+ * ceiling was reached and the process must be killed.
+ */
+internal fun awaitExitBlocking(process: Process, timeoutMillis: Long): Int? {
+    val native = process as? NativeSpawnProcess
+    val deadline = System.nanoTime() + (timeoutMillis.coerceAtLeast(0L) * 1_000_000L)
+    while (true) {
+        if (native != null) {
+            native.pollExit()?.let { return it }
+        } else if (!process.isAlive) {
+            return runCatching { process.exitValue() }.getOrNull()
+        }
+        if (System.nanoTime() >= deadline) return null
+        Thread.sleep(100)
+    }
+}
+
+/**
  * Terminates [process] within a bounded time: polite signal first, then a forced kill.
  *
  * Returns true when the process is really gone. The caller reports a teardown that could not

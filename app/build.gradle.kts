@@ -46,8 +46,13 @@ val runtimeReleaseBaseUrl =
 // bundle files and checksums so first-run setup never dead-ends on a 404.
 val runtimeReleaseFallbackBaseUrl =
     "https://github.com/techjarves/Mobile-Harness/releases/download/runtime-2026.09.4"
-// Orqen serves the update manifest from this repository, so the committed
-// `orqen-update.json` is exactly what the in-app updater reads.
+// The in-app updater resolves the newest signed APK from the GitHub Releases that the CI
+// workflow publishes. Nothing is committed into `main` any more, so this API is the source of
+// truth for "latest build" and each release carries its own build-info.json checksum.
+val appUpdateReleaseApi =
+    "https://api.github.com/repos/EnJirad/Orgen/releases/latest"
+// Legacy manifest, kept as a fallback for builds that predate releases. It now points at the
+// newest release asset instead of a `debug.apk` committed to the repository root.
 val appUpdateManifestUrl =
     "https://raw.githubusercontent.com/EnJirad/Orgen/main/orqen-update.json"
 val runtimeBundleDir = rootProject.layout.projectDirectory.dir("dist/runtime-bundles")
@@ -136,6 +141,7 @@ android {
             buildConfigField("String", "RUNTIME_RELEASE_BASE_URL", buildConfigString(runtimeReleaseBaseUrl))
             buildConfigField("String", "RUNTIME_RELEASE_FALLBACK_BASE_URL", buildConfigString(runtimeReleaseFallbackBaseUrl))
             buildConfigField("String", "APP_UPDATE_MANIFEST_URL", buildConfigString(appUpdateManifestUrl))
+            buildConfigField("String", "APP_UPDATE_RELEASE_API", buildConfigString(appUpdateReleaseApi))
             buildConfigField("String", "APP_VARIANT", "\"online\"")
         }
         create("offline") {
@@ -144,6 +150,7 @@ android {
             buildConfigField("String", "RUNTIME_RELEASE_BASE_URL", buildConfigString(runtimeReleaseBaseUrl))
             buildConfigField("String", "RUNTIME_RELEASE_FALLBACK_BASE_URL", buildConfigString(runtimeReleaseFallbackBaseUrl))
             buildConfigField("String", "APP_UPDATE_MANIFEST_URL", buildConfigString(appUpdateManifestUrl))
+            buildConfigField("String", "APP_UPDATE_RELEASE_API", buildConfigString(appUpdateReleaseApi))
             buildConfigField("String", "APP_VARIANT", "\"offline\"")
         }
     }

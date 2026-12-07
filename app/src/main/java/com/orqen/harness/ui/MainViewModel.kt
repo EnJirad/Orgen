@@ -69,6 +69,14 @@ import com.orqen.harness.runtime.NativeSpawnProcess
 import com.orqen.harness.runtime.WorkspaceGit
 import com.orqen.harness.runtime.WorkspaceGitDiff
 import com.orqen.harness.runtime.WorkspaceGitStatus
+import com.orqen.harness.runtime.GitClonePlan
+import com.orqen.harness.runtime.GitFailureClassifier
+import com.orqen.harness.runtime.GitOperation
+import com.orqen.harness.runtime.GitProgressParser
+import com.orqen.harness.runtime.GitSyncLocks
+import com.orqen.harness.runtime.TEARDOWN_TIMEOUT_MILLIS
+import com.orqen.harness.runtime.awaitExitBlocking
+import com.orqen.harness.runtime.awaitExitBounded
 import com.orqen.harness.runtime.RuntimeInstallProgress
 import com.orqen.harness.runtime.RuntimeInstaller
 import com.orqen.harness.runtime.RuntimeSetupController
@@ -136,6 +144,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import com.orqen.harness.cloud.AndroidWorkflowTemplate
 import com.orqen.harness.cloud.CloudBuildEngine
 import com.orqen.harness.cloud.CloudBuildOutcome
@@ -4594,55 +4604,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val identity = generateQuickChatIdentity(_state.value.projects.mapTo(mutableSetOf()) { it.slug })
                     val projectId = UUID.randomUUID().toString()
                     val workspace = File(getApplication<Application>().filesDir, "workspaces/$projectId").apply { mkdirs() }
-                    val output = File(getApplication<Application>().cacheDir, "git-clone-${System.nanoTime()}.log")
-                    try {
-                        val environment = mutableMapOf(
-                            "GIT_TERMINAL_PROMPT" to "0",
-                            "GIT_LFS_SKIP_SMUDGE" to "1",
-                            "GH_PROMPT_DISABLED" to "1",
-                            "GH_NO_UPDATE_NOTIFIER" to "1",
-                        )
-                        val installed = installer.installedRuntime()
-                        val command = if (useGitHubCli && repositoryName != null) {
-                            buildList {
-                                addAll(listOf(RuntimeInstaller.GITHUB_CLI_GUEST_PATH, "repo", "clone", repositoryName, ".", "--", "--progress", "--single-branch"))
-                                branch?.takeIf(String::isNotBlank)?.let { addAll(listOf("--branch", it)) }
-                            }
-                        } else {
-                            buildList {
-                                addAll(listOf("git", "clone", "--progress", "--single-branch"))
-                                branch?.takeIf(String::isNotBlank)?.let { addAll(listOf("--branch", it)) }
-                                add(normalized)
-                                add(".")
-                            }
+                    // One git operation per workspace. The lock is bounded, so a stuck holder is
+                    // reported instead of freezing the UI on a second clone of the same tree.
+                    GitSyncLocks.global.withLock(workspace) {
+                        val output = File(getApplication<Application>().cacheDir, "git-clone-${System.nanoTime()}.log")
+                        try {
+                            val label = repositoryName ?: normalized.substringAfterLast('/').removeSuffix(".git")
+                            _state.update { it.copy(gitCloneMessage = str(R.string.vm_cloning_named, label)) }
+                            cloneInto(workspace, normalized, repositoryName, branch, useGitHubCli, identity.slug, output)
+                            val metadata = detectImportedProjectMetadata(workspace)
+                            Project(
+                                id = projectId,
+                                name = identity.displayName,
+                                description = repositoryName?.let { "GitHub · $it" } ?: "Imported Git repository",
+                                language = metadata.second,
+                                slug = identity.slug,
+                                kind = ProjectKind.QUICK_PROJECT,
+                            )
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            workspace.deleteRecursively()
+                            throw cancelled
+                        } catch (error: Throwable) {
+                            workspace.deleteRecursively()
+                            throw error
+                        } finally {
+                            output.delete()
                         }
-                        _state.update { it.copy(gitCloneMessage = str(R.string.vm_cloning_named, repositoryName ?: normalized.substringAfterLast('/').removeSuffix(".git"))) }
-                        val process = installer.process(
-                            installed.proot,
-                            installed.rootfs,
-                            workspace,
-                            environment,
-                            command,
-                            guestWorkspacePath = "/workspace/${identity.slug}",
-                            outputFile = output,
-                        )
-                        val exit = process.waitFor()
-                        val details = output.readTailText(MAX_PROCESS_OUTPUT_BYTES).trim()
-                        check(exit == 0) { details.takeLast(600).ifBlank { str(R.string.vm_git_clone_failed_exit, exit) } }
-                        val metadata = detectImportedProjectMetadata(workspace)
-                        Project(
-                            id = projectId,
-                            name = identity.displayName,
-                            description = repositoryName?.let { "GitHub · $it" } ?: "Imported Git repository",
-                            language = metadata.second,
-                            slug = identity.slug,
-                            kind = ProjectKind.QUICK_PROJECT,
-                        )
-                    } catch (error: Throwable) {
-                        workspace.deleteRecursively()
-                        throw error
-                    } finally {
-                        output.delete()
                     }
                 }
             }
@@ -4661,6 +4648,119 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         toastMessage = str(R.string.vm_clone_failed, error.message?.lineSequence()?.lastOrNull()?.take(180) ?: str(R.string.vm_unknown_error)),
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Clones [url] into [workspace] using a shallow, single-branch, blob-filtered fetch.
+     *
+     * Three separate problems are fixed here, all of which showed up as "the AI hangs on Git":
+     *
+     *  - the clone used to be a full-history copy of a repository that had committed ~100 MB of
+     *    generated APKs, so the first fetch downloaded every one of those versions;
+     *  - `process.waitFor()` had no ceiling, so a stalled HTTPS read blocked the coroutine for
+     *    ever and no failure was ever reported;
+     *  - every non-zero exit became the same opaque message, hiding auth vs network vs missing
+     *    branch.
+     *
+     * The wait below polls with a deadline and calls `ensureActive()` on every tick, so Cancel
+     * really cancels and the process is always killed before this function returns.
+     */
+    private suspend fun cloneInto(
+        workspace: File,
+        url: String,
+        repositoryName: String?,
+        branch: String?,
+        useGitHubCli: Boolean,
+        guestSlug: String,
+        output: File,
+    ) {
+        val environment = mutableMapOf(
+            "GIT_TERMINAL_PROMPT" to "0",
+            "GIT_LFS_SKIP_SMUDGE" to "1",
+            "GH_PROMPT_DISABLED" to "1",
+            "GH_NO_UPDATE_NOTIFIER" to "1",
+        )
+        val installed = installer.installedRuntime()
+        var plan = GitClonePlan(url = url, branch = branch)
+        var lastFailure: com.orqen.harness.runtime.GitFailure? = null
+
+        // A remote that does not support partial clone or shallow history answers with an
+        // explicit error; retry once with fewer advanced options instead of failing the import.
+        for (attempt in 0..1) {
+            val command = if (useGitHubCli && repositoryName != null) {
+                buildList {
+                    addAll(
+                        listOf(
+                            RuntimeInstaller.GITHUB_CLI_GUEST_PATH,
+                            "repo", "clone", repositoryName, ".",
+                            "--", "--progress", "--single-branch", "--no-tags",
+                        ),
+                    )
+                    plan.depth?.let { addAll(listOf("--depth", it.toString())) }
+                    if (plan.partial) add("--filter=blob:none")
+                    plan.branch?.takeIf(String::isNotBlank)?.let { addAll(listOf("--branch", it)) }
+                }
+            } else {
+                listOf("/usr/bin/git", "--literal-pathspecs") + plan.arguments()
+            }
+
+            val process = installer.process(
+                installed.proot,
+                installed.rootfs,
+                workspace,
+                environment,
+                command,
+                guestWorkspacePath = "/workspace/$guestSlug",
+                outputFile = output,
+            )
+            runCatching { process.outputStream.close() }
+
+            val exit = awaitClone(process, output)
+            if (exit == 0) return
+
+            val details = output.readTailText(MAX_PROCESS_OUTPUT_BYTES).trim()
+            val failure = GitFailureClassifier.classify(exit, details, timedOut = exit == CLONE_TIMEOUT_EXIT)
+            lastFailure = failure
+            val unsupported = attempt == 0 &&
+                ("filter" in failure.detail.lowercase() || "shallow" in failure.detail.lowercase() ||
+                    "depth" in failure.detail.lowercase() || "partial" in failure.detail.lowercase())
+            if (!unsupported) break
+            // The degraded attempt starts from a clean directory: git refuses to clone into one
+            // that already has a half-written `.git`.
+            workspace.listFiles()?.forEach { child -> child.deleteRecursively() }
+            plan = plan.degraded(failure.detail)
+        }
+
+        throw IllegalStateException(
+            lastFailure?.message ?: str(R.string.vm_git_clone_failed_exit, CLONE_TIMEOUT_EXIT),
+        )
+    }
+
+    /**
+     * Waits for the clone with a hard ceiling, reporting git's own progress while it runs.
+     *
+     * Returns the exit code, or [CLONE_TIMEOUT_EXIT] when the process had to be killed.
+     */
+    private suspend fun awaitClone(process: Process, output: File): Int {
+        val deadline = System.nanoTime() + GitOperation.CLONE.ceilingMillis * 1_000_000L
+        try {
+            while (true) {
+                // Short slice so cancellation and progress are observed promptly.
+                awaitExitBounded(process, 1_000L)?.let { return it }
+                currentCoroutineContext().ensureActive()
+                GitProgressParser.latest(output.readTailText(64 * 1024))?.let { progress ->
+                    _state.update {
+                        it.copy(gitCloneMessage = str(R.string.vm_git_clone_progress, progress.phase, progress.percent))
+                    }
+                }
+                if (System.nanoTime() >= deadline) return CLONE_TIMEOUT_EXIT
+            }
+        } finally {
+            if (process.isAlive) {
+                runCatching { process.destroyForcibly() }
+                awaitExitBounded(process, TEARDOWN_TIMEOUT_MILLIS)
             }
         }
     }
@@ -6247,7 +6347,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 outputFile = outputFile,
             )
             process.outputStream.close()
-            val exit = process.waitFor()
+            // Bounded: this runner performs fetch/rebase/push. An unbounded `waitFor()` here is
+            // what made the agent appear to hang during Git synchronisation.
+            val operation = GitOperation.forArguments(arguments)
+            val exit = awaitExitBlocking(process, operation.ceilingMillis)
+            if (exit == null) {
+                runCatching { process.destroyForcibly() }
+                awaitExitBlocking(process, TEARDOWN_TIMEOUT_MILLIS)
+                val failure = GitFailureClassifier.classify(
+                    exitCode = -1,
+                    output = sanitizeTerminalOutput(outputFile.readTailText(MAX_PROCESS_OUTPUT_BYTES)),
+                    timedOut = true,
+                )
+                return@ProcessGitRunner GitCommandResult(-1, failure.message + "\n" + failure.detail)
+            }
             GitCommandResult(exit, sanitizeTerminalOutput(outputFile.readTailText(MAX_PROCESS_OUTPUT_BYTES)))
         } finally {
             outputFile.delete()
@@ -8962,6 +9075,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        /**
+         * Exit code reported when a git operation had to be killed at its ceiling.
+         *
+         * Kept distinct from a real exit status so the classifier can say "timed out" instead of
+         * blaming the repository.
+         */
+        private const val CLONE_TIMEOUT_EXIT = -2
+
         private const val KEEP_RECENT_MESSAGES_AFTER_COMPACTION = 6
         private const val MAX_PERMISSION_DETAIL_CHARS = 160
         private const val MAX_PERMISSION_SCOPE_CHARS = 120

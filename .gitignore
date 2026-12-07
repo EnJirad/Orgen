@@ -65,10 +65,25 @@ dist/runtime-bundles/sources/
 # Generated local in-app update test artifacts.
 dist/update-test/
 
-# The CI-published installer is committed on purpose so it can be downloaded
-# from the repository root without signing in to GitHub.
-!debug.apk
-!debug.apk.sha256
+# Generated build artifacts are NEVER tracked.
+#
+# Committing the CI-built APK into `main` added ~50 MB of binaries per build (two copies, plus
+# every older version in history). That is what made the agent's clone/fetch/rebase/pull/push
+# slow down and eventually time out, so the exceptions that used to re-include the APK are gone
+# for good. APKs are published through GitHub Actions artifacts and GitHub Release assets.
+*.apk
+*.apk.sha256
+*.aab
+*.ap_
+*.idsig
+*.dex
+debug.apk
+debug.apk.sha256
+orqen-debug.apk
+orqen-debug.apk.sha256
+apk/
+.orqen/artifacts/
+.orqen/artifact*/
 
 # Local copies of the release signing material (the canonical copy lives in
 # GitHub Actions secrets). Never commit these.
@@ -77,6 +92,10 @@ dist/update-test/
 # Documentation about the CI build pipeline is tracked; only real build output
 # directories are ignored.
 !docs/build/
+
+# Build metadata is a release asset, not repository content: it changes on every build and would
+# otherwise bring back the "CI commits to main" loop this file is meant to prevent.
+docs/build/build-info.json
 
 # Local scratch space for build/authorization experiments.
 .tmp/
