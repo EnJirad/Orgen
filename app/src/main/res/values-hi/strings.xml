@@ -12,6 +12,7 @@
     <string name="tab_terminal">टर्मिनल</string>
     <string name="tab_changes">बदलाव</string>
     <string name="tab_preview">पूर्वावलोकन</string>
+    <string name="tab_swarms">Swarms</string>
 
     <!-- Common Actions -->
     <string name="action_ok">ठीक है</string>

@@ -29,4 +29,7 @@
         <item quantity="one">%1$d फ़ाइल अपलोड हुई</item>
         <item quantity="other">%1$d फ़ाइलें अपलोड हुईं</item>
     </plurals>
+    <string name="fv_mode_view">देखें</string>
+    <string name="fv_mode_edit">संपादित करें</string>
+    <string name="fv_mode_locked">यह फ़ाइल केवल देखी जा सकती है</string>
 </resources>

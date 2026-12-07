@@ -12,6 +12,7 @@
     <string name="tab_terminal">Τερματικό</string>
     <string name="tab_changes">Αλλαγές</string>
     <string name="tab_preview">Προεπισκόπηση</string>
+    <string name="tab_swarms">Swarms</string>
 
     <!-- Common Actions -->
     <string name="action_ok">OK</string>

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI Swarms inspector: live per-agent status, the task queue and the per-agent editor.
+-->
+<resources>
+    <string name="sw_title">AI Swarms</string>
+    <string name="sw_subtitle">Estado en tiempo real de cada agente del equipo</string>
+    <string name="sw_live_since">En ejecución desde hace %1$s</string>
+    <string name="sw_no_run_yet">Aún no hay ninguna ejecución. El estado del equipo aparece aquí en cuanto empiece.</string>
+    <string name="sw_metric_agents">agentes</string>
+    <string name="sw_metric_tasks">tareas</string>
+    <string name="sw_metric_tokens">tokens</string>
+    <string name="sw_mode_chip">Modo Swarms</string>
+    <string name="sw_open_team_settings">Ajustes del equipo</string>
+    <string name="sw_stop_team">Detener equipo</string>
+    <string name="sw_status_idle">Inactivo</string>
+    <string name="sw_status_planning">Planificando</string>
+    <string name="sw_status_running">En ejecución</string>
+    <string name="sw_status_merging">Fusionando</string>
+    <string name="sw_status_completed">Completado</string>
+    <string name="sw_status_failed">Fallido</string>
+    <string name="sw_status_cancelled">Cancelado</string>
+    <string name="sw_status_done">Hecho</string>
+    <string name="sw_worker_pending">Pendiente</string>
+    <string name="sw_worker_running">En ejecución</string>
+    <string name="sw_worker_completed">Hecho</string>
+    <string name="sw_worker_failed">Fallido</string>
+    <string name="sw_worker_cancelled">Cancelado</string>
+    <string name="sw_role_lead">Lead</string>
+    <string name="sw_role_worker">Worker</string>
+    <string name="sw_agents_title">Agentes</string>
+    <string name="sw_agents_count">%1$d en el equipo</string>
+    <string name="sw_working_now">Trabajando ahora · %1$s</string>
+    <string name="sw_last_task">Última tarea · %1$s</string>
+    <string name="sw_waiting_plan">Esperando el plan del Lead…</string>
+    <string name="sw_no_task_yet">Todavía sin tarea asignada</string>
+    <string name="sw_updated_ago">Actualizado %1$s</string>
+    <string name="sw_field_role">Rol</string>
+    <string name="sw_field_tools">Herramientas</string>
+    <string name="sw_field_timeout">Tiempo límite</string>
+    <string name="sw_field_attempts">Intentos</string>
+    <string name="sw_field_tasks_done">Tareas hechas</string>
+    <string name="sw_field_tokens">Tokens</string>
+    <string name="sw_field_duration">Duración</string>
+    <string name="sw_field_brief">Instrucción</string>
+    <string name="sw_brief_empty">Sin instrucción. El Lead decide el trabajo de este agente.</string>
+    <string name="sw_default_value">Predeterminado</string>
+    <string name="sw_minutes">%1$d min</string>
+    <string name="sw_edit_agent">Editar agente</string>
+    <string name="sw_field_name">Nombre</string>
+    <string name="sw_field_model">Modelo</string>
+    <string name="sw_field_timeout_minutes">Tiempo límite (min)</string>
+    <string name="sw_editor_title">Editar %1$s</string>
+    <string name="sw_editor_note">Los cambios se aplican en la próxima ejecución. Un agente en marcha mantiene los ajustes con los que empezó.</string>
+    <string name="sw_save">Guardar</string>
+    <string name="sw_queue_title">Cola de tareas</string>
+    <string name="sw_queue_progress">%1$d de %2$d hechas</string>
+    <string name="sw_task_queued">En cola</string>
+    <string name="sw_task_running">En ejecución</string>
+    <string name="sw_task_done">Hecha</string>
+    <string name="sw_task_failed">Fallida</string>
+    <string name="sw_gaps_title">Trabajo sin terminar</string>
+    <string name="sw_blocker">Se detuvo porque</string>
+    <string name="sw_planner_fallback">Origen del plan</string>
+    <string name="sw_usage_title">Uso del equipo</string>
+    <string name="sw_usage_input">Entrada</string>
+    <string name="sw_usage_output">Salida</string>
+    <string name="sw_usage_agents">Agentes</string>
+    <string name="sw_empty_title">Este equipo no tiene agentes</string>
+    <string name="sw_empty_body">Añade un Lead y al menos un Worker para usar Swarms en este chat.</string>
+    <string name="sw_disabled_title">Swarms está desactivado</string>
+    <string name="sw_disabled_body">Activa Swarms para crear un Lead y Workers en este chat.</string>
+    <string name="sw_enable">Activar Swarms</string>
+    <string name="sw_footer_hint">El estado proviene del coordinador. Cada agente tiene su propia ventana de contexto.</string>
+    <string name="sw_expand_agent">Mostrar detalles del agente</string>
+    <string name="sw_collapse_agent">Ocultar detalles del agente</string>
+</resources>

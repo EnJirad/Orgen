@@ -31,4 +31,7 @@
         <item quantity="many">Загружено %1$d файлов</item>
         <item quantity="other">Загружено %1$d файла</item>
     </plurals>
+    <string name="fv_mode_view">Просмотр</string>
+    <string name="fv_mode_edit">Правка</string>
+    <string name="fv_mode_locked">Этот файл доступен только для просмотра</string>
 </resources>

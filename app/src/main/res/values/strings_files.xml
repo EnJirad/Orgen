@@ -29,4 +29,7 @@
         <item quantity="one">%1$d file uploaded</item>
         <item quantity="other">%1$d files uploaded</item>
     </plurals>
+    <string name="fv_mode_view">View</string>
+    <string name="fv_mode_edit">Edit</string>
+    <string name="fv_mode_locked">This file can only be viewed</string>
 </resources>

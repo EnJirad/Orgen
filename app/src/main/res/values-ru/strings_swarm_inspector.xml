@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI Swarms inspector: live per-agent status, the task queue and the per-agent editor.
+-->
+<resources>
+    <string name="sw_title">AI Swarms</string>
+    <string name="sw_subtitle">Состояние каждого агента команды в реальном времени</string>
+    <string name="sw_live_since">Работает %1$s</string>
+    <string name="sw_no_run_yet">Запусков ещё не было. Состояние команды появится здесь, как только она начнёт работу.</string>
+    <string name="sw_metric_agents">агентов</string>
+    <string name="sw_metric_tasks">задач</string>
+    <string name="sw_metric_tokens">токенов</string>
+    <string name="sw_mode_chip">Режим Swarms</string>
+    <string name="sw_open_team_settings">Настройки команды</string>
+    <string name="sw_stop_team">Остановить команду</string>
+    <string name="sw_status_idle">Простой</string>
+    <string name="sw_status_planning">Планирование</string>
+    <string name="sw_status_running">Работает</string>
+    <string name="sw_status_merging">Объединение</string>
+    <string name="sw_status_completed">Завершено</string>
+    <string name="sw_status_failed">Ошибка</string>
+    <string name="sw_status_cancelled">Отменено</string>
+    <string name="sw_status_done">Готово</string>
+    <string name="sw_worker_pending">В ожидании</string>
+    <string name="sw_worker_running">Работает</string>
+    <string name="sw_worker_completed">Готово</string>
+    <string name="sw_worker_failed">Ошибка</string>
+    <string name="sw_worker_cancelled">Отменено</string>
+    <string name="sw_role_lead">Lead</string>
+    <string name="sw_role_worker">Worker</string>
+    <string name="sw_agents_title">Агенты</string>
+    <string name="sw_agents_count">%1$d в команде</string>
+    <string name="sw_working_now">Сейчас выполняет · %1$s</string>
+    <string name="sw_last_task">Последняя задача · %1$s</string>
+    <string name="sw_waiting_plan">Ожидание плана от Lead…</string>
+    <string name="sw_no_task_yet">Задача ещё не назначена</string>
+    <string name="sw_updated_ago">Обновлено %1$s</string>
+    <string name="sw_field_role">Роль</string>
+    <string name="sw_field_tools">Инструменты</string>
+    <string name="sw_field_timeout">Тайм-аут</string>
+    <string name="sw_field_attempts">Попытки</string>
+    <string name="sw_field_tasks_done">Выполнено задач</string>
+    <string name="sw_field_tokens">Токены</string>
+    <string name="sw_field_duration">Длительность</string>
+    <string name="sw_field_brief">Задание</string>
+    <string name="sw_brief_empty">Задания нет. Работу этого агента определяет Lead.</string>
+    <string name="sw_default_value">По умолчанию</string>
+    <string name="sw_minutes">%1$d мин</string>
+    <string name="sw_edit_agent">Изменить агента</string>
+    <string name="sw_field_name">Имя</string>
+    <string name="sw_field_model">Модель</string>
+    <string name="sw_field_timeout_minutes">Тайм-аут (мин)</string>
+    <string name="sw_editor_title">Изменить %1$s</string>
+    <string name="sw_editor_note">Изменения вступят в силу при следующем запуске. Работающий агент сохраняет настройки, с которыми стартовал.</string>
+    <string name="sw_save">Сохранить</string>
+    <string name="sw_queue_title">Очередь задач</string>
+    <string name="sw_queue_progress">%1$d из %2$d готово</string>
+    <string name="sw_task_queued">В очереди</string>
+    <string name="sw_task_running">Выполняется</string>
+    <string name="sw_task_done">Готово</string>
+    <string name="sw_task_failed">Ошибка</string>
+    <string name="sw_gaps_title">Незавершённая работа</string>
+    <string name="sw_blocker">Остановлено, потому что</string>
+    <string name="sw_planner_fallback">Источник плана</string>
+    <string name="sw_usage_title">Использование командой</string>
+    <string name="sw_usage_input">Вход</string>
+    <string name="sw_usage_output">Выход</string>
+    <string name="sw_usage_agents">Агенты</string>
+    <string name="sw_empty_title">В этой команде нет агентов</string>
+    <string name="sw_empty_body">Добавьте Lead и хотя бы одного Worker, чтобы использовать Swarms в этом чате.</string>
+    <string name="sw_disabled_title">Swarms выключены</string>
+    <string name="sw_disabled_body">Включите Swarms, чтобы создать Lead и Worker для этого чата.</string>
+    <string name="sw_enable">Включить Swarms</string>
+    <string name="sw_footer_hint">Состояние поступает от координатора. У каждого агента своё окно контекста.</string>
+    <string name="sw_expand_agent">Показать данные агента</string>
+    <string name="sw_collapse_agent">Скрыть данные агента</string>
+</resources>

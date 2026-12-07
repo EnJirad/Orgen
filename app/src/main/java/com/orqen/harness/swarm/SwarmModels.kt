@@ -172,8 +172,24 @@ data class SwarmWorkerResult(
     val finishedAtMillis: Long = 0L,
     val inputTokens: Long = 0L,
     val outputTokens: Long = 0L,
+    /**
+     * The task this worker is on right now.
+     *
+     * The inspector shows it while the worker is [SwarmWorkerStatus.RUNNING], so "what is this agent
+     * doing" is answered from the coordinator's own state instead of a guess made in the UI.
+     */
+    val currentTaskTitle: String = "",
+    /** Longer description of [currentTaskTitle], when the lead wrote one. */
+    val currentTaskDetail: String = "",
+    /** How many tasks this worker has finished, repaired attempts included. */
+    val tasksCompleted: Int = 0,
+    /** Last time this worker's row changed, used for the live "x ago" label. */
+    val updatedAtMillis: Long = 0L,
 ) {
     val durationMillis: Long get() = (finishedAtMillis - startedAtMillis).coerceAtLeast(0L)
+
+    /** True while the worker is actively executing a task. */
+    val isActive: Boolean get() = status == SwarmWorkerStatus.RUNNING
 }
 
 /**
@@ -251,11 +267,33 @@ data class SwarmRunState(
      * the gaps are reported here instead of discarding everything.
      */
     val gaps: List<String> = emptyList(),
+    /**
+     * Per-task progress, keyed by task id.
+     *
+     * The coordinator publishes it as each task starts and ends, which is what lets the inspector
+     * show the real queue instead of inferring one from the workers' statuses.
+     */
+    val taskProgress: Map<String, SwarmTaskProgress> = emptyMap(),
 ) {
     val totalWorkers: Int get() = workers.size
     val completedWorkers: Int get() = workers.count { it.value.status == SwarmWorkerStatus.COMPLETED }
     val failedWorkers: Int get() = workers.count { it.value.status == SwarmWorkerStatus.FAILED }
     val runningWorkers: Int get() = workers.count { it.value.status == SwarmWorkerStatus.RUNNING }
+
+    val totalTasks: Int get() = taskGraph.tasks.size
+    val doneTasks: Int get() = taskProgress.count { it.value == SwarmTaskProgress.DONE }
+    val runningTasks: Int get() = taskProgress.count { it.value == SwarmTaskProgress.RUNNING }
+    val failedTasks: Int get() = taskProgress.count { it.value == SwarmTaskProgress.FAILED }
+
+    /** 0..1 completion of the whole plan, used by the inspector's progress bar. */
+    val progressFraction: Float
+        get() {
+            if (totalTasks <= 0) return if (isTerminal) 1f else 0f
+            val settled = taskProgress.count {
+                it.value == SwarmTaskProgress.DONE || it.value == SwarmTaskProgress.FAILED
+            }
+            return (settled.toFloat() / totalTasks.toFloat()).coerceIn(0f, 1f)
+        }
 
     /** Only the coordinator decides this; a worker finishing never completes the task. */
     val isTerminal: Boolean
@@ -266,6 +304,9 @@ data class SwarmRunState(
     val totalInputTokens: Long get() = workers.values.sumOf { it.inputTokens }
     val totalOutputTokens: Long get() = workers.values.sumOf { it.outputTokens }
 }
+
+/** Where one task of the leader's plan stands, published by the coordinator while the team runs. */
+enum class SwarmTaskProgress { QUEUED, RUNNING, DONE, FAILED }
 
 /**
  * Whether a provider can really run several sessions at the same time.

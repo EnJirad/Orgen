@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI Swarms inspector: live per-agent status, the task queue and the per-agent editor.
+-->
+<resources>
+    <string name="sw_title">AI Swarms</string>
+    <string name="sw_subtitle">สถานะเรียลไทม์ของทุก Agent ในทีม</string>
+    <string name="sw_live_since">กำลังทำงานมา %1$s</string>
+    <string name="sw_no_run_yet">ยังไม่มีการรัน ทีมจะแสดงสถานะเรียลไทม์ทันทีที่เริ่มทำงาน</string>
+    <string name="sw_metric_agents">Agent</string>
+    <string name="sw_metric_tasks">งาน</string>
+    <string name="sw_metric_tokens">โทเคน</string>
+    <string name="sw_mode_chip">โหมด Swarms</string>
+    <string name="sw_open_team_settings">ตั้งค่าทีม</string>
+    <string name="sw_stop_team">หยุดทีม</string>
+    <string name="sw_status_idle">ว่าง</string>
+    <string name="sw_status_planning">กำลังวางแผน</string>
+    <string name="sw_status_running">กำลังทำงาน</string>
+    <string name="sw_status_merging">กำลังรวมผล</string>
+    <string name="sw_status_completed">เสร็จสิ้น</string>
+    <string name="sw_status_failed">ล้มเหลว</string>
+    <string name="sw_status_cancelled">ยกเลิกแล้ว</string>
+    <string name="sw_status_done">เสร็จแล้ว</string>
+    <string name="sw_worker_pending">รอดำเนินการ</string>
+    <string name="sw_worker_running">กำลังทำงาน</string>
+    <string name="sw_worker_completed">เสร็จแล้ว</string>
+    <string name="sw_worker_failed">ล้มเหลว</string>
+    <string name="sw_worker_cancelled">ยกเลิกแล้ว</string>
+    <string name="sw_role_lead">Lead</string>
+    <string name="sw_role_worker">Worker</string>
+    <string name="sw_agents_title">Agent ทั้งหมด</string>
+    <string name="sw_agents_count">%1$d ตัวในทีม</string>
+    <string name="sw_working_now">กำลังทำ · %1$s</string>
+    <string name="sw_last_task">งานล่าสุด · %1$s</string>
+    <string name="sw_waiting_plan">รอ Lead วางแผนงาน…</string>
+    <string name="sw_no_task_yet">ยังไม่มีงานที่ได้รับมอบหมาย</string>
+    <string name="sw_updated_ago">อัปเดต %1$s</string>
+    <string name="sw_field_role">บทบาท</string>
+    <string name="sw_field_tools">เครื่องมือ</string>
+    <string name="sw_field_timeout">เวลาสูงสุด</string>
+    <string name="sw_field_attempts">จำนวนครั้งที่ลอง</string>
+    <string name="sw_field_tasks_done">งานที่เสร็จแล้ว</string>
+    <string name="sw_field_tokens">โทเคน</string>
+    <string name="sw_field_duration">ระยะเวลา</string>
+    <string name="sw_field_brief">รายละเอียดงาน</string>
+    <string name="sw_brief_empty">ไม่มีรายละเอียด Lead จะเป็นผู้กำหนดงานของ Agent นี้</string>
+    <string name="sw_default_value">ค่าเริ่มต้น</string>
+    <string name="sw_minutes">%1$d นาที</string>
+    <string name="sw_edit_agent">แก้ไข Agent</string>
+    <string name="sw_field_name">ชื่อ</string>
+    <string name="sw_field_model">โมเดล</string>
+    <string name="sw_field_timeout_minutes">เวลาสูงสุด (นาที)</string>
+    <string name="sw_editor_title">แก้ไข %1$s</string>
+    <string name="sw_editor_note">การเปลี่ยนแปลงจะมีผลในการรันครั้งถัดไป Agent ที่กำลังทำงานจะใช้ค่าที่ตั้งไว้ตอนเริ่ม</string>
+    <string name="sw_save">บันทึก</string>
+    <string name="sw_queue_title">คิวงาน</string>
+    <string name="sw_queue_progress">เสร็จ %1$d จาก %2$d</string>
+    <string name="sw_task_queued">อยู่ในคิว</string>
+    <string name="sw_task_running">กำลังทำ</string>
+    <string name="sw_task_done">เสร็จแล้ว</string>
+    <string name="sw_task_failed">ล้มเหลว</string>
+    <string name="sw_gaps_title">งานที่ยังไม่เสร็จ</string>
+    <string name="sw_blocker">หยุดเพราะ</string>
+    <string name="sw_planner_fallback">ที่มาของแผน</string>
+    <string name="sw_usage_title">การใช้งานของทีม</string>
+    <string name="sw_usage_input">ขาเข้า</string>
+    <string name="sw_usage_output">ขาออก</string>
+    <string name="sw_usage_agents">Agent</string>
+    <string name="sw_empty_title">ยังไม่มี Agent ในทีมนี้</string>
+    <string name="sw_empty_body">เพิ่ม Lead และ Worker อย่างน้อยหนึ่งตัวเพื่อใช้ Swarms ในแชทนี้</string>
+    <string name="sw_disabled_title">Swarms ปิดอยู่</string>
+    <string name="sw_disabled_body">เปิด Swarms เพื่อสร้าง Lead และ Worker สำหรับแชทนี้</string>
+    <string name="sw_enable">เปิด Swarms</string>
+    <string name="sw_footer_hint">สถานะทั้งหมดมาจาก Coordinator และ Agent แต่ละตัวมี Context Window ของตัวเอง</string>
+    <string name="sw_expand_agent">แสดงรายละเอียด Agent</string>
+    <string name="sw_collapse_agent">ซ่อนรายละเอียด Agent</string>
+</resources>

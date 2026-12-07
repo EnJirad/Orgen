@@ -114,6 +114,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -121,6 +122,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoreVert
@@ -313,6 +315,9 @@ private enum class RootScreen(@StringRes val labelRes: Int, val icon: ImageVecto
 private enum class WorkspaceTab(@StringRes val labelRes: Int, val icon: ImageVector) {
     CHAT(R.string.tab_chat, Icons.Default.AutoAwesome),
     FILES(R.string.tab_files, Icons.Default.Folder),
+    // The Swarms inspector sits next to Files so the team is one tap away from the workflow it
+    // belongs to, without hiding behind the overflow menu.
+    SWARMS(R.string.tab_swarms, Icons.Default.Hub),
     TERMINAL(R.string.tab_terminal, Icons.Default.Terminal),
     CHANGES(R.string.tab_changes, Icons.Default.Code),
     PREVIEW(R.string.tab_preview, Icons.Default.Preview),
@@ -5109,21 +5114,8 @@ private fun WorkspaceScreen(
                 },
                 navigationIcon = { IconButton(onClick = requestBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.tab_projects)) } },
                 actions = {
-                    val browserEngine = remember(context) { com.orqen.harness.browser.UniversalBrowserEngine.getInstance(context) }
-                    val browserAiActive by browserEngine.isAgentControlling.collectAsStateWithLifecycle()
-                    // The browser is reachable from chat at any time: while the agent is driving it
-                    // the icon is highlighted, so "watch the AI" is one tap from the conversation.
-                    if (selectedTab != WorkspaceTab.PREVIEW) {
-                        IconButton(onClick = { selectedTab = WorkspaceTab.PREVIEW }) {
-                            Icon(
-                                imageVector = Icons.Default.Language,
-                                contentDescription = stringResource(
-                                    if (browserAiActive) R.string.browser_watch_ai else R.string.tab_preview,
-                                ),
-                                tint = if (browserAiActive) OrqenBuildOrange else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    // The browser already has its own Browser tab in the workspace bottom bar, so
+                    // the top bar carries no second globe shortcut to the same destination.
                     ProjectChatsButton(onClick = { showChats = true })
                     TopBarActionSeparator()
                     // Order required by the workspace contract, left to right:
@@ -5347,6 +5339,17 @@ private fun WorkspaceScreen(
                         onTerminalOpened()
                         onCommitAndPush(message)
                     },
+                )
+                WorkspaceTab.SWARMS -> SwarmInspectorTab(
+                    config = state.swarmConfig,
+                    run = state.swarmRun,
+                    models = state.swarmModelChoices,
+                    teamUsage = state.swarmTeamUsage,
+                    runInProgress = state.isRunning,
+                    onOpenSettings = { showSwarmSettings = true },
+                    onSaveConfig = onSaveSwarmConfig,
+                    onToggleEnabled = onToggleSwarms,
+                    onStopTeam = onStop,
                 )
                 WorkspaceTab.TERMINAL -> TerminalScreen(
                     lines = state.projectTerminalLines,
@@ -6041,6 +6044,100 @@ private fun AndroidHealthCheckCard(
     }
 }
 
+/**
+ * The one control that says which mode the viewer is in.
+ *
+ * View and Edit render the same text with the same colours and the same metrics; the bar is the
+ * only thing that changes, which is what makes the two modes feel like one screen.
+ */
+@Composable
+private fun FileViewerModeBar(
+    editing: Boolean,
+    canEdit: Boolean,
+    dirty: Boolean,
+    saving: Boolean,
+    onSelectView: () -> Unit,
+    onSelectEdit: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ViewerModeSegment(
+                label = stringResource(R.string.fv_mode_view),
+                icon = Icons.Default.Visibility,
+                selected = !editing,
+                enabled = true,
+                onClick = onSelectView,
+            )
+            Spacer(Modifier.width(6.dp))
+            ViewerModeSegment(
+                label = stringResource(R.string.fv_mode_edit),
+                icon = if (canEdit) Icons.Default.Edit else Icons.Default.Lock,
+                selected = editing,
+                enabled = canEdit,
+                onClick = onSelectEdit,
+            )
+            Spacer(Modifier.weight(1f))
+            if (!canEdit) {
+                Text(
+                    stringResource(R.string.fv_mode_locked),
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else if (editing) {
+                if (saving) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = OrqenEmerald)
+                } else {
+                    Text(
+                        stringResource(if (dirty) R.string.unsaved else R.string.saved),
+                        fontSize = 11.sp,
+                        color = if (dirty) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewerModeSegment(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val accent = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val alpha = if (enabled) 1f else 0.4f
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = accent.copy(alpha = alpha), modifier = Modifier.size(14.dp))
+            Text(
+                label,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = accent.copy(alpha = alpha),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FileViewerScreen(
@@ -6157,18 +6254,28 @@ private fun FileViewerScreen(
                                 )
                             }
                         }
-                        if (file.readOnlyReason == null) {
-                            IconButton(onClick = onBeginEdit, enabled = editingAllowed) {
-                                Icon(Icons.Default.Edit, stringResource(R.string.edit_file))
-                            }
-                        }
+                        // Switching to Edit is the mode bar's job; the viewer no longer carries a
+                        // second, differently behaved pencil button here.
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            // The two modes are a switch, not a hidden behaviour: the same content on screen,
+            // one of them writable. A file with no readable text has no mode to pick.
+            if (file.loading || file.content != null) {
+                FileViewerModeBar(
+                    editing = file.editing,
+                    canEdit = editingAllowed && file.readOnlyReason == null && !file.loading,
+                    dirty = file.dirty,
+                    saving = file.saving,
+                    onSelectView = { if (file.editing) leaveEditor() },
+                    onSelectEdit = { if (!file.editing) onBeginEdit() },
+                )
+            }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
             when {
                 file.loading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -6186,7 +6293,8 @@ private fun FileViewerScreen(
                 }
                 file.editing -> {
                     val vertical = rememberScrollState()
-                    val horizontal = rememberScrollState()
+                    // No horizontal scrolling: the viewer wraps long lines, so the editable view
+                    // wraps them exactly the same way instead of turning into a wide rail.
                     Column(Modifier.fillMaxSize().background(codeBackground)) {
                         CompositionLocalProvider(LocalContentColor provides codeText) {
                         Row(
@@ -6262,7 +6370,7 @@ private fun FileViewerScreen(
                         ) {
                             Text(
                                 (1..editorValue.text.count { it == '\n' } + 1).joinToString("\n"),
-                                modifier = Modifier.width(48.dp).padding(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.width(48.dp).padding(start = 8.dp, end = 6.dp, top = 10.dp),
                                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                                 fontSize = 13.sp,
                                 lineHeight = 20.sp,
@@ -6281,9 +6389,7 @@ private fun FileViewerScreen(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .horizontalScroll(horizontal)
-                                    .widthIn(min = 720.dp)
-                                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                                    .padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                                 textStyle = androidx.compose.ui.text.TextStyle(
                                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                                     fontSize = 13.sp,
@@ -6329,7 +6435,8 @@ private fun FileViewerScreen(
                     }
                     LazyColumn(
                         state = codeListState,
-                        contentPadding = PaddingValues(0.dp),
+                        // Matches the editor's top inset so both modes start on the same line.
+                        contentPadding = PaddingValues(top = 10.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .background(codeBackground),
@@ -6339,17 +6446,17 @@ private fun FileViewerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (isTargetLine) OrqenEmerald.copy(alpha = 0.18f) else Color.Transparent)
-                                    .padding(vertical = 1.dp),
+                                    .background(if (isTargetLine) OrqenEmerald.copy(alpha = 0.18f) else Color.Transparent),
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 Text(
                                     text = "${idx + 1}",
                                     modifier = Modifier
-                                        .width(42.dp)
+                                        .width(48.dp)
                                         .padding(start = 8.dp, end = 6.dp),
                                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                    fontSize = 12.sp,
+                                    fontSize = 13.sp,
+                                    lineHeight = 20.sp,
                                     color = gutterText,
                                     textAlign = TextAlign.End,
                                 )
@@ -6357,10 +6464,10 @@ private fun FileViewerScreen(
                                     text = highlightedLines?.getOrNull(idx) ?: AnnotatedString(lines[idx]),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(end = 12.dp),
+                                        .padding(start = 8.dp, end = 12.dp),
                                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                                     fontSize = 13.sp,
-                                    lineHeight = 19.sp,
+                                    lineHeight = 20.sp,
                                     color = codeText,
                                 )
                             }
@@ -6376,6 +6483,7 @@ private fun FileViewerScreen(
                 ) {
                     Text(stringResource(R.string.file_too_large_description), Modifier.padding(12.dp), fontSize = 12.sp)
                 }
+            }
             }
         }
     }
@@ -6452,9 +6560,6 @@ private fun FilesTab(
     var nameDialog by remember { mutableStateOf<FileNameDialog?>(null) }
     var deleteTarget by remember { mutableStateOf<WorkspaceEntry?>(null) }
     var rootMenuOpen by remember { mutableStateOf(false) }
-    // Default to "recently edited" so the folder that changed last sits at the top of the panel;
-    // the toolbar toggle switches back to the familiar alphabetical tree.
-    var sortByRecency by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(files.map { it.path }) {
         val directories = files.asSequence().filter { it.isDirectory }.map { it.path }.toSet()
         expandedDirectories = expandedDirectories.filter { it in directories }
@@ -6472,9 +6577,10 @@ private fun FilesTab(
     val newestEntry = remember(files, newestActivityAtMillis) {
         files.filter { it.modifiedAtMillis > 0L }.maxByOrNull { it.modifiedAtMillis }
     }
-    val displayFiles = remember(visibleFiles, sortByRecency) {
-        if (sortByRecency) orderEntriesByRecency(visibleFiles) else visibleFiles
-    }
+    // The panel keeps the project's own order — folders first, then names, the way every file
+    // explorer does. Recency is shown as a status badge per row instead of reshuffling the tree,
+    // so a file never jumps away from the spot the user expects it in.
+    val displayFiles = visibleFiles
     fun selectionState(entry: WorkspaceEntry): ToggleableState {
         if (!entry.isDirectory) return if (exportSelection.includes(entry.path)) ToggleableState.On else ToggleableState.Off
         val descendants = files.filter { it.path == entry.path || it.path.startsWith("${entry.path}/") }
@@ -6542,18 +6648,6 @@ private fun FilesTab(
                         if (!selectionMode && !loading && files.any { !it.isDirectory }) {
                             IconButton(onClick = onEnterSelection, enabled = exportEnabled) {
                                 Icon(Icons.Default.Download, stringResource(R.string.export_project_zip))
-                            }
-                        }
-                        if (!selectionMode) {
-                            IconButton(onClick = { sortByRecency = !sortByRecency }) {
-                                Icon(
-                                    if (sortByRecency) Icons.Default.History else Icons.Default.List,
-                                    stringResource(
-                                        if (sortByRecency) R.string.fm_sort_by_name else R.string.fm_sort_by_recency,
-                                    ),
-                                    modifier = Modifier.size(20.dp),
-                                    tint = if (sortByRecency) OrqenEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
                         }
                         if (loading) {

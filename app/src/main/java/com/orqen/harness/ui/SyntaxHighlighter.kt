@@ -5,6 +5,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 
 /**
  * Small, dependency-free syntax highlighter for the file viewer (#79). It is line based with
@@ -12,7 +13,7 @@ import androidx.compose.ui.text.font.FontStyle
  * languages people open on a phone without pulling in a full editor library.
  */
 internal enum class CodeLanguage {
-    C_LIKE, PYTHON, SHELL, JSON, MARKUP, CSS, YAML, PLAIN;
+    C_LIKE, PYTHON, SHELL, JSON, MARKUP, CSS, YAML, MARKDOWN, PLAIN;
 
     companion object {
         fun fromFileName(name: String): CodeLanguage {
@@ -27,6 +28,7 @@ internal enum class CodeLanguage {
                 "xml", "html", "htm", "svg", "vue" -> MARKUP
                 "css", "scss", "less" -> CSS
                 "yml", "yaml" -> YAML
+                "md", "markdown", "mdx" -> MARKDOWN
                 else -> PLAIN
             }
         }
@@ -114,6 +116,12 @@ internal fun highlightLine(
     startsInBlockComment: Boolean = false,
 ): Pair<AnnotatedString, Boolean> {
     if (line.length > 2_000) return AnnotatedString(line) to startsInBlockComment
+    // Markdown is not tokenised like code: headings, quotes and inline emphasis are the whole
+    // grammar, so it gets its own line scanner. `startsInBlockComment` carries the fenced-code
+    // state between lines, which is the only state markdown needs.
+    if (language == CodeLanguage.MARKDOWN) {
+        return highlightMarkdownLine(line, palette, startsInBlockComment)
+    }
     var inBlock = startsInBlockComment
     val blockOpen = when (language) {
         CodeLanguage.C_LIKE, CodeLanguage.CSS -> "/*"
@@ -281,3 +289,117 @@ internal fun codeHighlightTransformation(
 
 /** Re-highlighting runs on every keystroke, so keep it to files that stay responsive. */
 internal const val MAX_EDITOR_HIGHLIGHTED_LINES = 1_500
+
+private val MARKDOWN_HEADING = Regex("^\\s{0,3}(#{1,6})(\\s.*)?$")
+private val MARKDOWN_RULE = Regex("^\\s{0,3}([-*_])(\\s*\\1){2,}\\s*$")
+private val MARKDOWN_LIST = Regex("^(\\s*)([-*+]|\\d{1,9}[.)])(\\s+)")
+private val MARKDOWN_FENCE = Regex("^\\s{0,3}(```|~~~)")
+
+/**
+ * Colours one markdown source line the way the document reads.
+ *
+ * Every character is emitted, including the syntax markers, so the editor's cursor offsets stay
+ * one to one with the text and the read view and the editable view show the same glyphs. The
+ * returned flag says whether a fenced code block is still open.
+ */
+private fun highlightMarkdownLine(
+    line: String,
+    palette: CodePalette,
+    startsInFence: Boolean,
+): Pair<AnnotatedString, Boolean> {
+    val fence = MARKDOWN_FENCE.containsMatchIn(line)
+    if (fence) {
+        // ``` and ~~~ open or close a fenced block: the marker line itself is a keyword.
+        return AnnotatedString(line, SpanStyle(color = palette.keyword)) to !startsInFence
+    }
+    if (startsInFence) {
+        return AnnotatedString(line, SpanStyle(color = palette.string)) to true
+    }
+    if (MARKDOWN_HEADING.containsMatchIn(line)) {
+        return AnnotatedString(
+            line,
+            SpanStyle(color = palette.keyword, fontWeight = FontWeight.Bold),
+        ) to false
+    }
+    if (MARKDOWN_RULE.containsMatchIn(line)) {
+        return AnnotatedString(line, SpanStyle(color = palette.comment)) to false
+    }
+    if (line.trimStart().startsWith(">")) {
+        return AnnotatedString(
+            line,
+            SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic),
+        ) to false
+    }
+    val styled = buildAnnotatedString {
+        var i = 0
+        MARKDOWN_LIST.find(line)?.let { marker ->
+            append(marker.groupValues[1])
+            pushStyle(SpanStyle(color = palette.property, fontWeight = FontWeight.Bold))
+            append(marker.groupValues[2])
+            pop()
+            append(marker.groupValues[3])
+            i = marker.value.length
+        }
+        while (i < line.length) {
+            val c = line[i]
+            if (c == '`') {
+                val end = line.indexOf('`', i + 1)
+                if (end > i) {
+                    append('`')
+                    pushStyle(SpanStyle(color = palette.string))
+                    append(line.substring(i + 1, end))
+                    pop()
+                    append('`')
+                    i = end + 1
+                    continue
+                }
+            }
+            if (c == '*' || c == '_') {
+                val double = i + 1 < line.length && line[i + 1] == c
+                val marker = if (double) "$c$c" else c.toString()
+                val from = i + marker.length
+                val end = line.indexOf(marker, from)
+                // A marker with nothing between the pair, or one that opens onto whitespace, is
+                // ordinary text — `a * b` is multiplication, not emphasis.
+                if (end > from && !line[from].isWhitespace()) {
+                    append(marker)
+                    pushStyle(
+                        if (double) {
+                            SpanStyle(color = palette.type, fontWeight = FontWeight.Bold)
+                        } else {
+                            SpanStyle(color = palette.function, fontStyle = FontStyle.Italic)
+                        },
+                    )
+                    append(line.substring(from, end))
+                    pop()
+                    append(marker)
+                    i = end + marker.length
+                    continue
+                }
+            }
+            if (c == '[') {
+                val close = line.indexOf(']', i + 1)
+                if (close > i && close + 1 < line.length && line[close + 1] == '(') {
+                    val paren = line.indexOf(')', close + 2)
+                    if (paren > close) {
+                        append('[')
+                        pushStyle(SpanStyle(color = palette.function))
+                        append(line.substring(i + 1, close))
+                        pop()
+                        append(']')
+                        append('(')
+                        pushStyle(SpanStyle(color = palette.comment))
+                        append(line.substring(close + 2, paren))
+                        pop()
+                        append(')')
+                        i = paren + 1
+                        continue
+                    }
+                }
+            }
+            append(c)
+            i++
+        }
+    }
+    return styled to false
+}

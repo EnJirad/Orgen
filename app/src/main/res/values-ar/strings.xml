@@ -12,6 +12,7 @@
     <string name="tab_terminal">الطرفية</string>
     <string name="tab_changes">التغييرات</string>
     <string name="tab_preview">معاينة</string>
+    <string name="tab_swarms">Swarms</string>
 
     <!-- Common Actions -->
     <string name="action_ok">موافق</string>

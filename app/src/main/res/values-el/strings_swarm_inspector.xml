@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI Swarms inspector: live per-agent status, the task queue and the per-agent editor.
+-->
+<resources>
+    <string name="sw_title">AI Swarms</string>
+    <string name="sw_subtitle">Ζωντανή κατάσταση κάθε agent της ομάδας</string>
+    <string name="sw_live_since">Εκτελείται εδώ και %1$s</string>
+    <string name="sw_no_run_yet">Δεν έχει γίνει ακόμη εκτέλεση. Η κατάσταση θα εμφανιστεί εδώ μόλις ξεκινήσει η ομάδα.</string>
+    <string name="sw_metric_agents">agents</string>
+    <string name="sw_metric_tasks">εργασίες</string>
+    <string name="sw_metric_tokens">tokens</string>
+    <string name="sw_mode_chip">Λειτουργία Swarms</string>
+    <string name="sw_open_team_settings">Ρυθμίσεις ομάδας</string>
+    <string name="sw_stop_team">Διακοπή ομάδας</string>
+    <string name="sw_status_idle">Αδρανές</string>
+    <string name="sw_status_planning">Σχεδιασμός</string>
+    <string name="sw_status_running">Σε εκτέλεση</string>
+    <string name="sw_status_merging">Συγχώνευση</string>
+    <string name="sw_status_completed">Ολοκληρώθηκε</string>
+    <string name="sw_status_failed">Απέτυχε</string>
+    <string name="sw_status_cancelled">Ακυρώθηκε</string>
+    <string name="sw_status_done">Έτοιμο</string>
+    <string name="sw_worker_pending">Σε αναμονή</string>
+    <string name="sw_worker_running">Σε εκτέλεση</string>
+    <string name="sw_worker_completed">Έτοιμο</string>
+    <string name="sw_worker_failed">Απέτυχε</string>
+    <string name="sw_worker_cancelled">Ακυρώθηκε</string>
+    <string name="sw_role_lead">Lead</string>
+    <string name="sw_role_worker">Worker</string>
+    <string name="sw_agents_title">Agents</string>
+    <string name="sw_agents_count">%1$d στην ομάδα</string>
+    <string name="sw_working_now">Εκτελεί τώρα · %1$s</string>
+    <string name="sw_last_task">Τελευταία εργασία · %1$s</string>
+    <string name="sw_waiting_plan">Αναμονή για το σχέδιο του Lead…</string>
+    <string name="sw_no_task_yet">Δεν έχει ανατεθεί εργασία ακόμη</string>
+    <string name="sw_updated_ago">Ενημερώθηκε %1$s</string>
+    <string name="sw_field_role">Ρόλος</string>
+    <string name="sw_field_tools">Εργαλεία</string>
+    <string name="sw_field_timeout">Χρονικό όριο</string>
+    <string name="sw_field_attempts">Απόπειρες</string>
+    <string name="sw_field_tasks_done">Εργασίες που έγιναν</string>
+    <string name="sw_field_tokens">Tokens</string>
+    <string name="sw_field_duration">Διάρκεια</string>
+    <string name="sw_field_brief">Οδηγία</string>
+    <string name="sw_brief_empty">Χωρίς οδηγία. Το Lead καθορίζει την εργασία αυτού του agent.</string>
+    <string name="sw_default_value">Προεπιλογή</string>
+    <string name="sw_minutes">%1$d λεπ</string>
+    <string name="sw_edit_agent">Επεξεργασία agent</string>
+    <string name="sw_field_name">Όνομα</string>
+    <string name="sw_field_model">Μοντέλο</string>
+    <string name="sw_field_timeout_minutes">Χρονικό όριο (λεπτά)</string>
+    <string name="sw_editor_title">Επεξεργασία %1$s</string>
+    <string name="sw_editor_note">Οι αλλαγές ισχύουν στην επόμενη εκτέλεση. Ένας agent που τρέχει κρατά τις ρυθμίσεις με τις οποίες ξεκίνησε.</string>
+    <string name="sw_save">Αποθήκευση</string>
+    <string name="sw_queue_title">Ουρά εργασιών</string>
+    <string name="sw_queue_progress">%1$d από %2$d έτοιμες</string>
+    <string name="sw_task_queued">Σε ουρά</string>
+    <string name="sw_task_running">Σε εκτέλεση</string>
+    <string name="sw_task_done">Έτοιμη</string>
+    <string name="sw_task_failed">Απέτυχε</string>
+    <string name="sw_gaps_title">Ημιτελής εργασία</string>
+    <string name="sw_blocker">Σταμάτησε επειδή</string>
+    <string name="sw_planner_fallback">Πηγή σχεδίου</string>
+    <string name="sw_usage_title">Χρήση ομάδας</string>
+    <string name="sw_usage_input">Είσοδος</string>
+    <string name="sw_usage_output">Έξοδος</string>
+    <string name="sw_usage_agents">Agents</string>
+    <string name="sw_empty_title">Δεν υπάρχουν agents σε αυτή την ομάδα</string>
+    <string name="sw_empty_body">Προσθέστε ένα Lead και τουλάχιστον έναν Worker για να χρησιμοποιήσετε Swarms σε αυτή τη συνομιλία.</string>
+    <string name="sw_disabled_title">Το Swarms είναι ανενεργό</string>
+    <string name="sw_disabled_body">Ενεργοποιήστε το Swarms για να δημιουργήσετε Lead και Worker σε αυτή τη συνομιλία.</string>
+    <string name="sw_enable">Ενεργοποίηση Swarms</string>
+    <string name="sw_footer_hint">Η κατάσταση προέρχεται από τον coordinator. Κάθε agent έχει το δικό του παράθυρο context.</string>
+    <string name="sw_expand_agent">Εμφάνιση λεπτομερειών agent</string>
+    <string name="sw_collapse_agent">Απόκρυψη λεπτομερειών agent</string>
+</resources>

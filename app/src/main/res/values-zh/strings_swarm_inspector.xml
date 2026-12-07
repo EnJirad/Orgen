@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI Swarms inspector: live per-agent status, the task queue and the per-agent editor.
+-->
+<resources>
+    <string name="sw_title">AI Swarms</string>
+    <string name="sw_subtitle">团队中每个 Agent 的实时状态</string>
+    <string name="sw_live_since">已运行 %1$s</string>
+    <string name="sw_no_run_yet">尚未运行。团队一开始工作，实时状态就会显示在这里。</string>
+    <string name="sw_metric_agents">个 Agent</string>
+    <string name="sw_metric_tasks">项任务</string>
+    <string name="sw_metric_tokens">Token</string>
+    <string name="sw_mode_chip">Swarms 模式</string>
+    <string name="sw_open_team_settings">团队设置</string>
+    <string name="sw_stop_team">停止团队</string>
+    <string name="sw_status_idle">空闲</string>
+    <string name="sw_status_planning">规划中</string>
+    <string name="sw_status_running">运行中</string>
+    <string name="sw_status_merging">合并中</string>
+    <string name="sw_status_completed">已完成</string>
+    <string name="sw_status_failed">失败</string>
+    <string name="sw_status_cancelled">已取消</string>
+    <string name="sw_status_done">完成</string>
+    <string name="sw_worker_pending">等待中</string>
+    <string name="sw_worker_running">运行中</string>
+    <string name="sw_worker_completed">完成</string>
+    <string name="sw_worker_failed">失败</string>
+    <string name="sw_worker_cancelled">已取消</string>
+    <string name="sw_role_lead">Lead</string>
+    <string name="sw_role_worker">Worker</string>
+    <string name="sw_agents_title">Agent 列表</string>
+    <string name="sw_agents_count">团队共 %1$d 个</string>
+    <string name="sw_working_now">正在执行 · %1$s</string>
+    <string name="sw_last_task">上一个任务 · %1$s</string>
+    <string name="sw_waiting_plan">正在等待 Lead 制定计划…</string>
+    <string name="sw_no_task_yet">尚未分配任务</string>
+    <string name="sw_updated_ago">%1$s 更新</string>
+    <string name="sw_field_role">角色</string>
+    <string name="sw_field_tools">工具</string>
+    <string name="sw_field_timeout">超时</string>
+    <string name="sw_field_attempts">尝试次数</string>
+    <string name="sw_field_tasks_done">已完成任务</string>
+    <string name="sw_field_tokens">Token</string>
+    <string name="sw_field_duration">耗时</string>
+    <string name="sw_field_brief">任务说明</string>
+    <string name="sw_brief_empty">暂无说明，由 Lead 决定这个 Agent 的工作。</string>
+    <string name="sw_default_value">默认</string>
+    <string name="sw_minutes">%1$d 分钟</string>
+    <string name="sw_edit_agent">编辑 Agent</string>
+    <string name="sw_field_name">名称</string>
+    <string name="sw_field_model">模型</string>
+    <string name="sw_field_timeout_minutes">超时（分钟）</string>
+    <string name="sw_editor_title">编辑 %1$s</string>
+    <string name="sw_editor_note">修改将在下一次运行时生效。正在运行的 Agent 会保留启动时的设置。</string>
+    <string name="sw_save">保存</string>
+    <string name="sw_queue_title">任务队列</string>
+    <string name="sw_queue_progress">已完成 %1$d / %2$d</string>
+    <string name="sw_task_queued">排队中</string>
+    <string name="sw_task_running">运行中</string>
+    <string name="sw_task_done">完成</string>
+    <string name="sw_task_failed">失败</string>
+    <string name="sw_gaps_title">未完成的工作</string>
+    <string name="sw_blocker">停止原因</string>
+    <string name="sw_planner_fallback">计划来源</string>
+    <string name="sw_usage_title">团队用量</string>
+    <string name="sw_usage_input">输入</string>
+    <string name="sw_usage_output">输出</string>
+    <string name="sw_usage_agents">Agent</string>
+    <string name="sw_empty_title">这个团队还没有 Agent</string>
+    <string name="sw_empty_body">添加一个 Lead 和至少一个 Worker，即可在此对话中使用 Swarms。</string>
+    <string name="sw_disabled_title">Swarms 已关闭</string>
+    <string name="sw_disabled_body">开启 Swarms 即可为此对话创建 Lead 和 Worker。</string>
+    <string name="sw_enable">开启 Swarms</string>
+    <string name="sw_footer_hint">状态来自协调器。每个 Agent 都有独立的上下文窗口。</string>
+    <string name="sw_expand_agent">显示 Agent 详情</string>
+    <string name="sw_collapse_agent">隐藏 Agent 详情</string>
+</resources>

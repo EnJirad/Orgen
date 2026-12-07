@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI Swarms inspector: live per-agent status, the task queue and the per-agent editor.
+-->
+<resources>
+    <string name="sw_title">AI Swarms</string>
+    <string name="sw_subtitle">टीम के हर एजेंट की रीयल-टाइम स्थिति</string>
+    <string name="sw_live_since">%1$s से चल रहा है</string>
+    <string name="sw_no_run_yet">अभी कोई रन नहीं हुआ। टीम शुरू होते ही स्थिति यहाँ दिखेगी।</string>
+    <string name="sw_metric_agents">एजेंट</string>
+    <string name="sw_metric_tasks">कार्य</string>
+    <string name="sw_metric_tokens">टोकन</string>
+    <string name="sw_mode_chip">Swarms मोड</string>
+    <string name="sw_open_team_settings">टीम सेटिंग्स</string>
+    <string name="sw_stop_team">टीम रोकें</string>
+    <string name="sw_status_idle">निष्क्रिय</string>
+    <string name="sw_status_planning">योजना बन रही है</string>
+    <string name="sw_status_running">चल रहा है</string>
+    <string name="sw_status_merging">मर्ज हो रहा है</string>
+    <string name="sw_status_completed">पूरा हुआ</string>
+    <string name="sw_status_failed">विफल</string>
+    <string name="sw_status_cancelled">रद्द</string>
+    <string name="sw_status_done">पूर्ण</string>
+    <string name="sw_worker_pending">प्रतीक्षारत</string>
+    <string name="sw_worker_running">चल रहा है</string>
+    <string name="sw_worker_completed">पूर्ण</string>
+    <string name="sw_worker_failed">विफल</string>
+    <string name="sw_worker_cancelled">रद्द</string>
+    <string name="sw_role_lead">Lead</string>
+    <string name="sw_role_worker">Worker</string>
+    <string name="sw_agents_title">एजेंट</string>
+    <string name="sw_agents_count">टीम में %1$d</string>
+    <string name="sw_working_now">अभी यह कर रहा है · %1$s</string>
+    <string name="sw_last_task">पिछला कार्य · %1$s</string>
+    <string name="sw_waiting_plan">Lead की योजना की प्रतीक्षा…</string>
+    <string name="sw_no_task_yet">अभी कोई कार्य नहीं सौंपा गया</string>
+    <string name="sw_updated_ago">%1$s अपडेट</string>
+    <string name="sw_field_role">भूमिका</string>
+    <string name="sw_field_tools">टूल्स</string>
+    <string name="sw_field_timeout">समय-सीमा</string>
+    <string name="sw_field_attempts">प्रयास</string>
+    <string name="sw_field_tasks_done">पूरे कार्य</string>
+    <string name="sw_field_tokens">टोकन</string>
+    <string name="sw_field_duration">अवधि</string>
+    <string name="sw_field_brief">निर्देश</string>
+    <string name="sw_brief_empty">कोई निर्देश नहीं। इस एजेंट का काम Lead तय करता है।</string>
+    <string name="sw_default_value">डिफ़ॉल्ट</string>
+    <string name="sw_minutes">%1$d मिनट</string>
+    <string name="sw_edit_agent">एजेंट संपादित करें</string>
+    <string name="sw_field_name">नाम</string>
+    <string name="sw_field_model">मॉडल</string>
+    <string name="sw_field_timeout_minutes">समय-सीमा (मिनट)</string>
+    <string name="sw_editor_title">%1$s संपादित करें</string>
+    <string name="sw_editor_note">बदलाव अगले रन पर लागू होंगे। चल रहा एजेंट अपनी शुरुआती सेटिंग्स रखता है।</string>
+    <string name="sw_save">सहेजें</string>
+    <string name="sw_queue_title">कार्य कतार</string>
+    <string name="sw_queue_progress">%1$d / %2$d पूर्ण</string>
+    <string name="sw_task_queued">कतार में</string>
+    <string name="sw_task_running">चल रहा है</string>
+    <string name="sw_task_done">पूर्ण</string>
+    <string name="sw_task_failed">विफल</string>
+    <string name="sw_gaps_title">अधूरा काम</string>
+    <string name="sw_blocker">रुका क्योंकि</string>
+    <string name="sw_planner_fallback">योजना का स्रोत</string>
+    <string name="sw_usage_title">टीम उपयोग</string>
+    <string name="sw_usage_input">इनपुट</string>
+    <string name="sw_usage_output">आउटपुट</string>
+    <string name="sw_usage_agents">एजेंट</string>
+    <string name="sw_empty_title">इस टीम में कोई एजेंट नहीं</string>
+    <string name="sw_empty_body">इस चैट में Swarms चलाने के लिए एक Lead और कम से कम एक Worker जोड़ें।</string>
+    <string name="sw_disabled_title">Swarms बंद है</string>
+    <string name="sw_disabled_body">इस चैट के लिए Lead और Worker बनाने हेतु Swarms चालू करें।</string>
+    <string name="sw_enable">Swarms चालू करें</string>
+    <string name="sw_footer_hint">स्थिति कोऑर्डिनेटर से आती है। हर एजेंट का अपना कॉन्टेक्स्ट विंडो होता है।</string>
+    <string name="sw_expand_agent">एजेंट विवरण दिखाएँ</string>
+    <string name="sw_collapse_agent">एजेंट विवरण छिपाएँ</string>
+</resources>

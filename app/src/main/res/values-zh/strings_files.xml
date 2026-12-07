@@ -28,4 +28,7 @@
     <plurals name="fm_uploaded">
         <item quantity="other">已上传 %1$d 个文件</item>
     </plurals>
+    <string name="fv_mode_view">查看</string>
+    <string name="fv_mode_edit">编辑</string>
+    <string name="fv_mode_locked">此文件只能查看</string>
 </resources>

@@ -72,6 +72,7 @@ class SwarmCoordinator(
                 status = SwarmRunStatus.CANCELLED,
                 phaseLabel = "cancelled",
                 finishedAtMillis = clock(),
+                taskProgress = settleUnfinishedTasks(_state.value.taskProgress),
             )
         }
     }
@@ -104,6 +105,7 @@ class SwarmCoordinator(
         //    The graph is then coordinated so two tasks that edit the same file never run at the
         //    same time: parallel work stays real, but it can no longer overwrite itself.
         val assigned = SwarmTeamPlan.serializeSharedFiles(assignTasks(graph, config))
+        val now = clock()
         _state.value = _state.value.copy(
             taskGraph = assigned,
             status = SwarmRunStatus.RUNNING,
@@ -115,6 +117,10 @@ class SwarmCoordinator(
                     status = SwarmWorkerStatus.PENDING,
                 )
             },
+            // The whole plan is queued up front, so the inspector can show planned work that has
+            // not started yet instead of an empty list that looks broken.
+            taskProgress = assigned.tasks.associate { it.id to SwarmTaskProgress.QUEUED },
+            startedAtMillis = _state.value.startedAtMillis.takeIf { it > 0L } ?: now,
         )
 
         // 3. Run the graph; the scheduler admits ready tasks concurrently.
@@ -182,6 +188,9 @@ class SwarmCoordinator(
             leadSummary = summary,
             gaps = gaps,
             finishedAtMillis = clock(),
+            // A skipped task is not queued any more once the run is over; saying so keeps the
+            // inspector's per-task rows honest about work that was never done.
+            taskProgress = settleUnfinishedTasks(_state.value.taskProgress),
         )
         _state.value = completed
         return completed
@@ -203,7 +212,8 @@ class SwarmCoordinator(
                 status = SwarmTaskStatus.FAILED,
                 error = "task has no member",
             )
-        markWorker(member.id, SwarmWorkerStatus.RUNNING)
+        markWorker(member.id, SwarmWorkerStatus.RUNNING, task = task)
+        markTask(task.id, SwarmTaskProgress.RUNNING)
         val outcome = try {
             var attempt = executor.runTask(member, task, outputs.toMap(), config)
             // A worker that failed for a recoverable reason gets one repair attempt with its own
@@ -239,10 +249,15 @@ class SwarmCoordinator(
         if (outcome.succeeded) {
             outputs[task.id] = outcome.output
         }
+        markTask(
+            taskId = task.id,
+            progress = if (outcome.succeeded) SwarmTaskProgress.DONE else SwarmTaskProgress.FAILED,
+        )
         markWorker(
             memberId = member.id,
             status = if (outcome.succeeded) SwarmWorkerStatus.COMPLETED else SwarmWorkerStatus.FAILED,
             outcome = outcome,
+            task = task,
         )
         return outcome
     }
@@ -289,15 +304,64 @@ class SwarmCoordinator(
         )
     }
 
-    private fun markWorker(memberId: String, status: SwarmWorkerStatus, outcome: SwarmWorkerResult? = null) {
+    /**
+     * Publishes a worker's state.
+     *
+     * [task] is what the worker is running (or just ran), so the inspector can answer "this agent is
+     * doing X right now" straight from the coordinator instead of inventing a status in the UI.
+     */
+    private fun markWorker(
+        memberId: String,
+        status: SwarmWorkerStatus,
+        outcome: SwarmWorkerResult? = null,
+        task: SwarmTask? = null,
+    ) {
         _state.update { current ->
             val previous = current.workers[memberId] ?: SwarmWorkerResult(memberId = memberId, status = status)
-            val merged = outcome ?: previous.copy(status = status)
-            current.copy(workers = current.workers + (memberId to merged.copy(memberId = memberId, status = status)))
+            val now = clock()
+            val merged = if (outcome != null) {
+                outcome.copy(
+                    memberId = memberId,
+                    status = status,
+                    // The task that just finished stays on the row, so a completed worker still says
+                    // what it did rather than going blank.
+                    currentTaskTitle = task?.title ?: previous.currentTaskTitle,
+                    currentTaskDetail = task?.detail ?: previous.currentTaskDetail,
+                    tasksCompleted = previous.tasksCompleted +
+                        if (status == SwarmWorkerStatus.COMPLETED) 1 else 0,
+                    // Keep the first start time this worker ever had; the outcome of a later task
+                    // must not reset the clock the inspector is showing.
+                    startedAtMillis = outcome.startedAtMillis.takeIf { it > 0L }
+                        ?: previous.startedAtMillis,
+                    updatedAtMillis = now,
+                )
+            } else {
+                previous.copy(
+                    memberId = memberId,
+                    status = status,
+                    currentTaskTitle = task?.title ?: previous.currentTaskTitle,
+                    currentTaskDetail = task?.detail ?: previous.currentTaskDetail,
+                    startedAtMillis = previous.startedAtMillis.takeIf { it > 0L }
+                        ?: if (status == SwarmWorkerStatus.RUNNING) now else 0L,
+                    updatedAtMillis = now,
+                )
+            }
+            current.copy(workers = current.workers + (memberId to merged))
         }
     }
 
-    private fun markWorker(memberId: String, status: SwarmWorkerStatus, outcome: SwarmTaskOutcome) {
+    /**
+     * Publishes a finished task's outcome on its worker.
+     *
+     * The task outcome is the coordinator's own currency; converting it here keeps the single
+     * state-writing path above and lets a repair attempt keep the original task id.
+     */
+    private fun markWorker(
+        memberId: String,
+        status: SwarmWorkerStatus,
+        outcome: SwarmTaskOutcome,
+        task: SwarmTask? = null,
+    ) {
         markWorker(
             memberId = memberId,
             status = status,
@@ -311,8 +375,31 @@ class SwarmCoordinator(
                 inputTokens = outcome.inputTokens,
                 outputTokens = outcome.outputTokens,
             ),
+            task = task,
         )
     }
+
+    /** Publishes where one task of the plan stands, so the inspector's queue stays truthful. */
+    private fun markTask(taskId: String, progress: SwarmTaskProgress) {
+        _state.update { current ->
+            current.copy(taskProgress = current.taskProgress + (taskId to progress))
+        }
+    }
+
+    /**
+     * Marks still-pending work as failed once the run is over.
+     *
+     * [SwarmTaskProgress] has no "cancelled" value, and a task the team never got to is not still
+     * queued: reporting it as failed is the honest reading for a finished or stopped run.
+     */
+    private fun settleUnfinishedTasks(progress: Map<String, SwarmTaskProgress>): Map<String, SwarmTaskProgress> =
+        progress.mapValues { (_, state) ->
+            if (state == SwarmTaskProgress.QUEUED || state == SwarmTaskProgress.RUNNING) {
+                SwarmTaskProgress.FAILED
+            } else {
+                state
+            }
+        }
 
     private fun finishFailed(reason: String, schedule: SwarmScheduleResult? = null): SwarmRunState {
         val cleared = _state.value.workers.mapValues { (_, result) ->
@@ -328,6 +415,9 @@ class SwarmCoordinator(
             blockerReason = reason,
             finishedAtMillis = clock(),
             workers = cleared,
+            // Work that never ran is settled too, so the inspector does not leave rows spinning on
+            // a run that is already over.
+            taskProgress = settleUnfinishedTasks(_state.value.taskProgress),
         )
         _state.value = failed
         return failed
@@ -338,6 +428,7 @@ class SwarmCoordinator(
             status = SwarmRunStatus.CANCELLED,
             phaseLabel = "cancelled",
             finishedAtMillis = clock(),
+            taskProgress = settleUnfinishedTasks(_state.value.taskProgress),
         )
         _state.value = cancelledState
         return cancelledState

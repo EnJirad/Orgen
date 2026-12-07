@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI Swarms inspector: live per-agent status, the task queue and the per-agent editor.
+  Kept in its own file so the inspector's keys never collide with the chat tool strings.
+-->
+<resources>
+    <string name="sw_title">AI Swarms</string>
+    <string name="sw_subtitle">Live status of every agent on the team</string>
+    <string name="sw_live_since">Running for %1$s</string>
+    <string name="sw_no_run_yet">No run yet. The live team status appears here the moment a run starts.</string>
+    <string name="sw_metric_agents">agents</string>
+    <string name="sw_metric_tasks">tasks</string>
+    <string name="sw_metric_tokens">tokens</string>
+    <string name="sw_mode_chip">Swarms mode</string>
+    <string name="sw_open_team_settings">Team settings</string>
+    <string name="sw_stop_team">Stop team</string>
+    <string name="sw_status_idle">Idle</string>
+    <string name="sw_status_planning">Planning</string>
+    <string name="sw_status_running">Running</string>
+    <string name="sw_status_merging">Merging</string>
+    <string name="sw_status_completed">Completed</string>
+    <string name="sw_status_failed">Failed</string>
+    <string name="sw_status_cancelled">Cancelled</string>
+    <string name="sw_status_done">Done</string>
+    <string name="sw_worker_pending">Pending</string>
+    <string name="sw_worker_running">Running</string>
+    <string name="sw_worker_completed">Done</string>
+    <string name="sw_worker_failed">Failed</string>
+    <string name="sw_worker_cancelled">Cancelled</string>
+    <string name="sw_role_lead">Lead</string>
+    <string name="sw_role_worker">Worker</string>
+    <string name="sw_agents_title">Agents</string>
+    <string name="sw_agents_count">%1$d on the team</string>
+    <string name="sw_working_now">Working now · %1$s</string>
+    <string name="sw_last_task">Last task · %1$s</string>
+    <string name="sw_waiting_plan">Waiting for the Lead to publish a plan…</string>
+    <string name="sw_no_task_yet">No task assigned yet</string>
+    <string name="sw_updated_ago">Updated %1$s</string>
+    <string name="sw_field_role">Role</string>
+    <string name="sw_field_tools">Tools</string>
+    <string name="sw_field_timeout">Timeout</string>
+    <string name="sw_field_attempts">Attempts</string>
+    <string name="sw_field_tasks_done">Tasks done</string>
+    <string name="sw_field_tokens">Tokens</string>
+    <string name="sw_field_duration">Duration</string>
+    <string name="sw_field_brief">Brief</string>
+    <string name="sw_brief_empty">No brief. The Lead decides what this agent works on.</string>
+    <string name="sw_default_value">Default</string>
+    <string name="sw_minutes">%1$d min</string>
+    <string name="sw_edit_agent">Edit agent</string>
+    <string name="sw_field_name">Name</string>
+    <string name="sw_field_model">Model</string>
+    <string name="sw_field_timeout_minutes">Timeout (min)</string>
+    <string name="sw_editor_title">Edit %1$s</string>
+    <string name="sw_editor_note">Changes apply to the next run. An agent that is running keeps the settings it started with.</string>
+    <string name="sw_save">Save</string>
+    <string name="sw_queue_title">Task queue</string>
+    <string name="sw_queue_progress">%1$d of %2$d done</string>
+    <string name="sw_task_queued">Queued</string>
+    <string name="sw_task_running">Running</string>
+    <string name="sw_task_done">Done</string>
+    <string name="sw_task_failed">Failed</string>
+    <string name="sw_gaps_title">Unfinished work</string>
+    <string name="sw_blocker">Stopped because</string>
+    <string name="sw_planner_fallback">Plan source</string>
+    <string name="sw_usage_title">Team usage</string>
+    <string name="sw_usage_input">Input</string>
+    <string name="sw_usage_output">Output</string>
+    <string name="sw_usage_agents">Agents</string>
+    <string name="sw_empty_title">No agents on this team</string>
+    <string name="sw_empty_body">Add a Lead and at least one Worker to run Swarms in this chat.</string>
+    <string name="sw_disabled_title">Swarms are off</string>
+    <string name="sw_disabled_body">Turn on Swarms to create a Lead agent and Workers for this chat.</string>
+    <string name="sw_enable">Turn on Swarms</string>
+    <string name="sw_footer_hint">Status comes from the coordinator. Every agent keeps its own context window.</string>
+    <string name="sw_expand_agent">Show agent details</string>
+    <string name="sw_collapse_agent">Hide agent details</string>
+</resources>

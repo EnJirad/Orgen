@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI Swarms inspector: live per-agent status, the task queue and the per-agent editor.
+-->
+<resources>
+    <string name="sw_title">AI Swarms</string>
+    <string name="sw_subtitle">الحالة المباشرة لكل وكيل في الفريق</string>
+    <string name="sw_live_since">يعمل منذ %1$s</string>
+    <string name="sw_no_run_yet">لا يوجد تشغيل بعد. ستظهر حالة الفريق هنا بمجرد أن يبدأ.</string>
+    <string name="sw_metric_agents">وكلاء</string>
+    <string name="sw_metric_tasks">مهام</string>
+    <string name="sw_metric_tokens">رموز</string>
+    <string name="sw_mode_chip">وضع Swarms</string>
+    <string name="sw_open_team_settings">إعدادات الفريق</string>
+    <string name="sw_stop_team">إيقاف الفريق</string>
+    <string name="sw_status_idle">خامل</string>
+    <string name="sw_status_planning">جارٍ التخطيط</string>
+    <string name="sw_status_running">قيد التشغيل</string>
+    <string name="sw_status_merging">جارٍ الدمج</string>
+    <string name="sw_status_completed">مكتمل</string>
+    <string name="sw_status_failed">فشل</string>
+    <string name="sw_status_cancelled">أُلغي</string>
+    <string name="sw_status_done">تم</string>
+    <string name="sw_worker_pending">قيد الانتظار</string>
+    <string name="sw_worker_running">قيد التشغيل</string>
+    <string name="sw_worker_completed">تم</string>
+    <string name="sw_worker_failed">فشل</string>
+    <string name="sw_worker_cancelled">أُلغي</string>
+    <string name="sw_role_lead">Lead</string>
+    <string name="sw_role_worker">Worker</string>
+    <string name="sw_agents_title">الوكلاء</string>
+    <string name="sw_agents_count">%1$d في الفريق</string>
+    <string name="sw_working_now">ينفّذ الآن · %1$s</string>
+    <string name="sw_last_task">آخر مهمة · %1$s</string>
+    <string name="sw_waiting_plan">بانتظار خطة الوكيل Lead…</string>
+    <string name="sw_no_task_yet">لم تُسنَد مهمة بعد</string>
+    <string name="sw_updated_ago">حُدِّث %1$s</string>
+    <string name="sw_field_role">الدور</string>
+    <string name="sw_field_tools">الأدوات</string>
+    <string name="sw_field_timeout">المهلة</string>
+    <string name="sw_field_attempts">المحاولات</string>
+    <string name="sw_field_tasks_done">المهام المنجزة</string>
+    <string name="sw_field_tokens">الرموز</string>
+    <string name="sw_field_duration">المدة</string>
+    <string name="sw_field_brief">التعليمات</string>
+    <string name="sw_brief_empty">لا توجد تعليمات. الوكيل Lead يحدد عمل هذا الوكيل.</string>
+    <string name="sw_default_value">افتراضي</string>
+    <string name="sw_minutes">%1$d دقيقة</string>
+    <string name="sw_edit_agent">تعديل الوكيل</string>
+    <string name="sw_field_name">الاسم</string>
+    <string name="sw_field_model">النموذج</string>
+    <string name="sw_field_timeout_minutes">المهلة (دقيقة)</string>
+    <string name="sw_editor_title">تعديل %1$s</string>
+    <string name="sw_editor_note">تُطبَّق التغييرات في التشغيل التالي. الوكيل الذي يعمل الآن يحتفظ بالإعدادات التي بدأ بها.</string>
+    <string name="sw_save">حفظ</string>
+    <string name="sw_queue_title">قائمة المهام</string>
+    <string name="sw_queue_progress">%1$d من %2$d مكتملة</string>
+    <string name="sw_task_queued">في الانتظار</string>
+    <string name="sw_task_running">قيد التشغيل</string>
+    <string name="sw_task_done">تمت</string>
+    <string name="sw_task_failed">فشلت</string>
+    <string name="sw_gaps_title">عمل غير مكتمل</string>
+    <string name="sw_blocker">توقف لأن</string>
+    <string name="sw_planner_fallback">مصدر الخطة</string>
+    <string name="sw_usage_title">استخدام الفريق</string>
+    <string name="sw_usage_input">الإدخال</string>
+    <string name="sw_usage_output">الإخراج</string>
+    <string name="sw_usage_agents">الوكلاء</string>
+    <string name="sw_empty_title">لا يوجد وكلاء في هذا الفريق</string>
+    <string name="sw_empty_body">أضف وكيل Lead ووكيل Worker واحدًا على الأقل لاستخدام Swarms في هذه المحادثة.</string>
+    <string name="sw_disabled_title">Swarms مُعطّل</string>
+    <string name="sw_disabled_body">فعّل Swarms لإنشاء Lead وWorker لهذه المحادثة.</string>
+    <string name="sw_enable">تفعيل Swarms</string>
+    <string name="sw_footer_hint">تأتي الحالة من المنسّق. لكل وكيل نافذة سياق خاصة به.</string>
+    <string name="sw_expand_agent">إظهار تفاصيل الوكيل</string>
+    <string name="sw_collapse_agent">إخفاء تفاصيل الوكيل</string>
+</resources>

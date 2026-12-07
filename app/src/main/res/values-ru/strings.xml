@@ -12,6 +12,7 @@
     <string name="tab_terminal">Терминал</string>
     <string name="tab_changes">Изменения</string>
     <string name="tab_preview">Превью</string>
+    <string name="tab_swarms">Swarms</string>
 
     <!-- Common Actions -->
     <string name="action_ok">ОК</string>

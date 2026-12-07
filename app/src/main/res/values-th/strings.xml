@@ -12,6 +12,7 @@
     <string name="tab_terminal">เทอร์มินัล</string>
     <string name="tab_changes">การเปลี่ยนแปลง</string>
     <string name="tab_preview">เบราว์เซอร์</string>
+    <string name="tab_swarms">Swarms</string>
 
     <!-- Common Actions -->
     <string name="action_ok">ตกลง</string>

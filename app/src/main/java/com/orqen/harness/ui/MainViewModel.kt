@@ -2968,11 +2968,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(swarmConfig = normalized) }
     }
 
-    /** Cancels the running team; workers are cancelled through the coordinator's coroutine. */
+    /**
+     * Cancels the running team; workers are cancelled through the coordinator's coroutine.
+     *
+     * The turn's live fields are cleared with it, so canceling a team can never leave the chat
+     * stuck on a running spinner with no session behind it.
+     */
     fun cancelSwarmRun() {
         swarmJob?.cancel()
         swarmJob = null
-        _state.update { it.copy(swarmRun = null) }
+        _state.update { current ->
+            clearedRunState(finishWorkSegment(current, System.currentTimeMillis())).copy(
+                swarmRun = null,
+                isRunning = false,
+                liveThinking = false,
+            )
+        }
     }
 
     /** Live per-session context telemetry map; observed only by the compact context indicator. */
@@ -8629,11 +8640,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopTask() {
         val buildActive = cloudBuildJob?.isActive == true
+        // A running team is stopped by the same button: otherwise the panel would show a stopped
+        // chat while swarm workers kept burning tokens in the background.
+        val swarmActive = swarmJob?.isActive == true
         // The host is consulted as well as the screen state: the two can disagree — a task that
         // is reconnecting has no screen state of its own, and a stop that returns early here is
         // a stop button that does nothing.
         val hostBusy = AgentRunHost.isRunning || AgentRunHost.isResuming
-        if (!_state.value.isRunning && !buildActive && !hostBusy) return
+        if (!_state.value.isRunning && !buildActive && !hostBusy && !swarmActive) return
+        if (swarmActive) {
+            swarmJob?.cancel()
+            swarmJob = null
+        }
         steeringToFollowUp = false
         pendingFollowUps.clear()
         _state.update { current ->

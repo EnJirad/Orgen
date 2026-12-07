@@ -33,4 +33,7 @@
         <item quantity="many">تم رفع %1$d ملفًا</item>
         <item quantity="other">تم رفع %1$d ملف</item>
     </plurals>
+    <string name="fv_mode_view">عرض</string>
+    <string name="fv_mode_edit">تعديل</string>
+    <string name="fv_mode_locked">يمكن عرض هذا الملف فقط</string>
 </resources>

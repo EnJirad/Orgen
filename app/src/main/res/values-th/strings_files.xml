@@ -29,4 +29,7 @@
         <item quantity="one">อัปโหลดแล้ว %1$d ไฟล์</item>
         <item quantity="other">อัปโหลดแล้ว %1$d ไฟล์</item>
     </plurals>
+    <string name="fv_mode_view">ดู</string>
+    <string name="fv_mode_edit">แก้ไข</string>
+    <string name="fv_mode_locked">ไฟล์นี้ดูได้อย่างเดียว</string>
 </resources>

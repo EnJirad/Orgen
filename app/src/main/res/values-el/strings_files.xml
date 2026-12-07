@@ -29,4 +29,7 @@
         <item quantity="one">Μεταφορτώθηκε %1$d αρχείο</item>
         <item quantity="other">Μεταφορτώθηκαν %1$d αρχεία</item>
     </plurals>
+    <string name="fv_mode_view">Προβολή</string>
+    <string name="fv_mode_edit">Επεξεργασία</string>
+    <string name="fv_mode_locked">Αυτό το αρχείο είναι μόνο για προβολή</string>
 </resources>
