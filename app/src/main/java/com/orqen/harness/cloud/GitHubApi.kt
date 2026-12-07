@@ -28,6 +28,21 @@ interface GitHubApi {
     fun downloadArtifact(token: String, downloadUrl: String): ByteArray
 
     /**
+     * Streams an artifact archive straight to [target] instead of materialising it in
+     * memory. A release APK archive is tens of megabytes, so the in-memory path can
+     * exhaust the heap on a low-end phone.
+     *
+     * The default keeps older clients working; [GitHubApiClient] overrides it with a
+     * real streamed copy.
+     */
+    fun downloadArtifactToFile(token: String, downloadUrl: String, target: File): Boolean {
+        val bytes = downloadArtifact(token, downloadUrl)
+        target.parentFile?.mkdirs()
+        target.writeBytes(bytes)
+        return target.length() > 0L
+    }
+
+    /**
      * Starts a `workflow_dispatch` run for [workflowId] on [ref].
      *
      * Used when a push does not queue a run by itself — because the workflow filters
@@ -199,6 +214,52 @@ class GitHubRestApi(
     override fun downloadArtifact(token: String, downloadUrl: String): ByteArray =
         download(downloadUrl, token)
 
+    /**
+     * Copies the artifact archive to [target] without buffering it in heap memory.
+     * GitHub answers with a redirect to a signed blob host that must not receive the
+     * API token, mirroring [download].
+     */
+    override fun downloadArtifactToFile(token: String, downloadUrl: String, target: File): Boolean {
+        val first = open(downloadUrl, token, redirect = true)
+        val status = first.responseCode
+        val connection = if (status in 300..399) {
+            val location = first.getHeaderField("Location")
+            first.disconnect()
+            if (location.isNullOrBlank()) {
+                throw GitHubApiException(status, "GitHub returned a redirect without a location")
+            }
+            open(location, token = null, redirect = false)
+        } else {
+            first
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val body = connection.errorStream?.let { stream ->
+                    runCatching { stream.use { it.readBytes().decodeToString().take(500) } }.getOrNull()
+                }.orEmpty()
+                throw errorFor(code, body)
+            }
+            target.parentFile?.mkdirs()
+            val temporary = File(target.parentFile, ".${target.name}.part")
+            try {
+                connection.inputStream.use { input ->
+                    temporary.outputStream().buffered().use { output -> input.copyTo(output, DEFAULT_BUFFER_SIZE) }
+                }
+                if (temporary.length() <= 0L) return false
+                if (!temporary.renameTo(target)) {
+                    temporary.copyTo(target, overwrite = true)
+                    temporary.delete()
+                }
+            } finally {
+                temporary.delete()
+            }
+            return target.length() > 0L
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     override fun dispatchWorkflow(token: String, fullName: String, workflowId: Long, ref: String) {
         val body = JSONObject().put("ref", ref).toString().toByteArray()
         request(
@@ -366,6 +427,7 @@ class GitHubRestApi(
         runStartedAt = optString("run_started_at").takeIf(String::isNotBlank),
         workflowName = optString("name").takeIf(String::isNotBlank),
         event = optString("event").takeIf(String::isNotBlank),
+        runAttempt = optInt("run_attempt", 1).coerceAtLeast(1),
     )
 }
 
@@ -405,10 +467,17 @@ object ArtifactExtractor {
         val metadataJson: String?,
     )
 
-    fun extractApk(zipBytes: ByteArray): Extracted? {
+    fun extractApk(zipBytes: ByteArray): Extracted? =
+        java.util.zip.ZipInputStream(zipBytes.inputStream().buffered()).use { archive -> extractApk(archive) }
+
+    /** Streams the archive from disk so a large artifact never has to be held in heap. */
+    fun extractApk(archiveFile: File): Extracted? =
+        java.util.zip.ZipInputStream(archiveFile.inputStream().buffered()).use { archive -> extractApk(archive) }
+
+    private fun extractApk(archive: java.util.zip.ZipInputStream): Extracted? {
         var apk: Pair<String, ByteArray>? = null
         var metadata: String? = null
-        java.util.zip.ZipInputStream(zipBytes.inputStream().buffered()).use { archive ->
+        run {
             while (true) {
                 val entry = archive.nextEntry ?: break
                 if (entry.isDirectory) continue

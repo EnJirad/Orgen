@@ -115,25 +115,46 @@ class CloudBuildEngine(
         repository: ProjectRepository,
         root: File,
     ): CloudBuildRecord? {
-        val token = runCatching { tokenProvider.token() }.getOrNull() ?: return null
+        val token = runCatching { tokenProvider.token() }.getOrNull() ?: return store.loadRecord(projectId)
+        val current = store.loadRecord(projectId)
+        val polledAt = clock()
         val triggerInfo = WorkflowTriggerInspector.inspect(root, repository.workflowFile)
         val workflowId = runCatching { api.workflowId(token, repository.fullName, triggerInfo.workflowPath) }.getOrNull()
-        val runs = runCatching {
+
+        val runsResult = runCatching {
             api.latestWorkflowRuns(token, repository.fullName, workflowId, repository.defaultBranch)
-        }.getOrDefault(emptyList())
-        if (runs.isEmpty()) return store.loadRecord(projectId)
+        }
+        val syncFailure = runsResult.exceptionOrNull()
+        if (syncFailure != null) {
+            if (syncFailure is CancellationException) throw syncFailure
+            // Never keep a spinner turning when GitHub could not be reached: record the
+            // real reason so the Build Manager can say the status could not be synced.
+            return persistSyncFailure(projectId, repository, current, syncFailure, polledAt)
+        }
 
-        val current = store.loadRecord(projectId)
-        val inFlight = runs.firstOrNull { it.inProgress || it.status.equals("queued", ignoreCase = true) }
-        val latestSucceeded = runs.firstOrNull { it.succeeded }
-        val newest = runs.maxByOrNull { it.id }
+        val runs = runsResult.getOrThrow()
+        val confirmed = (current ?: CloudBuildRecord(projectId = projectId, status = CloudBuildStatus.IDLE)).copy(
+            repositoryFullName = current?.repositoryFullName ?: repository.fullName,
+            branch = current?.branch ?: repository.defaultBranch,
+            lastPollAtMillis = polledAt,
+            lastSuccessfulSyncAtMillis = polledAt,
+            syncError = null,
+            syncRetryCount = 0,
+        )
+        if (runs.isEmpty()) {
+            store.saveRecord(confirmed)
+            return confirmed
+        }
 
-        // 1. If a build is currently running on GitHub Actions, reflect it live immediately.
+        // Bind the decision to the commit Orqen actually pushed; fall back to the
+        // branch listing only while that commit has no run of its own.
+        val preferredSha = current?.headSha?.takeIf(String::isNotBlank) ?: repository.lastPushedSha
+        val selection = WorkflowRunSelector.select(runs, preferredSha, current?.runId)
+
+        // 1. A run for this commit is still going: reflect it live.
+        val inFlight = selection.inFlight
         if (inFlight != null) {
-            val synced = CloudBuildRecord(
-                projectId = projectId,
-                chatId = current?.chatId,
-                taskId = current?.taskId,
+            val synced = confirmed.copy(
                 status = if (inFlight.inProgress) CloudBuildStatus.BUILDING_APK else CloudBuildStatus.WAITING_FOR_ACTIONS,
                 message = "GitHub Actions run #${inFlight.runNumber} is building",
                 messageKey = if (inFlight.inProgress) CloudMessageKey.BUILDING_RUN else CloudMessageKey.WAITING_FOR_ACTIONS,
@@ -145,83 +166,158 @@ class CloudBuildEngine(
                 headSha = inFlight.headSha,
                 runNumber = inFlight.runNumber,
                 runHtmlUrl = inFlight.htmlUrl,
-                updatedAtMillis = clock(),
+                startedAtMillis = current?.startedAtMillis?.takeIf { current.runId == inFlight.id } ?: polledAt,
+                finishedAtMillis = null,
+                lastError = null,
+                blockedReason = null,
+                updatedAtMillis = polledAt,
+            )
+            store.saveRecord(synced)
+            onProgress(
+                CloudBuildProgress(
+                    projectId = projectId,
+                    status = synced.status,
+                    message = synced.message,
+                    messageKey = synced.messageKey,
+                    messageArgs = synced.messageArgs,
+                    runId = synced.runId,
+                    headSha = synced.headSha,
+                    runNumber = synced.runNumber,
+                    runHtmlUrl = synced.runHtmlUrl,
+                    record = synced,
+                ),
+            )
+            return synced
+        }
+
+        val finished = selection.finished
+        // 2. The newest finished run for this commit did not succeed: report the real
+        //    conclusion. Never fall back to an older commit's success.
+        if (finished != null && !finished.succeeded) {
+            val synced = confirmed.copy(
+                status = CloudBuildStatus.FAILED,
+                message = "GitHub Actions run #${finished.runNumber} ${finished.conclusionLabel}",
+                messageKey = CloudMessageKey.RUN_FAILED,
+                messageArgs = listOf(finished.runNumber.toString()),
+                repositoryFullName = repository.fullName,
+                branch = repository.defaultBranch,
+                runId = finished.id,
+                workflowId = finished.workflowId.takeIf { it > 0L } ?: workflowId,
+                headSha = finished.headSha,
+                runNumber = finished.runNumber,
+                runHtmlUrl = finished.htmlUrl,
+                finishedAtMillis = polledAt,
+                lastError = null,
+                updatedAtMillis = polledAt,
             )
             store.saveRecord(synced)
             return synced
         }
 
-        // 2. Prefer the latest successful run if it is newer than the saved record, or if the
-        //    saved record was stuck in FAILED/BLOCKED/IDLE or missing its verified APK.
-        val currentApkValid = current?.status == CloudBuildStatus.SUCCEEDED &&
-            !current.apkPath.isNullOrBlank() &&
-            File(current.apkPath).let { it.isFile && it.length() > 0L }
-        if (latestSucceeded != null && (
-                !currentApkValid ||
-                    current?.runId == null ||
-                    latestSucceeded.id > current.runId
-                )
-        ) {
-            val baseRecord = CloudBuildRecord(
-                projectId = projectId,
-                chatId = current?.chatId,
-                taskId = current?.taskId,
+        // 3. The run succeeded: only report SUCCEEDED once the APK is on disk and verified.
+        if (finished != null && finished.succeeded) {
+            val alreadyVerified = current != null &&
+                current.status == CloudBuildStatus.SUCCEEDED &&
+                current.runId == finished.id &&
+                current.apkFileExists
+            if (alreadyVerified) {
+                store.saveRecord(confirmed)
+                return confirmed
+            }
+            val base = confirmed.copy(
                 status = CloudBuildStatus.DOWNLOADING_APK,
+                message = "Downloading the APK from run #${finished.runNumber}",
+                messageKey = CloudMessageKey.DOWNLOADING_APK,
+                messageArgs = listOf(finished.runNumber.toString()),
                 repositoryFullName = repository.fullName,
                 branch = repository.defaultBranch,
-                runId = latestSucceeded.id,
-                workflowId = latestSucceeded.workflowId.takeIf { it > 0L } ?: workflowId,
-                headSha = latestSucceeded.headSha,
-                runNumber = latestSucceeded.runNumber,
-                runHtmlUrl = latestSucceeded.htmlUrl,
-                updatedAtMillis = clock(),
+                runId = finished.id,
+                workflowId = finished.workflowId.takeIf { it > 0L } ?: workflowId,
+                headSha = finished.headSha,
+                runNumber = finished.runNumber,
+                runHtmlUrl = finished.htmlUrl,
+                finishedAtMillis = polledAt,
+                updatedAtMillis = polledAt,
             )
-            val downloaded = downloadApk(token, repository, latestSucceeded, current ?: baseRecord, root)
-            if (downloaded != null) {
-                val synced = baseRecord.copy(
+            val downloaded = downloadApk(token, repository, finished, current ?: base, root)
+            val synced = if (downloaded != null) {
+                base.copy(
                     status = CloudBuildStatus.SUCCEEDED,
                     message = "APK built successfully",
                     messageKey = CloudMessageKey.SUCCEEDED,
+                    messageArgs = emptyList(),
                     apkPath = downloaded.file.absolutePath,
                     apkSha256 = downloaded.sha256,
                     apkSizeBytes = downloaded.sizeBytes,
                     apkPackageName = downloaded.packageName,
                     apkVersionName = downloaded.versionName,
-                    finishedAtMillis = clock(),
                     lastError = null,
                     blockedReason = null,
                     updatedAtMillis = clock(),
                 )
-                store.saveRecord(synced)
-                return synced
+            } else {
+                // GitHub finished the build but the artifact is not downloadable yet.
+                // Stay in the download step so the next poll retries the same run.
+                base.copy(
+                    message = "Build #${finished.runNumber} succeeded; waiting for the APK artifact",
+                    messageKey = CloudMessageKey.DOWNLOADING_APK,
+                    lastError = "APK artifact not available yet",
+                    updatedAtMillis = clock(),
+                )
             }
-        }
-
-        // 3. Otherwise, if the newest run is newer than our stored record, update metadata.
-        if (newest != null && (current?.runId == null || newest.id > current.runId)) {
-            val status = if (newest.succeeded) CloudBuildStatus.SUCCEEDED else CloudBuildStatus.FAILED
-            val synced = CloudBuildRecord(
-                projectId = projectId,
-                chatId = current?.chatId,
-                taskId = current?.taskId,
-                status = status,
-                message = if (newest.succeeded) "APK built successfully" else "GitHub Actions run #${newest.runNumber} failed",
-                messageKey = if (newest.succeeded) CloudMessageKey.SUCCEEDED else CloudMessageKey.RUN_FAILED,
-                messageArgs = if (newest.succeeded) emptyList() else listOf(newest.runNumber.toString()),
-                repositoryFullName = repository.fullName,
-                branch = repository.defaultBranch,
-                runId = newest.id,
-                workflowId = newest.workflowId.takeIf { it > 0L } ?: workflowId,
-                headSha = newest.headSha,
-                runNumber = newest.runNumber,
-                runHtmlUrl = newest.htmlUrl,
-                finishedAtMillis = clock(),
-                updatedAtMillis = clock(),
-            )
             store.saveRecord(synced)
             return synced
         }
-        return current
+
+        store.saveRecord(confirmed)
+        return confirmed
+    }
+
+    /**
+     * Persists a failed status sync without pretending the build is still running.
+     *
+     * The last known status is kept (an in-flight build may still be advancing) but
+     * [CloudBuildRecord.syncError] records why it could not be confirmed, so the UI
+     * can stop the animation and offer a retry instead of spinning forever.
+     */
+    private fun persistSyncFailure(
+        projectId: String,
+        repository: ProjectRepository,
+        current: CloudBuildRecord?,
+        error: Throwable,
+        polledAt: Long,
+    ): CloudBuildRecord {
+        val reason = describeSyncFailure(error)
+        val base = current ?: CloudBuildRecord(projectId = projectId, status = CloudBuildStatus.IDLE)
+        val next = base.copy(
+            repositoryFullName = base.repositoryFullName ?: repository.fullName,
+            branch = base.branch ?: repository.defaultBranch,
+            lastPollAtMillis = polledAt,
+            syncError = reason,
+            syncRetryCount = base.syncRetryCount + 1,
+            updatedAtMillis = polledAt,
+        )
+        store.saveRecord(next)
+        return next
+    }
+
+    /** Maps a GitHub/network failure onto a cause the user and the AI can both act on. */
+    internal fun describeSyncFailure(error: Throwable): String = when {
+        error is GitHubApiException && error.unauthorized ->
+            "GitHub rejected the token (401). Reconnect GitHub."
+        error is GitHubApiException && error.rateLimited ->
+            "GitHub rate limit reached. The next poll will retry."
+        error is GitHubApiException && error.forbidden ->
+            "GitHub denied access to this repository (403). Check the token's permissions."
+        error is GitHubApiException && error.notFound ->
+            "Repository or workflow not found (404). Check the repository and workflow path."
+        error is GitHubApiException && error.statusCode >= 500 ->
+            "GitHub is unavailable (${error.statusCode}). The next poll will retry."
+        error is GitHubApiException -> error.apiMessage
+        error is java.net.UnknownHostException -> "Cannot reach GitHub. Check the network connection."
+        error is java.net.SocketTimeoutException -> "GitHub did not answer in time."
+        error is java.io.IOException -> error.message ?: "Network error while reading GitHub Actions status."
+        else -> error.message ?: "Could not read the GitHub Actions status."
     }
 
     // --- full build flow -----------------------------------------------------
@@ -835,19 +931,23 @@ class CloudBuildEngine(
             }
         }
 
-        // New build update arriving: clear any old APK/ZIP files from the visible `apk/` folder
-        // BEFORE downloading the new artifact archive. Keep versioned APKs in `config.artifactDirectory`
-        // so multiple APK versions in the same chat each stay installable/downloadable.
+        // New build update arriving. The previous APK stays in place until the new
+        // artifact has actually downloaded and verified, so a failed download never
+        // leaves the project without an installable APK.
         val projectApkDir = File(root, "apk").apply { mkdirs() }
         val directory = File(root, config.artifactDirectory).apply { mkdirs() }
-        clearPreviousApkFiles(projectApkDir)
 
-        val bytes = runCatching { api.downloadArtifact(token, artifact.archiveDownloadUrl) }.getOrNull()
-            ?: return null
+        // Stream the archive to disk instead of materialising it in heap: an APK
+        // artifact is tens of megabytes and the old path held several copies at once.
         val archiveFile = File(projectApkDir, "orqen-debug-apk.zip")
         val extracted = try {
-            archiveFile.writeBytes(bytes)
-            runCatching { ArtifactExtractor.extractApk(archiveFile.readBytes()) }.getOrNull()
+            // A network failure while fetching the archive must leave the build in the
+            // download step (and the previous APK untouched), never crash the sync.
+            val downloadedArchive = runCatching {
+                api.downloadArtifactToFile(token, artifact.archiveDownloadUrl, archiveFile)
+            }.getOrDefault(false)
+            if (!downloadedArchive) return null
+            runCatching { ArtifactExtractor.extractApk(archiveFile) }.getOrNull()
         } finally {
             archiveFile.delete()
         } ?: return null
@@ -859,6 +959,8 @@ class CloudBuildEngine(
         if (metadataSha != null && !metadataSha.equals(computedSha, ignoreCase = true)) return null
         if (!isValidApk(extracted.apkBytes)) return null
 
+        // Only now that the new APK is verified is it safe to drop the previous one.
+        clearPreviousApkFiles(projectApkDir)
         val safeName = sanitizeFileName(extracted.apkName.ifBlank { "app-${run.runNumber}.apk" })
             .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
         val versionedName = safeName.removeSuffix(".apk") + "-b${run.runNumber}.apk"

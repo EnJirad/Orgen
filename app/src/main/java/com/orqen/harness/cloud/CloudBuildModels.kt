@@ -99,9 +99,28 @@ data class CloudBuildRecord(
     val repairAttempts: List<BuildRepairAttempt> = emptyList(),
     /** Timestamp of the last persisted transition; used for stale-state recovery. */
     val updatedAtMillis: Long = System.currentTimeMillis(),
+    /** When GitHub Actions was last polled, successful or not. */
+    val lastPollAtMillis: Long = 0L,
+    /** When the GitHub Actions status was last read successfully. */
+    val lastSuccessfulSyncAtMillis: Long = 0L,
+    /**
+     * Why the last status sync failed. Non-null means the card is showing the last
+     * known state rather than a freshly confirmed one, so the UI must say so instead
+     * of rendering a spinner forever.
+     */
+    val syncError: String? = null,
+    /** Consecutive failed syncs, reset as soon as one poll succeeds. */
+    val syncRetryCount: Int = 0,
 ) {
     val isRecoverableInterrupted: Boolean
         get() = status.isActive && updatedAtMillis > 0L
+
+    /** True when GitHub could not be reached on the most recent poll. */
+    val syncIsStale: Boolean get() = !syncError.isNullOrBlank()
+
+    /** The APK recorded for this build still exists on disk. */
+    val apkFileExists: Boolean
+        get() = !apkPath.isNullOrBlank() && java.io.File(apkPath).let { it.isFile && it.length() > 0L }
 }
 
 /**
@@ -166,10 +185,26 @@ data class GitHubWorkflowRun(
     val runStartedAt: String? = null,
     val workflowName: String? = null,
     val event: String? = null,
+    /** GitHub's `run_attempt`: 1 for the first try, incremented by each re-run. */
+    val runAttempt: Int = 1,
 ) {
     val completed: Boolean get() = status.equals("completed", ignoreCase = true)
     val succeeded: Boolean get() = completed && conclusion.equals("success", ignoreCase = true)
     val inProgress: Boolean get() = status.equals("in_progress", ignoreCase = true)
+    val queued: Boolean get() = status.equals("queued", ignoreCase = true) ||
+        status.equals("requested", ignoreCase = true) ||
+        status.equals("waiting", ignoreCase = true) ||
+        status.equals("pending", ignoreCase = true)
+    val waitingToStart: Boolean get() = inProgress || queued
+
+    /** Detail shown when a run ended without success, so the UI can name the real conclusion. */
+    val conclusionLabel: String
+        get() = conclusion?.takeIf(String::isNotBlank) ?: status
+
+    /** True when the run's conclusion is a failure the AI may be able to fix from the logs. */
+    val failureIsActionable: Boolean
+        get() = completed && !succeeded && !conclusion.equals("cancelled", ignoreCase = true) &&
+            !conclusion.equals("skipped", ignoreCase = true)
 }
 
 data class GitHubJobStep(

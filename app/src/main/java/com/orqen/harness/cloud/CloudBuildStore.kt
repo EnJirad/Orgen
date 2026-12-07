@@ -269,6 +269,10 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
             put("logTail", record.logTail)
             put("logFile", record.logFile.orEmpty())
             put("updatedAtMillis", record.updatedAtMillis)
+            put("lastPollAtMillis", record.lastPollAtMillis)
+            put("lastSuccessfulSyncAtMillis", record.lastSuccessfulSyncAtMillis)
+            put("syncError", record.syncError.orEmpty())
+            put("syncRetryCount", record.syncRetryCount)
             put("repairAttempts", JSONArray().apply {
                 record.repairAttempts.forEach { attempt ->
                     put(JSONObject().apply {
@@ -333,6 +337,10 @@ class CloudBuildStore(private val storage: CloudBuildStorage) {
                 }
             }.orEmpty(),
             updatedAtMillis = json.optLong("updatedAtMillis", 0L),
+            lastPollAtMillis = json.optLong("lastPollAtMillis", 0L),
+            lastSuccessfulSyncAtMillis = json.optLong("lastSuccessfulSyncAtMillis", 0L),
+            syncError = json.optString("syncError").takeIf(String::isNotBlank),
+            syncRetryCount = json.optInt("syncRetryCount", 0),
         )
 
         private fun parseRepairAttemptStatic(json: JSONObject): BuildRepairAttempt = BuildRepairAttempt(

@@ -656,6 +656,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val cloudGitHubApi: GitHubApi = GitHubRestApi()
     private val cloudTokenProvider = GitHubCliTokenProvider { arguments -> runGitHubCli(arguments) }
     private var cloudBuildJob: Job? = null
+
+    /**
+     * True only while the cloud build job is genuinely advancing.
+     *
+     * A job that still reports active but has not persisted a build transition within
+     * [com.orqen.harness.cloud.JobLivenessPolicy.DEFAULT_STALL_MILLIS] is cancelled so
+     * `syncLatestCloudBuild()` / `resumePendingCloudCompletion()` are not blocked forever
+     * by a coroutine that is waiting on an event nobody will deliver.
+     */
+    private fun cloudBuildJobAlive(): Boolean {
+        val job = cloudBuildJob ?: return false
+        if (!job.isActive) return false
+        // The persisted record's timestamp is the real progress signal: the engine writes
+        // it on every transition it reports.
+        val lastProgress = _state.value.cloudBuild?.updatedAtMillis ?: 0L
+        val stalled = com.orqen.harness.cloud.JobLivenessPolicy.isStalled(
+            active = true,
+            lastProgressAtMillis = lastProgress,
+            nowMillis = System.currentTimeMillis(),
+        )
+        if (stalled) {
+            job.cancel()
+            cloudBuildJob = null
+            return false
+        }
+        return true
+    }
     @Volatile private var autoFixRepairInFlight: Boolean = false
     @Volatile private var turnHadCodeOrToolWork: Boolean = false
     @Volatile private var activeAutoFixRepairDone: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
@@ -5613,7 +5640,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun syncLatestCloudBuild() {
         val project = _state.value.activeProject ?: return
-        if (cloudBuildJob?.isActive == true) return
+        // A stalled job must not block the sync forever.
+        if (cloudBuildJobAlive()) return
         val pendingChatId = _state.value.activeChatId
         if (pendingChatId != null && cloudStore.loadPendingCompletion(project.id, pendingChatId) != null) return
         viewModelScope.launch {
@@ -5956,11 +5984,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resumePendingCloudCompletion() {
         val project = _state.value.activeProject ?: return
         val chatId = _state.value.activeChatId ?: return
-        if (cloudBuildJob?.isActive == true) return
+        // A stalled job must not leave the held completion without an owner.
+        if (cloudBuildJobAlive()) return
         val pending = cloudStore.loadPendingCompletion(project.id, chatId) ?: return
         val record = cloudStore.loadRecord(project.id)
         viewModelScope.launch {
-            if (cloudBuildJob?.isActive == true) return@launch
+            if (cloudBuildJobAlive()) return@launch
             when {
                 record == null || record.status == CloudBuildStatus.IDLE -> {
                     runDeferredCloudCompletion(project, pending)
