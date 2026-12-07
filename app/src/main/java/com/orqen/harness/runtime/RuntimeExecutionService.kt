@@ -258,7 +258,8 @@ class RuntimeExecutionService : Service() {
         }
     }
 
-    private fun finishTask(title: String, detail: String, failed: Boolean) {        taskRunning = false
+    private fun finishTask(title: String, detail: String, failed: Boolean) {
+        taskRunning = false
         stopWakeLockRenewal()
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
