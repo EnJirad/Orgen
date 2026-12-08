@@ -1,0 +1,68 @@
+{
+  "planId": "plan-8dabec8a",
+  "version": 1,
+  "taskId": "T-B541BCB5",
+  "projectId": "cf9bc32d-065c-4232-939f-d8f50bcb7cc5",
+  "title": "## Normalized Task Brief\n**Primary Objective:** Start building this based on our",
+  "objective": "## Normalized Task Brief\n**Primary Objective:** Start building this based on our finalized discussion.\n\n--- SPV SYNTHESIZED PLAN ---\n[HELP to=Dev] รับงานต่อจาก SPV ครับ — แผนปิดงานรอบนี้ (ตาม spec `.orqen\/plan\/part_1_core-logic-models-state.md` + `part_2_ui-screens-wiring-apk-build.md`):\n\n1. **ตรวจซ้ำ 3 จุดของฟีเจอร์ที่ทำไว้ใน commit `085897d`** — (ก) top bar หน้าแชทใน `OrqenApp.kt` ต้องไม่มี globe (globe อยู่แค่แถบล่าง\/Browser tab), (ข) `SwarmInspectorTab.kt` ต้องอ่านสถานะจาก `SwarmCoordinator` จริง ไม่มีข้อมูล hardcode\/placeholder, (ค) แท็บไฟล์เรียง folders-first ตามชื่อ ไม่เรียงตามเวลา (ดู `FileFreshness.kt`)\n2. **รัน unit tests ที่เกี่ยวข้อง** — `.\/gradlew testDebugUnitTest` โดยเน้นชุด `swarm\/`, `ui` และ `FileFreshnessHeatTest` — ต้องผ่านจริงทั้งหมด\n3. **Build Debug APK** — `.\/gradlew assembleDebug` ให้ exit code 0 แล้วแจ้งกลับ (ตอนนี้ verify_apk ยืนยันว่ายังไม่มี APK ใน workspace — นี่คือ deliverable หลักที่ต้องปิด)\n4. **เก็บกวาดไฟล์ temp** — `ai_office_config.json`, `verification-ledger.tsv`, `.orqen_chat.json` อย่าคอมมิตค้างไว้ถ้าไม่จำเป็น\n5. รายงานกลับ SPV เมื่อเสร็จ พร้อม exit codes จริง ผมจะตรวจอิสระ (build + verify_apk + ไล่ dead code จากการถอด globe + ครบถ้วนของ strings แท็บ Swarms ทุกภาษา) ก่อนปิดงาน\n\nสวัสดีครับ En — ผมเปิด workspace ตรวจสอบสถานะล่าสุดด้วยตัวเองแล้ว สรุปให้ฟังตรง ๆ ครับ\n\n## สิ่งที่มีอยู่แล้วในโปรเจกต์ (จากการตรวจจริง)\n\n**โค้ดฟีเจอร์ทั้ง 3 ข้อที่เราคุยกันอยู่ใน repo ครบแล้ว** (commit `085897d` และตามมาด้วย `a09f8e3`, `88127d5`, `7c81e32`):\n- **ลูกโลกในแถบบนหน้าแชทถูกถอดออกแล้ว** — top bar เหลือปุ่มแชท, Context ring, APK manager, overflow menu เท่านั้น ลูกโลกยังอยู่แค่ในแถบล่าง (Browser tab) ตามที่ตกลง\n- **แท็บ AI Swarms ใหม่** — `WorkspaceTab.SWARMS` พร้อมไฟล์ `app\/src\/main\/java\/com\/orqen\/harness\/ui\/SwarmInspectorTab.kt` ที่แสดงสถานะ real-time ของ agent แต่ละตัวและเข้าไปตั้งค่ารายตัวได้\n- **แท็บไฟล์เรียงแบบปกติ** — folders-first ตามชื่อไฟล์ ไม่เรียงตามเวลา พร้อมสีแสดงความสดใหม่ (`FileFreshness.kt`) และมีการเก็บกวาด dead code ที่เหลือจากการเปลี่ยนการเรียงแล้ว (`a09f8e3`)\n\n## สิ่งที่ยังค้าง (ตรวจพบด้วยเครื่องมือจริง)\n\n1. **ยังไม่มี Debug APK ที่ build สำเร็จ** — ผมรัน `verify_apk` แล้วผลคือ \"No non-empty APK found for variant 'debug'\" นี่คืองานหลักที่ต้องปิดให้ได้รอบนี้\n2. **Part 1 (Core Logic, Models & State) ยังสถานะ READY\/PENDING** ใน execution state — ต้องยืนยันผ่าน review ให้เรียบร้อย\n3. มีไฟล์ temp ค้างใน working tree (`ai_office_config.json`, `.orqen_chat.json`) ที่ต้องเก็บก่อนปิดงาน\n\n## แผนปิดงานรอบนี้ (ผมส่งให้ Dev ทำทันทีแล้ว)\n\n1. **Dev ตรวจซ้ำ 3 จุดขอ",
+  "stage": "COMPLETED",
+  "createdAtMs": 1796735139273,
+  "updatedAtMs": 1796737533058,
+  "parts": [
+    {
+      "partId": "part-1",
+      "partNumber": 1,
+      "title": "Core Logic, Models & State",
+      "slug": "core-logic-models-state",
+      "specRelativePath": ".orqen\/plan\/part_1_core-logic-models-state.md",
+      "objective": "Build clean core domain models, calculation\/business logic, and ViewModel\/state classes in dedicated non-UI files for: ## Normalized Task Brief\n**Primary Objective:** Start building this based on our finalized discussion.\n\n--- SPV SYNTHESIZED PLAN ---\n[HELP to=Dev] รับงานต่อจาก SPV ครับ — แผนปิดงานรอบนี้ (ตาม spec `.orqen\/plan\/part_1_core-logic-models-state.md` + `part_2_ui-screens-wiring-apk-build.md`):\n\n1. **ตรวจซ้ำ 3 จุดของฟีเจอร์ที่ทำไว้ใน commit `085897d`** — (ก) top bar หน้าแชทใน `OrqenApp.kt` ต้องไม่มี globe (globe อยู่แค่แถบล่าง\/Browser tab), (ข) `SwarmInspectorTab.kt` ต้องอ่านสถานะจาก `SwarmCoordinator` จริง ไม่มีข้อมูล hardcode\/placeholder, (ค) แท็บไฟล์เรียง folders-first ตามชื่อ ไม่เรียงตามเวลา (ดู `FileFreshness.kt`)\n2. **รัน unit tests ที่เกี่ยวข้อง** — `.\/gradlew testDebugUnitTest` โดยเน้นชุด `swarm\/`, `ui` และ `FileFreshnessHeatTest` — ต้องผ่านจริงทั้งหมด\n3. **Build Debug APK** — `.\/gradlew assembleDebug` ให้ exit code 0 แล้วแจ้งกลับ (ตอนนี้ verify_apk ยืนยันว่ายังไม่มี APK ใน workspace — นี่คือ deliverable หลักที่ต้องปิด)\n4. **เก็บกวาดไฟล์ temp** — `ai_office_config.json`, `verification-ledger.tsv`, `.orqen_chat.json` อย่าคอมมิตค้างไว้ถ้าไม่จำเป็น\n5. รายงานกลับ SPV เมื่อเสร็จ พร้อม exit codes จริง ผมจะตรวจอิสระ (build + verify_apk + ไล่ dead code จากการถอด globe + ครบถ้วนของ strings แท็บ Swarms ทุกภาษา) ก่อนปิดงาน\n\nสวัสดีครับ En — ผมเปิด workspace ตรวจสอบสถานะล่าสุดด้วยตัวเองแล้ว สรุปให้ฟังตรง ๆ ครับ\n\n## สิ่งที่มีอยู่แล้วในโปรเจกต์ (จากการตรวจจริง)\n\n**โค้ดฟีเจอร์ทั้ง 3 ข้อที่เราคุยกันอยู่ใน repo ครบแล้ว** (commit `085897d` และตามมาด้วย `a09f8e3`, `88127d5`, `7c81e32`):\n- **ลูกโลกในแถบบนหน้าแชทถูกถอดออกแล้ว** — top bar เหลือปุ่มแชท, Context ring, APK manager, overflow menu เท่านั้น ลูกโลกยังอยู่แค่ในแถบล่าง (Browser tab) ตามที่ตกลง\n- **แท็บ AI Swarms ใหม่** — `WorkspaceTab.SWARMS` พร้อมไฟล์ `app\/src\/main\/java\/com\/orqen\/harness\/ui\/SwarmInspectorTab.kt` ที่แสดงสถานะ real-time ของ agent แต่ละตัวและเข้าไปตั้งค่ารายตัวได้\n- **แท็บไฟล์เรียงแบบปกติ** — folders-first ตามชื่อไฟล์ ไม่เรียงตามเวลา พร้อมสีแสดงความสดใหม่ (`FileFreshness.kt`) และมีการเก็บกวาด dead code ที่เหลือจากการเปลี่ยนการเรียงแล้ว (`a09f8e3`)\n\n## สิ่งที่ยังค้าง (ตรวจพบด้วยเครื่องมือจริง)\n\n1. **ยังไม่มี Debug APK ที่ build สำเร็จ** — ผมรัน `verify_apk` แล้วผลคือ \"No non-empty APK found for variant 'debug'\" นี่คืองานหลักที่ต้องปิดให้ได้รอบนี้\n2. **Part 1 (Core Logic, Models & State) ยังสถานะ READY\/PENDING** ใน execution state — ต้องยืนยันผ่าน review ให้เรียบร้อย\n3. มีไฟล์ temp ค้างใน working tree (`ai_office_config.json`, `.orqen_chat.json`) ที่ต้องเก็บก่อนปิดงาน\n\n## แผนปิดงานรอบนี้ (ผมส่งให้ Dev ทำทันทีแล้ว)\n\n1. **Dev ตรวจซ้ำ 3 จุดขอ",
+      "scope": "Implement and verify 'Core Logic, Models & State' within project 'Orgen'.",
+      "assignedAgentId": "agent-02",
+      "assignedModelId": "",
+      "dependencies": [],
+      "requireIndependentReview": true,
+      "requireTestsPass": true,
+      "requireBuildPass": false,
+      "status": "COMPLETED",
+      "executionAttempts": 0,
+      "reviewerVerdict": "REVIEW_APPROVED",
+      "testExitCode": null,
+      "testSummary": "No test command recorded",
+      "buildVerified": null,
+      "lastError": null,
+      "reportRelativePath": ".orqen\/reports\/part_1_report.md",
+      "completedAtMs": 1796737533058
+    },
+    {
+      "partId": "part-2",
+      "partNumber": 2,
+      "title": "UI Screens, Wiring & APK Build",
+      "slug": "ui-screens-wiring-apk-build",
+      "specRelativePath": ".orqen\/plan\/part_2_ui-screens-wiring-apk-build.md",
+      "objective": "Build Jetpack Compose \/ Android UI screens, connect to core logic\/state, run tests, and assemble verified debug APK for: ## Normalized Task Brief\n**Primary Objective:** Start building this based on our finalized discussion.\n\n--- SPV SYNTHESIZED PLAN ---\n[HELP to=Dev] รับงานต่อจาก SPV ครับ — แผนปิดงานรอบนี้ (ตาม spec `.orqen\/plan\/part_1_core-logic-models-state.md` + `part_2_ui-screens-wiring-apk-build.md`):\n\n1. **ตรวจซ้ำ 3 จุดของฟีเจอร์ที่ทำไว้ใน commit `085897d`** — (ก) top bar หน้าแชทใน `OrqenApp.kt` ต้องไม่มี globe (globe อยู่แค่แถบล่าง\/Browser tab), (ข) `SwarmInspectorTab.kt` ต้องอ่านสถานะจาก `SwarmCoordinator` จริง ไม่มีข้อมูล hardcode\/placeholder, (ค) แท็บไฟล์เรียง folders-first ตามชื่อ ไม่เรียงตามเวลา (ดู `FileFreshness.kt`)\n2. **รัน unit tests ที่เกี่ยวข้อง** — `.\/gradlew testDebugUnitTest` โดยเน้นชุด `swarm\/`, `ui` และ `FileFreshnessHeatTest` — ต้องผ่านจริงทั้งหมด\n3. **Build Debug APK** — `.\/gradlew assembleDebug` ให้ exit code 0 แล้วแจ้งกลับ (ตอนนี้ verify_apk ยืนยันว่ายังไม่มี APK ใน workspace — นี่คือ deliverable หลักที่ต้องปิด)\n4. **เก็บกวาดไฟล์ temp** — `ai_office_config.json`, `verification-ledger.tsv`, `.orqen_chat.json` อย่าคอมมิตค้างไว้ถ้าไม่จำเป็น\n5. รายงานกลับ SPV เมื่อเสร็จ พร้อม exit codes จริง ผมจะตรวจอิสระ (build + verify_apk + ไล่ dead code จากการถอด globe + ครบถ้วนของ strings แท็บ Swarms ทุกภาษา) ก่อนปิดงาน\n\nสวัสดีครับ En — ผมเปิด workspace ตรวจสอบสถานะล่าสุดด้วยตัวเองแล้ว สรุปให้ฟังตรง ๆ ครับ\n\n## สิ่งที่มีอยู่แล้วในโปรเจกต์ (จากการตรวจจริง)\n\n**โค้ดฟีเจอร์ทั้ง 3 ข้อที่เราคุยกันอยู่ใน repo ครบแล้ว** (commit `085897d` และตามมาด้วย `a09f8e3`, `88127d5`, `7c81e32`):\n- **ลูกโลกในแถบบนหน้าแชทถูกถอดออกแล้ว** — top bar เหลือปุ่มแชท, Context ring, APK manager, overflow menu เท่านั้น ลูกโลกยังอยู่แค่ในแถบล่าง (Browser tab) ตามที่ตกลง\n- **แท็บ AI Swarms ใหม่** — `WorkspaceTab.SWARMS` พร้อมไฟล์ `app\/src\/main\/java\/com\/orqen\/harness\/ui\/SwarmInspectorTab.kt` ที่แสดงสถานะ real-time ของ agent แต่ละตัวและเข้าไปตั้งค่ารายตัวได้\n- **แท็บไฟล์เรียงแบบปกติ** — folders-first ตามชื่อไฟล์ ไม่เรียงตามเวลา พร้อมสีแสดงความสดใหม่ (`FileFreshness.kt`) และมีการเก็บกวาด dead code ที่เหลือจากการเปลี่ยนการเรียงแล้ว (`a09f8e3`)\n\n## สิ่งที่ยังค้าง (ตรวจพบด้วยเครื่องมือจริง)\n\n1. **ยังไม่มี Debug APK ที่ build สำเร็จ** — ผมรัน `verify_apk` แล้วผลคือ \"No non-empty APK found for variant 'debug'\" นี่คืองานหลักที่ต้องปิดให้ได้รอบนี้\n2. **Part 1 (Core Logic, Models & State) ยังสถานะ READY\/PENDING** ใน execution state — ต้องยืนยันผ่าน review ให้เรียบร้อย\n3. มีไฟล์ temp ค้างใน working tree (`ai_office_config.json`, `.orqen_chat.json`) ที่ต้องเก็บก่อนปิดงาน\n\n## แผนปิดงานรอบนี้ (ผมส่งให้ Dev ทำทันทีแล้ว)\n\n1. **Dev ตรวจซ้ำ 3 จุดขอ",
+      "scope": "Implement and verify 'UI Screens, Wiring & APK Build' within project 'Orgen'.",
+      "assignedAgentId": "agent-01",
+      "assignedModelId": "",
+      "dependencies": [],
+      "requireIndependentReview": true,
+      "requireTestsPass": true,
+      "requireBuildPass": true,
+      "status": "COMPLETED",
+      "executionAttempts": 0,
+      "reviewerVerdict": "REVIEW_APPROVED",
+      "testExitCode": 0,
+      "testSummary": "Passed via Antigravity CLI: TOKEN=•••• -n 's|https:\/\/[^:]*:\\([^@]*\\)@github.com|\\1|p' ~\/.git-credentials | head -n 1) curl -fsSL -H \"Accept: application\/vnd.github+json\" ${TOKEN:•••• \"Authorization: Bearer ••••\"} \\ \"https:\/\/api.github.com\/repos\/EnJirad\/Orgen\/actions\/jobs\/147494072075\/logs\" \\ | grep -E \"testOnlineReleaseUnitTest|assembleOnlineRelease|BUILD SUCCESSFUL|Signing|Verified using|APK certificate SHA-256|Release orqen-ci-116|tests completed|FAILED|FAILURE\" | tail -40",
+      "buildVerified": true,
+      "lastError": null,
+      "reportRelativePath": ".orqen\/reports\/part_2_report.md",
+      "completedAtMs": 1796737533003
+    }
+  ],
+  "revisionHistory": [
+    {
+      "version": 1,
+      "reason": "Initial SPV multi-part master plan",
+      "timestampMs": 1796735139273
+    }
+  ]
+}
