@@ -68,12 +68,20 @@ class SwarmCoordinator(
     fun cancel() {
         cancelled.set(true)
         if (!_state.value.isTerminal) {
-            _state.value = _state.value.copy(
-                status = SwarmRunStatus.CANCELLED,
-                phaseLabel = "cancelled",
-                finishedAtMillis = clock(),
-                taskProgress = settleUnfinishedTasks(_state.value.taskProgress),
-            )
+            val now = clock()
+            _state.update { current ->
+                if (current.isTerminal) {
+                    current
+                } else {
+                    current.copy(
+                        status = SwarmRunStatus.CANCELLED,
+                        phaseLabel = "cancelled",
+                        finishedAtMillis = now,
+                        workers = settleUnfinishedWorkers(current.workers, now),
+                        taskProgress = settleUnfinishedTasks(current.taskProgress),
+                    )
+                }
+            }
         }
     }
 
@@ -246,6 +254,9 @@ class SwarmCoordinator(
                 error = error.message,
             )
         }
+        if (cancelled.get()) {
+            return SwarmTaskOutcome(taskId = task.id, status = SwarmTaskStatus.CANCELLED)
+        }
         if (outcome.succeeded) {
             outputs[task.id] = outcome.output
         }
@@ -317,6 +328,7 @@ class SwarmCoordinator(
         task: SwarmTask? = null,
     ) {
         _state.update { current ->
+            if (current.isTerminal) return@update current
             val previous = current.workers[memberId] ?: SwarmWorkerResult(memberId = memberId, status = status)
             val now = clock()
             val merged = if (outcome != null) {
@@ -331,8 +343,12 @@ class SwarmCoordinator(
                         if (status == SwarmWorkerStatus.COMPLETED) 1 else 0,
                     // Keep the first start time this worker ever had; the outcome of a later task
                     // must not reset the clock the inspector is showing.
-                    startedAtMillis = outcome.startedAtMillis.takeIf { it > 0L }
-                        ?: previous.startedAtMillis,
+                    startedAtMillis = previous.startedAtMillis.takeIf { it > 0L }
+                        ?: outcome.startedAtMillis.takeIf { it > 0L }
+                        ?: now,
+                    finishedAtMillis = outcome.finishedAtMillis.takeIf { it > 0L } ?: now,
+                    inputTokens = previous.inputTokens + outcome.inputTokens,
+                    outputTokens = previous.outputTokens + outcome.outputTokens,
                     updatedAtMillis = now,
                 )
             } else {
@@ -382,6 +398,7 @@ class SwarmCoordinator(
     /** Publishes where one task of the plan stands, so the inspector's queue stays truthful. */
     private fun markTask(taskId: String, progress: SwarmTaskProgress) {
         _state.update { current ->
+            if (current.isTerminal) return@update current
             current.copy(taskProgress = current.taskProgress + (taskId to progress))
         }
     }
@@ -401,19 +418,33 @@ class SwarmCoordinator(
             }
         }
 
-    private fun finishFailed(reason: String, schedule: SwarmScheduleResult? = null): SwarmRunState {
-        val cleared = _state.value.workers.mapValues { (_, result) ->
-            if (result.status == SwarmWorkerStatus.PENDING || result.status == SwarmWorkerStatus.RUNNING) {
-                result.copy(status = SwarmWorkerStatus.CANCELLED)
-            } else {
-                result
-            }
+    /**
+     * Marks still-pending or running workers as cancelled once the run has failed or stopped, so
+     * the inspector never leaves rows spinning after the run is already over.
+     */
+    private fun settleUnfinishedWorkers(
+        workers: Map<String, SwarmWorkerResult>,
+        now: Long,
+    ): Map<String, SwarmWorkerResult> = workers.mapValues { (_, result) ->
+        if (result.status == SwarmWorkerStatus.PENDING || result.status == SwarmWorkerStatus.RUNNING) {
+            result.copy(
+                status = SwarmWorkerStatus.CANCELLED,
+                finishedAtMillis = result.finishedAtMillis.takeIf { it > 0L } ?: now,
+                updatedAtMillis = now,
+            )
+        } else {
+            result
         }
+    }
+
+    private fun finishFailed(reason: String, schedule: SwarmScheduleResult? = null): SwarmRunState {
+        val now = clock()
+        val cleared = settleUnfinishedWorkers(_state.value.workers, now)
         val failed = _state.value.copy(
             status = SwarmRunStatus.FAILED,
             phaseLabel = "failed",
             blockerReason = reason,
-            finishedAtMillis = clock(),
+            finishedAtMillis = now,
             workers = cleared,
             // Work that never ran is settled too, so the inspector does not leave rows spinning on
             // a run that is already over.
@@ -424,10 +455,12 @@ class SwarmCoordinator(
     }
 
     private fun finishCancelled(): SwarmRunState {
+        val now = clock()
         val cancelledState = _state.value.copy(
             status = SwarmRunStatus.CANCELLED,
             phaseLabel = "cancelled",
-            finishedAtMillis = clock(),
+            finishedAtMillis = now,
+            workers = settleUnfinishedWorkers(_state.value.workers, now),
             taskProgress = settleUnfinishedTasks(_state.value.taskProgress),
         )
         _state.value = cancelledState

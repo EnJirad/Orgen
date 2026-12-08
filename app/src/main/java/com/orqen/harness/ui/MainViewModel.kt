@@ -705,6 +705,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var idleProcessCleanupJob: Job? = null
     /** The running swarm team, so it can be cancelled independently of the single-agent run. */
     private var swarmJob: Job? = null
+    private var activeSwarmCoordinator: com.orqen.harness.swarm.SwarmCoordinator? = null
     private var streamFlushJob: Job? = null
     /** Coalesces composer-draft writes so typing does not hit the disk on every keystroke. */
     private var draftWriteJob: Job? = null
@@ -2975,6 +2976,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * stuck on a running spinner with no session behind it.
      */
     fun cancelSwarmRun() {
+        activeSwarmCoordinator?.cancel()
+        activeSwarmCoordinator = null
         swarmJob?.cancel()
         swarmJob = null
         _state.update { current ->
@@ -7440,7 +7443,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         },
                 )
             }
-            .sortedWith(compareByDescending<WorkspaceEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
+            .sortedWith(com.orqen.harness.model.WorkspaceEntryOrder.siblingComparator)
             .toList()
     }
 
@@ -7590,21 +7593,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return segments.any { it in DEFERRED_FOLDER_METADATA_NAMES }
     }
 
-    private fun sortWorkspaceEntries(entries: List<WorkspaceEntry>): List<WorkspaceEntry> {
-        val childrenByParent = entries.groupBy { entry -> entry.path.substringBeforeLast('/', "") }
-        val siblingOrder = compareByDescending<WorkspaceEntry> { it.isDirectory }
-            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
-            .thenBy { it.name }
-        return buildList(entries.size) {
-            fun appendChildren(parentPath: String) {
-                childrenByParent[parentPath].orEmpty().sortedWith(siblingOrder).forEach { entry ->
-                    add(entry)
-                    appendChildren(entry.path)
-                }
-            }
-            appendChildren("")
-        }
-    }
+    private fun sortWorkspaceEntries(entries: List<WorkspaceEntry>): List<WorkspaceEntry> =
+        com.orqen.harness.model.WorkspaceEntryOrder.sortTree(entries)
 
     private fun isClaudeRuntimeMetadata(relativePath: String): Boolean {
         return relativePath == ".claude" ||
@@ -8305,6 +8295,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 workspaceOutline = workspaceOutlineForSwarm(project),
             )
             val coordinator = com.orqen.harness.swarm.SwarmCoordinator(config, executor)
+            activeSwarmCoordinator = coordinator
             val observer = launch {
                 coordinator.state.collect { run ->
                     _state.update { current ->
@@ -8321,6 +8312,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 observer.cancel()
                 fallBackToSingleAgent(project, prompt, attachments, selectedSkill, error.message.orEmpty())
                 return@launch
+            } finally {
+                if (activeSwarmCoordinator === coordinator) {
+                    activeSwarmCoordinator = null
+                }
             }
             observer.cancel()
             if (result.status != com.orqen.harness.swarm.SwarmRunStatus.COMPLETED) {
@@ -8344,7 +8339,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 usedContextTokens = worker.inputTokens + worker.outputTokens,
                                 inputTokens = worker.inputTokens,
                                 outputTokens = worker.outputTokens,
-                                requests = 1,
+                                requests = worker.tasksCompleted.coerceAtLeast(1),
                             )
                         },
                     ),
@@ -8648,7 +8643,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // a stop button that does nothing.
         val hostBusy = AgentRunHost.isRunning || AgentRunHost.isResuming
         if (!_state.value.isRunning && !buildActive && !hostBusy && !swarmActive) return
+        var cancelledSwarmRun: com.orqen.harness.swarm.SwarmRunState? = null
         if (swarmActive) {
+            activeSwarmCoordinator?.let { coordinator ->
+                coordinator.cancel()
+                cancelledSwarmRun = coordinator.state.value
+            }
+            activeSwarmCoordinator = null
             swarmJob?.cancel()
             swarmJob = null
         }
@@ -8661,6 +8662,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // field is shared by every conversation.
             clearedRunState(finishWorkSegment(current, System.currentTimeMillis())).copy(
                 queuedFollowUps = emptyList(),
+                swarmRun = cancelledSwarmRun ?: current.swarmRun,
                 // Clearing this here, not only on the terminal event, is what makes the button
                 // take effect on a task whose session never answers. The terminal event still
                 // arrives and is ignored while `isRunning` is false, so no duplicate message.

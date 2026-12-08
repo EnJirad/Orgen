@@ -115,3 +115,7 @@ apk/
 
 # Local agent/session helper scripts (not part of the app)
 .ci-watch/
+.orqen_chat.json
+.orqen/ai_office_config.json
+.orqen/verification-ledger.tsv
+.orqen/last-build.tsv

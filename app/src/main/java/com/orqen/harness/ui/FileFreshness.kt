@@ -11,7 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.orqen.harness.R
-import com.orqen.harness.model.WorkspaceEntry
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
